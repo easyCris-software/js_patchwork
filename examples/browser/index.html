@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>plotly-compose example</title>
+  <title>js-patchwork example</title>
   <style>
     body { margin: 0; font-family: system-ui, sans-serif; background: #fff; }
     #chart { width: 900px; height: 640px; }
@@ -59,7 +59,7 @@
       await Plotly.newPlot('chart', result.data, result.layout)
 
       window.__composeResult = result
-      window.plotlyCompose = { annotate, column, compose, row, wrap }
+      window.jsPatchwork = { annotate, column, compose, row, wrap }
       window.__composeReady = true
     } catch (error) {
       window.__composeError = String((error && error.stack) || error)

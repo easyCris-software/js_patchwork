@@ -174,7 +174,7 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     const out: Trace = { ...trace }
     for (const key of BIN_GROUP_KEYS) {
       const group = trace[key]
-      if (typeof group === 'string' && group !== '') out[key] = `plotly-compose:${panelId}:${group}`
+      if (typeof group === 'string' && group !== '') out[key] = `js-patchwork:${panelId}:${group}`
     }
     if (CARTESIAN_TRACE_TYPES.includes(traceType(trace))) {
       out.xaxis = map.get(traceAxis(trace.xaxis, 'x'))

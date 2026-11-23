@@ -1,4 +1,4 @@
-# plotly-compose
+# js-patchwork
 
 Compose existing [Plotly](https://plotly.com/javascript/) figures into **one** figure, with the layout rules of the R package [patchwork](https://patchwork.data-imaginist.com): grids, nesting, relative sizes, design strings, A/B/C tags and collected legends.
 
@@ -9,13 +9,13 @@ Compose existing [Plotly](https://plotly.com/javascript/) figures into **one** f
 ## Install
 
 ```sh
-npm i plotly-compose
+npm i js-patchwork
 ```
 
 ## Example
 
 ```js
-import { annotate, column, compose, row } from 'plotly-compose'
+import { annotate, column, compose, row } from 'js-patchwork'
 
 const growth = { data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: [2, 4, 3] }], layout: { title: { text: 'Growth' } } }
 const decline = { data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: [5, 3, 2] }], layout: { title: { text: 'Decline' } } }

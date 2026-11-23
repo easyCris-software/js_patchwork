@@ -1,9 +1,9 @@
-# plotly-compose — Design Spec
+# js-patchwork — Design Spec
 
 **Repo:** `easyCris-software/js_patchwork` (private until the first npm release)
-**npm name:** `plotly-compose`
+**npm name:** `js-patchwork`
 **Date:** 2026-11-23
-**Status:** Approved direction. v0.1 is planned in `docs/superpowers/plans/2026-11-23-plotly-compose-v0.1.md`.
+**Status:** Approved direction. v0.1 is planned in `docs/superpowers/plans/2026-11-23-js-patchwork-v0.1.md`.
 
 ## 1. Purpose
 
@@ -24,7 +24,7 @@ Compose existing Plotly figures into **one** Plotly figure, following the compos
 
 ## 3. Composition model
 
-| patchwork | plotly-compose |
+| patchwork | js-patchwork |
 |---|---|
 | a ggplot | `plot(figure, { id? })`; a bare `Figure` is accepted wherever a node is |
 | `plot_spacer()` | `spacer()` |

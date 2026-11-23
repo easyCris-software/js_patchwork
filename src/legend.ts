@@ -1,7 +1,7 @@
 import type { GuidesMode, Trace } from './types'
 
-const COLLECTED_PREFIX = 'plotly-compose:collected:'
-const PANEL_PREFIX = 'plotly-compose:panel:'
+const COLLECTED_PREFIX = 'js-patchwork:collected:'
+const PANEL_PREFIX = 'js-patchwork:panel:'
 
 /** A collecting parent collects from its children unless a child keeps its own legend. */
 export function effectiveGuides(parent: GuidesMode, own: GuidesMode | undefined): GuidesMode {

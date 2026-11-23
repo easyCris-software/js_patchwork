@@ -151,7 +151,7 @@ describe.each(['plotly2', 'plotly4'])('the browser example with %s', bundle => {
   it('toggles only the clicked group of collected legend entries', () =>
     withExample(bundle, async page => {
       const entries = await page.evaluate(async () => {
-        const { compose, wrap } = (window as any).plotlyCompose
+        const { compose, wrap } = (window as any).jsPatchwork
         const panel = () => ({ data: [
           { type: 'bar', name: 'T', x: ['a'], y: [1], marker: { color: 'rgb(220,0,0)' } },
           { type: 'bar', name: 'T', x: ['a'], y: [2], marker: { color: 'rgb(0,0,220)' } },

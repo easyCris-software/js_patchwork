@@ -1,5 +1,5 @@
 {
-  "name": "plotly-compose",
+  "name": "js-patchwork",
   "version": "0.0.0",
   "description": "Compose Plotly figures into one figure with patchwork-style layouts.",
   "type": "module",

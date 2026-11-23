@@ -1,8 +1,8 @@
-# plotly-compose v0.1 Implementation Plan
+# js-patchwork v0.1 Implementation Plan
 
 > **Execution choice:** Native, in one session. Begin implementation and the planned commits only after the maintainer authorizes starting.
 
-**Goal:** Ship `plotly-compose` v0.1, a pure TypeScript library that composes Plotly figures into one figure using patchwork's layout semantics.
+**Goal:** Ship `js-patchwork` v0.1, a pure TypeScript library that composes Plotly figures into one figure using patchwork's layout semantics.
 
 **Architecture:**
 - A composition is an immutable tree (`panel`, `spacer` and `composition` nodes) built with `plot`, `wrap`, `row`, `column` and `annotate`.
@@ -18,11 +18,11 @@
 - TypeScript (latest 5.x), tsup (ESM + CJS + `.d.ts`), Vitest 5.1.1, Node 22.12+ on the Node 22 LTS line for the development baseline.
 - Dev-only: `playwright-core` and `plotly.js-dist-min` at 2.35.2 and 4.3.0, for render tests.
 
-**Spec:** `docs/superpowers/specs/2026-11-23-plotly-compose-design.md`
+**Spec:** `docs/superpowers/specs/2026-11-23-js-patchwork-design.md`
 
 ## Global Constraints
 
-- **Package and repo:** the package name is `plotly-compose`; the repo is `easyCris-software/js_patchwork`. The licence is MIT, and the LICENSE credits patchwork (Thomas Lin Pedersen, MIT) for the layout semantics. No patchwork source is copied.
+- **Package and repo:** the package name is `js-patchwork`; the repo is `easyCris-software/js_patchwork`. The licence is MIT, and the LICENSE credits patchwork (Thomas Lin Pedersen, MIT) for the layout semantics. No patchwork source is copied.
 - **Runtime:** zero runtime dependencies. Nothing in `src/` imports plotly.js, React or DOM APIs.
 - **Branching:** before Task 1, commit the spec and this plan to `main` as the repo's first commit, then work on branch `feat/v0.1`.
 - **Immutability:**
@@ -73,7 +73,7 @@
 - [ ] **Step 1: Scaffold the package**
 
 - **`package.json`:**
-  - `"name": "plotly-compose"`, `"version": "0.0.0"`, `"type": "module"`, `"license": "MIT"`, `"sideEffects": false`, `"engines": { "node": ">=20" }`, `"files": ["dist"]`
+  - `"name": "js-patchwork"`, `"version": "0.0.0"`, `"type": "module"`, `"license": "MIT"`, `"sideEffects": false`, `"engines": { "node": ">=20" }`, `"files": ["dist"]`
   - `exports` with `import: ./dist/index.js`, `require: ./dist/index.cjs` and matching declaration conditions for both import and require (`.d.ts` and `.d.cts` for a `type: module` package). Verify the actual filenames in the packed consumer test
   - Scripts:
     - `"build": "tsup"`
@@ -146,7 +146,7 @@ Expected: PASS (18 tests).
 
 ```bash
 git add package.json package-lock.json tsconfig.json vitest.config.ts tsup.config.ts .gitignore LICENSE src test
-git commit -m "feat: scaffold plotly-compose with the wrap_dims grid rule"
+git commit -m "feat: scaffold js-patchwork with the wrap_dims grid rule"
 ```
 
 ---
@@ -1054,7 +1054,7 @@ Expected: PASS for both bundles. If the page fails to load, check that the impor
 - [ ] **Step 4: Write `README.md`**
 
 The README covers:
-- install (`npm i plotly-compose`)
+- install (`npm i js-patchwork`)
 - the three-figure example from `examples/browser`
 - an API table (spec §9)
 - a "Differences from patchwork" section: functions instead of operators; one legend in v0.1; ids instead of ggplot alignment; unsupported subplots
