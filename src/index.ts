@@ -1,0 +1,5 @@
+export { compose, DEFAULT_GAP, DEFAULT_MARGIN } from './compose'
+export { annotate, column, plot, row, spacer, wrap } from './tree'
+export { area } from './design'
+export { ComposeError, type ComposeErrorCode } from './errors'
+export type * from './types'

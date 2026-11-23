@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest'
+import { axisIdFromKey, keyFromAxisId } from '../src/axes'
+import { annotate, column, compose, plot, row, spacer, wrap } from '../src/index'
+import type { Layout } from '../src/types'
+import { deepFreeze, fig } from './helpers'
+
+const dom = (layout: Layout, key: string) => (layout[key] as { domain: [number, number] }).domain
+it('composes an array of figures side by side', () => {
+  const { data, layout } = compose([fig(), fig()])
+  expect(data.map(t => [t.xaxis, t.yaxis])).toEqual([['x', 'y'], ['x2', 'y2']])
+  expect(dom(layout, 'xaxis')[0]).toBe(0); expect(dom(layout, 'xaxis')[1]).toBeCloseTo(0.46)
+  expect(dom(layout, 'xaxis2')[0]).toBeCloseTo(0.54)
+})
+it('nests two stacked panels beside one tall panel', () => {
+  const { layout } = compose(row(column(fig(), fig()), fig()))
+  expect(dom(layout, 'yaxis')[0]).toBeCloseTo(0.55); expect(dom(layout, 'yaxis2')[1]).toBeCloseTo(0.45)
+  expect(dom(layout, 'yaxis3')[0]).toBeCloseTo(0); expect(dom(layout, 'yaxis3')[1]).toBeCloseTo(1)
+  expect(dom(layout, 'xaxis3')[0]).toBeCloseTo(0.54)
+})
+it('keeps label room constant inside nested rows', () => {
+  const { layout } = compose(row(row(fig(), fig()), fig()))
+  expect(dom(layout, 'xaxis2')[0] - dom(layout, 'xaxis')[1]).toBeCloseTo(0.08)
+  expect(dom(layout, 'xaxis3')[0] - dom(layout, 'xaxis2')[1]).toBeCloseTo(0.08)
+})
+it('lets a design span the full bottom row and reports dropped panels', () => {
+  const { layout } = compose(wrap([fig(), fig(), fig()], { design: 'AB\nCC' }))
+  expect(dom(layout, 'xaxis3')[0]).toBeCloseTo(0); expect(dom(layout, 'xaxis3')[1]).toBeCloseTo(1)
+  expect(compose(wrap([fig(), fig()], { design: 'A' })).warnings.map(w => w.code)).toEqual(['dropped-panels'])
+})
+it('collects duplicate legend entries when the root collects guides', () => {
+  const treated = () => fig({ type: 'bar', name: 'Treated', marker: { color: 'red' } })
+  const { data } = compose(wrap([treated(), treated()], { guides: 'collect' }))
+  expect(data.map(t => t.showlegend)).toEqual([undefined, false])
+})
+it('only writes axis ids, and every trace axis exists', () => {
+  const { data, layout } = compose(wrap(Array.from({ length: 5 }, () => fig())))
+  for (const t of data) for (const id of [t.xaxis!, t.yaxis!]) expect(layout).toHaveProperty(keyFromAxisId(id))
+  for (const [k, v] of Object.entries(layout)) if (axisIdFromKey(k)) expect((v as { anchor: string }).anchor).toMatch(/^([xy]\d*|free)$/)
+})
+it('keeps a bracket shape attached to its panel', () => {
+  const bracket = { type: 'path', xref: 'x', yref: 'y', path: 'M 0 5 L 1 5' }
+  const titled = fig({}, { shapes: [bracket], annotations: [{ xref: 'paper', yref: 'paper', x: 0, y: 1, text: '_title_' }] })
+  const { layout } = compose([fig(), titled])
+  expect((layout.shapes as Layout[])[0]).toMatchObject({ xref: 'x2', yref: 'y2', path: 'M 0 5 L 1 5' })
+  expect((layout.annotations as Layout[]).find(a => a.text === '_title_')!.x).toBeCloseTo(0.54)
+})
+it('adds the title, subtitle, caption, tags and panel titles', () => {
+  const { layout } = compose(annotate(row(fig({}, { title: 'Plot 1' }), fig()), { title: 'T', subtitle: 'S', caption: 'C', tagLevels: 'A' }))
+  expect(layout.title).toMatchObject({ text: 'T', x: 0, xanchor: 'left' })
+  const notes = layout.annotations as Layout[]
+  expect(notes.map(a => a.text)).toEqual(expect.arrayContaining(['A', 'B', 'S', 'C', 'Plot 1']))
+  expect(notes.find(a => a.text === 'Plot 1')).toMatchObject({ x: 0, xanchor: 'left', yanchor: 'bottom' })
+  expect(notes.find(a => a.text === 'A')).toMatchObject({ x: 0, xanchor: 'right', yanchor: 'bottom' })
+  expect(layout.margin).toEqual({ t: 90, r: 20, b: 80, l: 60 })
+})
+it('ignores nested annotations with a warning, and refuses or warns on modes', () => {
+  const nested = annotate(row(fig(), fig()), { title: 'inner' })
+  expect(compose(column(nested, fig())).warnings.map(w => w.code)).toContain('nested-annotation-ignored')
+  const stacked = fig({ type: 'bar' }, { barmode: 'stack' })
+  expect(() => compose([stacked, fig({ type: 'bar' })])).toThrow(expect.objectContaining({ code: 'mode-conflict' }))
+  expect(compose([stacked, fig({ type: 'bar' })], { onModeConflict: 'first' }).layout.barmode).toBe('stack')
+})
+it('records panel ids, rects and axes in meta', () => {
+  const { layout } = compose([plot(fig(), { id: 'left' }), fig()])
+  expect((layout.meta as { compose: unknown }).compose).toMatchObject({ version: '0.1',
+    panels: [{ id: 'left', axes: { x: ['x'], y: ['y'] } }, { id: 'panel-2', axes: { x: ['x2'], y: ['y2'] } }] })
+})
+it('shares the data arrays of nine dense panels', () => {
+  const big = Array.from({ length: 9 }, () => deepFreeze(fig({ type: 'scattergl', x: new Array(100_000).fill(1), y: new Array(100_000).fill(2) })))
+  const { data } = compose(big)
+  data.forEach((t, i) => { expect(t.x).toBe(big[i]!.data[0]!.x); expect(t.y).toBe(big[i]!.data[0]!.y) })
+})
+
+describe('compose() setup and bookkeeping', () => {
+  type Meta = { compose: { panels: Array<{ id: string; shapeStart: number; shapeCount: number }> } }
+  const panels = (layout: Layout) => (layout.meta as Meta).compose.panels
+  it('accepts a single panel, figure or spacer as the root', () => {
+    expect(compose(plot(fig())).data).toHaveLength(1)
+    expect(compose(fig()).data).toHaveLength(1)
+    expect(compose(spacer()).data).toEqual([])
+  })
+  it('gives each occurrence of a reused figure its own id and axes', () => {
+    const shared = fig()
+    const { data, layout } = compose([shared, shared])
+    expect(panels(layout).map(p => p.id)).toEqual(['panel-1', 'panel-2'])
+    expect(data.map(t => t.xaxis)).toEqual(['x', 'x2'])
+  })
+  it('reserves explicit ids and skips them when numbering the rest', () => {
+    const { layout } = compose([fig(), fig(), plot(fig(), { id: 'panel-2' })])
+    const ids = panels(layout).map(p => p.id)
+    expect(ids[2]).toBe('panel-2'); expect(new Set(ids).size).toBe(3)
+  })
+  it('refuses duplicate explicit ids', () => {
+    expect(() => compose([plot(fig(), { id: 'a' }), plot(fig(), { id: 'a' })]))
+      .toThrow(expect.objectContaining({ code: 'duplicate-panel-id', panels: ['a'] }))
+  })
+  it("records each panel's shape offset so an edit maps back to its source", () => {
+    const named = () => fig({}, { shapes: [{ type: 'line', xref: 'x', yref: 'y', name: 'sig_bracket_0' }] })
+    const { layout } = compose([named(), named()])
+    const second = panels(layout)[1]!
+    expect([second.shapeStart, second.shapeCount]).toEqual([1, 1])
+    const dragged = 1 // global index of the dragged shape
+    expect(dragged - second.shapeStart).toBe(0)
+    expect((layout.shapes as Layout[])[dragged]).toMatchObject({ name: 'sig_bracket_0', xref: 'x2' })
+  })
+  it('hides only the legend entries of a panel whose layout hides its legend', () => {
+    const { data } = compose([fig({ name: 'A' }, { showlegend: false }), fig({ name: 'B' })])
+    expect(data.map(t => t.showlegend)).toEqual([false, undefined])
+  })
+  it('switches the legend on when collection leaves one visible entry', () => {
+    const treated = () => fig({ type: 'bar', name: 'Treated', marker: { color: 'red' } })
+    expect(compose(wrap([treated(), treated()], { guides: 'collect' })).layout.showlegend).toBe(true)
+    expect(compose([fig(), fig()]).layout).not.toHaveProperty('showlegend')
+  })
+  it('does not collect across sibling collecting compositions', () => {
+    const treated = () => fig({ type: 'bar', name: 'Treated', marker: { color: 'red' } })
+    const tree = column(wrap([treated(), treated()], { guides: 'collect' }), wrap([treated()], { guides: 'collect' }))
+    expect(compose(tree).data.map(t => t.showlegend)).toEqual([undefined, false, undefined])
+  })
+  it('applies explicit gaps and margins', () => {
+    const { layout } = compose([fig(), fig()], { gap: { x: 0.2 }, margin: { l: 10 }, width: 800, height: 600 })
+    expect(dom(layout, 'xaxis2')[0] - dom(layout, 'xaxis')[1]).toBeCloseTo(0.2)
+    expect(layout).toMatchObject({ margin: { t: 40, r: 20, b: 50, l: 10 }, width: 800, height: 600 })
+  })
+})
