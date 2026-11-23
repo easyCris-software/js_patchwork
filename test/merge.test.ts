@@ -21,7 +21,7 @@ it('lets the first defined value win for other keys, warning on differences', ()
   expect(r.warnings.map(w => w.code)).toEqual(['figure-key-conflict'])
 })
 it('never carries panel-owned keys', () => {
-  const owned = { xaxis: {}, yaxis2: {}, annotations: [], shapes: [], images: [], title: 'T', legend: {}, margin: {}, width: 1, height: 1, grid: {}, meta: {}, autosize: true }
+  const owned = { xaxis: {}, yaxis2: {}, annotations: [], shapes: [], images: [], selections: [], title: 'T', legend: {}, margin: {}, width: 1, height: 1, grid: {}, meta: {}, autosize: true }
   expect(mergeFigureSettings([p('a', owned)], 'refuse').settings).toEqual({})
 })
 it("keeps each panel's legend visibility out of the shared settings", () => {

@@ -87,6 +87,14 @@ describe('collection boundaries', () => {
     expect(hidden(collectLegends([{ traces: [line], mode: 'collect' }, { traces: [marks], mode: 'collect' }]))).toEqual([])
     expect(hidden(collectLegends([{ traces: [line], mode: 'collect' }, { traces: [{ ...line }], mode: 'collect' }]))).toHaveLength(1)
   })
+  it('keeps scatters apart when their outlines, fills or per-point styles differ', () => {
+    const marks = (extra: Record<string, unknown>): Trace => ({ type: 'scatter', mode: 'markers', name: 'T', marker: { color: 'red', ...extra } })
+    expect(hidden(collectLegends([{ traces: [marks({})], mode: 'collect' }, { traces: [marks({ line: { color: 'black', width: 3 } })], mode: 'collect' }]))).toEqual([])
+    const line = (extra: Record<string, unknown>): Trace => ({ type: 'scatter', mode: 'lines', name: 'T', line: { color: 'red' }, ...extra })
+    expect(hidden(collectLegends([{ traces: [line({})], mode: 'collect' }, { traces: [line({ fill: 'tozeroy' })], mode: 'collect' }]))).toEqual([])
+    const sized = marks({ size: [1, 2] })
+    expect(hidden(collectLegends([{ traces: [sized], mode: 'collect' }, { traces: [{ ...sized }], mode: 'collect' }]))).toEqual([])
+  })
   it('shares data arrays and leaves untouched traces as the same objects', () => {
     const plain: Trace = { type: 'scatter', x: [1, 2], y: [3, 4] }
     const out = collectLegends([{ traces: [plain], mode: 'collect' }])

@@ -70,12 +70,17 @@ A runnable page is in [`examples/browser`](examples/browser/index.html).
 - **Plotly domains instead of ggplot alignment.** Panels are placed by axis domains. Gaps are fixed fractions of the figure rather than measured from label text, so very long axis labels can need a larger `gap`.
 - **One legend in v0.1.** `guides: 'collect'` merges identical entries: same name, type and explicit colour and style. Per-panel legends come in v0.2.
 - **Conflicting chart modes are refused.** A stacked-bar panel next to a grouped-bar panel throws `mode-conflict` instead of silently changing one of them. Pass `onModeConflict: 'first'` to keep the first and get a warning.
+- **Automatic colours continue across panels.**
+  - Plotly hands out its `colorway` colours by trace position in the whole figure. A panel that relies on automatic colours can therefore change colour once composed: three single-trace panels that are all blue on their own become blue, orange and green.
+  - patchwork keeps each plot's colours. Set explicit trace colours when they must match the source plots.
 - **Not yet supported in v0.1:**
   - polar, ternary, geo, map, 3D, carpet and splom panels
   - nonempty templates and shared colour axes
   - visible colour bars (set `showscale: false`)
-  - secondary legends, animation frames, update menus and sliders
+  - visible range sliders, including the default on candlestick and OHLC (set `xaxis.rangeslider: { visible: false }`)
+  - secondary legends, animation frames, transforms, update menus and sliders
   - container-referenced decorations
+  - SVG-path shapes and pixel-sized shapes in paper coordinates
 
 ## Roadmap
 

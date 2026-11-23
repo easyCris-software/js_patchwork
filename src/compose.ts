@@ -124,6 +124,8 @@ export function compose(root: Node | Figure | Array<Node | Figure>, options: Com
   const layout: Layout = { ...merged.settings }
   for (const r of remapped) Object.assign(layout, r.axisLayout)
   Object.assign(layout, { annotations, shapes, images, margin })
+  const selections = remapped.flatMap(r => r.selections)
+  if (selections.length > 0) layout.selections = selections
   if (note.title !== undefined) layout.title = { text: note.title, x: 0, xref: 'paper', xanchor: 'left' }
   if (options.width !== undefined) layout.width = options.width
   if (options.height !== undefined) layout.height = options.height

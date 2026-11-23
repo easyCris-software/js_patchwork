@@ -21,6 +21,7 @@ export interface RemappedPanel {
   annotations: Layout[]
   shapes: Layout[]
   images: Layout[]
+  selections: Layout[]
   axes: { x: string[]; y: string[] }
   title?: string
   meta?: unknown
@@ -35,6 +36,13 @@ const nonEmpty = (value: unknown) => Array.isArray(value) && value.length > 0
 const axisNumber = (id: string) => (id.length === 1 ? 1 : Number(id.slice(1)))
 const byNumber = (a: string, b: string) => axisNumber(a) - axisNumber(b)
 const traceType = (trace: Trace) => trace.type ?? 'scatter'
+/** A trace's axis on `letter`; Plotly reads a missing or invalid value as the first axis. */
+const traceAxis = (value: unknown, letter: Letter) => {
+  const parsed = parseAxisRef(value)
+  return parsed && !parsed.domain && parsed.axis[0] === letter ? parsed.axis : letter
+}
+/** Histogram binning links traces across subplots, so bin groups are kept inside their panel. */
+const BIN_GROUP_KEYS = ['bingroup', 'xbingroup', 'ybingroup']
 
 /**
  * Moves one panel's figure into `rect`: fresh axis ids from `alloc`, domains
@@ -55,9 +63,13 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     if (parsed) ids[parsed.axis[0] as Letter].add(parsed.axis)
   }
   const sourceKey = new Map<string, string>()
+  const traceAxes: Record<Letter, Set<string>> = { x: new Set(), y: new Set() }
   for (const trace of figure.data) {
     if (!CARTESIAN_TRACE_TYPES.includes(traceType(trace))) continue
-    add(trace.xaxis ?? 'x'); add(trace.yaxis ?? 'y')
+    for (const letter of ['x', 'y'] as const) {
+      const id = traceAxis(trace[`${letter}axis`], letter)
+      ids[letter].add(id); traceAxes[letter].add(id)
+    }
   }
   for (const [key, value] of Object.entries(layout)) {
     const id = axisIdFromKey(key)
@@ -65,8 +77,10 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     sourceKey.set(id, key); add(id)
     if (isObj(value)) for (const link of ['anchor', 'overlaying', 'matches', 'scaleanchor']) add(value[link])
   }
-  const annotations = list(layout.annotations), shapes = list(layout.shapes), images = list(layout.images)
-  for (const item of [...annotations, ...shapes, ...images]) {
+  const annotations = list(layout.annotations), shapes = list(layout.shapes)
+  const images = list(layout.images), selections = list(layout.selections)
+  const decorations = [...annotations, ...shapes, ...images, ...selections]
+  for (const item of decorations) {
     for (const k of ['xref', 'yref', 'axref', 'ayref']) add(item[k])
   }
   if (figure.data.length === 0 && ids.x.size === 0 && ids.y.size === 0) { ids.x.add('x'); ids.y.add('y') }
@@ -74,27 +88,48 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
   if (ids.y.size > 0 && ids.x.size === 0) ids.x.add('x')
   const sorted: Record<Letter, string[]> = { x: [...ids.x].sort(byNumber), y: [...ids.y].sort(byNumber) }
 
-  // Plotly's defaults: annotations and shapes refer to the first axis (else paper), images to paper.
+  // Plotly's default ref is the figure's first axis that a trace or an explicit
+  // decoration ref uses — not an axis the layout merely defines — else paper.
+  const refAxis = (value: unknown, letter: Letter) => {
+    const parsed = parseAxisRef(value)
+    return parsed && parsed.axis[0] === letter ? parsed : null
+  }
+  const pool: Record<Letter, string[]> = { x: [...traceAxes.x], y: [...traceAxes.y] }
+  for (const item of decorations) {
+    for (const letter of ['x', 'y'] as const) {
+      const parsed = refAxis(item[`${letter}ref`], letter)
+      if (parsed) pool[letter].push(parsed.axis)
+    }
+  }
+  if (figure.data.length === 0) { pool.x.push(...sorted.x); pool.y.push(...sorted.y) }
+  const defaultRef = (letter: Letter) => [...pool[letter]].sort(byNumber)[0] ?? 'paper'
+
+  // Annotations, shapes and selections default to that axis, images to paper.
+  // An invalid ref is read the same way Plotly reads it: as if omitted.
   const resolveRefs = (item: Obj, fallback: 'axis' | 'paper', kind: string, index: number) => {
     const out: Obj = { ...item }
     for (const letter of ['x', 'y'] as const) {
       const key = `${letter}ref`
       const raw = item[key]
       if (raw === 'container') fail('unsupported-feature', `${kind}[${index}].${key}`, 'container references are not supported')
-      out[key] = raw ?? (fallback === 'axis' ? (sorted[letter][0] ?? 'paper') : 'paper')
+      const valid = raw === 'paper' || refAxis(raw, letter) !== null
+      out[key] = valid ? raw : fallback === 'axis' ? defaultRef(letter) : 'paper'
     }
     return out
   }
   const resolvedAnnotations = annotations.map((a, i) => resolveRefs(a, 'axis', 'annotations', i))
   const resolvedShapes = shapes.map((s, i) => resolveRefs(s, 'axis', 'shapes', i))
   const resolvedImages = images.map((m, i) => resolveRefs(m, 'paper', 'images', i))
-  resolvedShapes.forEach((shape, i) => {
-    for (const letter of ['x', 'y'] as const) {
-      if (shape[`${letter}ref`] !== 'paper') continue
-      if (shape.type === 'path') fail('unsupported-feature', `shapes[${i}]`, 'SVG paths in paper coordinates cannot be moved into a cell')
-      if (shape[`${letter}sizemode`] === 'pixel') fail('unsupported-feature', `shapes[${i}]`, 'pixel-sized shapes anchored in paper space are not supported')
-    }
-  })
+  const resolvedSelections = selections.map((s, i) => resolveRefs(s, 'axis', 'selections', i))
+  for (const [kind, items] of [['shapes', resolvedShapes], ['selections', resolvedSelections]] as const) {
+    items.forEach((item, i) => {
+      for (const letter of ['x', 'y'] as const) {
+        if (item[`${letter}ref`] !== 'paper') continue
+        if (item.type === 'path') fail('unsupported-feature', `${kind}[${i}]`, 'SVG paths in paper coordinates cannot be moved into a cell')
+        if (item[`${letter}sizemode`] === 'pixel') fail('unsupported-feature', `${kind}[${i}]`, 'pixel-sized shapes anchored in paper space are not supported')
+      }
+    })
+  }
 
   // Allocate output axes, x ids then y ids, each in ascending order.
   const map = new Map<string, string>()
@@ -137,9 +172,13 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
   const hideLegend = layout.showlegend === false
   const traces = figure.data.map(trace => {
     const out: Trace = { ...trace }
+    for (const key of BIN_GROUP_KEYS) {
+      const group = trace[key]
+      if (typeof group === 'string' && group !== '') out[key] = `plotly-compose:${panelId}:${group}`
+    }
     if (CARTESIAN_TRACE_TYPES.includes(traceType(trace))) {
-      out.xaxis = map.get(parseAxisRef(trace.xaxis)?.axis ?? 'x')
-      out.yaxis = map.get(parseAxisRef(trace.yaxis)?.axis ?? 'y')
+      out.xaxis = map.get(traceAxis(trace.xaxis, 'x'))
+      out.yaxis = map.get(traceAxis(trace.yaxis, 'y'))
     } else {
       const domain = isObj(trace.domain) ? trace.domain : {}
       out.domain = { ...domain, x: mapRange('x', domain.x), y: mapRange('y', domain.y) }
@@ -148,7 +187,8 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     return out
   })
 
-  const placeDecoration = (item: Obj, defaults: Record<string, number>, lengths: string[] = []) => {
+  /** `defaults` lists the paper coordinates to map, each with Plotly's default (or undefined for none). */
+  const placeDecoration = (item: Obj, defaults: Record<string, number | undefined>, lengths: string[] = []) => {
     const out: Obj = { ...item }
     for (const letter of ['x', 'y'] as const) {
       const ref = item[`${letter}ref`]
@@ -191,6 +231,7 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     annotations: outAnnotations,
     shapes: outShapes,
     images: outImages,
+    selections: resolvedSelections.map(s => placeDecoration(s, { x0: undefined, x1: undefined, y0: undefined, y1: undefined })),
     axes: { x: sorted.x.map(id => map.get(id) as string), y: sorted.y.map(id => map.get(id) as string) },
     ...(title === undefined ? {} : { title }),
     ...(layout.meta === undefined ? {} : { meta: layout.meta }),
@@ -224,6 +265,22 @@ function validate(
       fail('unsupported-feature', `data[${i}].showscale`, 'visible colour bars are not supported; set showscale: false')
     }
   })
+  // A range slider is sized from the whole figure and drawn under its panel, over the next row.
+  const sliderByDefault = new Set(
+    figure.data.filter(t => t.type === 'candlestick' || t.type === 'ohlc').map(t => traceAxis(t.xaxis, 'x')),
+  )
+  const xKeys = new Map<string, string>()
+  for (const key of Object.keys(layout)) {
+    const id = axisIdFromKey(key)
+    if (id?.startsWith('x')) xKeys.set(id, key)
+  }
+  for (const id of new Set([...sliderByDefault, ...xKeys.keys()])) {
+    const key = xKeys.get(id) ?? keyFromAxisId(id)
+    const axis = layout[key]
+    const slider = isObj(axis) ? axis.rangeslider : undefined
+    const visible = isObj(slider) ? slider.visible !== false : slider === undefined ? sliderByDefault.has(id) : Boolean(slider)
+    if (visible) fail('unsupported-feature', `layout.${key}.rangeslider`, 'range sliders are not supported; set rangeslider: { visible: false }')
+  }
   if (layout.grid !== undefined) fail('panel-grid', 'layout.grid', 'panels with their own subplot grid are not supported')
   const template = layout.template
   if ((isObj(template) && Object.keys(template).length > 0) || (typeof template === 'string' && template !== '')) {

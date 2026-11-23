@@ -39,8 +39,13 @@ function legendKey(trace: Trace): string | null {
     return JSON.stringify([type, trace.name, marker.color, outline])
   }
   if (type === 'scatter' || type === 'scattergl') {
+    // Fills, marker outlines and gradients change the swatch; leave such entries separate.
+    if ((trace.fill !== undefined && trace.fill !== 'none') ||
+      ['fillcolor', 'fillpattern', 'fillgradient'].some(k => trace[k] !== undefined)) return null
     if (trace.mode === 'markers') {
       if (!isScalarColour(marker.color)) return null
+      if (['line', 'gradient', 'angle'].some(k => marker[k] !== undefined)) return null
+      if (Array.isArray(marker.size) || Array.isArray(marker.symbol)) return null
       return JSON.stringify([type, 'markers', trace.name, marker.color, marker.symbol ?? null, marker.size ?? null])
     }
     if (trace.mode === 'lines') {

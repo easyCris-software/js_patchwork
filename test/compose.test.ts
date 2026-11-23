@@ -117,6 +117,12 @@ describe('compose() setup and bookkeeping', () => {
     const tree = column(wrap([treated(), treated()], { guides: 'collect' }), wrap([treated()], { guides: 'collect' }))
     expect(compose(tree).data.map(t => t.showlegend)).toEqual([undefined, false, undefined])
   })
+  it("keeps a panel's selections and bin groups on that panel", () => {
+    const selected = fig({ type: 'histogram', x: [1, 2], bingroup: 'a' }, { selections: [{ type: 'rect', xref: 'x', yref: 'y', x0: 0, x1: 1, y0: 0, y1: 1 }] })
+    const { data, layout } = compose([fig({ type: 'histogram', x: [1000], bingroup: 'a' }), selected])
+    expect((layout.selections as Layout[])[0]).toMatchObject({ xref: 'x2', yref: 'y2' })
+    expect(data[0]!.bingroup).not.toBe(data[1]!.bingroup)
+  })
   it('applies explicit gaps and margins', () => {
     const { layout } = compose([fig(), fig()], { gap: { x: 0.2 }, margin: { l: 10 }, width: 800, height: 600 })
     expect(dom(layout, 'xaxis2')[0] - dom(layout, 'xaxis')[1]).toBeCloseTo(0.2)

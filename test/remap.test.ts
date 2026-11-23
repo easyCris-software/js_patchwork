@@ -148,7 +148,50 @@ describe('axis discovery, defaults and links', () => {
   })
   it('accepts every listed cartesian and domain trace type', () => {
     const types = ['scatter', 'scattergl', 'bar', 'histogram', 'box', 'violin', 'funnel', 'waterfall', 'candlestick', 'ohlc', 'image']
-    for (const type of types) expect(() => remapPanel({ data: [{ type } as Trace] }, cell, used(), 'p2')).not.toThrow()
+    const noSlider = { xaxis: { rangeslider: { visible: false } } }
+    for (const type of types) expect(() => remapPanel({ data: [{ type } as Trace], layout: noSlider }, cell, used(), 'p2')).not.toThrow()
     expect(() => remapPanel({ data: [{ type: 'sankey' }] }, cell, used(), 'p2')).not.toThrow()
+  })
+})
+
+describe('final review fixes', () => {
+  it('refuses a visible range slider, including the candlestick and OHLC default', () => {
+    const candle: Trace = { type: 'candlestick', x: [1, 2], open: [1, 2], high: [2, 3], low: [0, 1], close: [1.5, 2.5] }
+    refuses({ data: [candle] }, 'unsupported-feature')
+    refuses({ data: [{ ...candle, type: 'ohlc' }] }, 'unsupported-feature')
+    refuses(fig({}, { xaxis: { rangeslider: {} } }), 'unsupported-feature')
+    expect(() => remapPanel({ data: [candle], layout: { xaxis: { rangeslider: { visible: false } } } }, cell, used(), 'p2')).not.toThrow()
+  })
+  it('keeps histogram bin groups inside their panel', () => {
+    const r = remapPanel({ data: [
+      { type: 'histogram', x: [1], bingroup: 'a' },
+      { type: 'histogram2d', x: [1], y: [1], xbingroup: 'b', ybingroup: 'c', showscale: false },
+    ] }, cell, used(), 'p2')
+    expect(r.traces[0]!.bingroup).not.toBe('a'); expect(r.traces[0]!.bingroup).toContain('p2')
+    expect(r.traces[1]).toMatchObject({ xbingroup: expect.stringContaining('p2'), ybingroup: expect.stringContaining('p2') })
+  })
+  it('moves selections into the cell like shapes', () => {
+    const r = remapPanel(fig({}, { selections: [
+      { type: 'rect', xref: 'x', yref: 'y', x0: 0.5, x1: 1.5, y0: 2.5, y1: 3.5 },
+      { type: 'rect', xref: 'paper', yref: 'paper', x0: 0, x1: 1, y0: 0, y1: 1 },
+    ] }), cell, used(), 'p2')
+    expect(r.selections[0]).toMatchObject({ xref: 'x2', yref: 'y2', x0: 0.5, x1: 1.5 })
+    expect(r.selections[1]).toMatchObject({ x0: 0.5, x1: 1, y0: 0, y1: 0.5 })
+  })
+  it('treats invalid decoration refs as omitted, the way Plotly does', () => {
+    const r = remapPanel(fig({}, {
+      annotations: [{ xref: 'xaxis', yref: 'yaxis', x: 1.5, y: 3.5, text: 'peak' }],
+      images: [{ xref: 'bogus', yref: 'paper', x: 0, y: 1, sizex: 1, sizey: 1 }],
+    }), cell, used(), 'p2')
+    expect(r.annotations[0]).toMatchObject({ xref: 'x2', yref: 'y2', x: 1.5, y: 3.5 })
+    expect(r.images[0]).toMatchObject({ xref: 'paper', x: 0.5 })
+  })
+  it("sends a trace with an invalid axis to its own panel's first axis", () => {
+    const r = remapPanel({ data: [{ y: [1], xaxis: 'x2' }, { y: [2], xaxis: 'xaxis2' }] }, cell, used(), 'p2')
+    expect(r.traces.map(t => t.xaxis)).toEqual(['x3', 'x2'])
+  })
+  it('defaults decoration refs to paper on a pie panel whose layout still defines axes', () => {
+    const r = remapPanel({ data: [{ type: 'pie', values: [1] }], layout: { xaxis: {}, yaxis: {}, annotations: [{ text: 'n' }] } }, cell, used(), 'p2')
+    expect(r.annotations[0]).toMatchObject({ xref: 'paper', yref: 'paper' })
   })
 })

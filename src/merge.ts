@@ -15,7 +15,7 @@ export const MODE_KEYS: Record<string, { governs: readonly string[]; plotlyDefau
 const isPanelOwned = (key: string) =>
   /^[xy]axis\d*$/.test(key) ||
   /^legend\d*$/.test(key) ||
-  ['annotations', 'shapes', 'images', 'title', 'margin', 'width', 'height', 'grid', 'meta', 'autosize', 'showlegend'].includes(key)
+  ['annotations', 'shapes', 'images', 'selections', 'title', 'margin', 'width', 'height', 'grid', 'meta', 'autosize', 'showlegend'].includes(key)
 
 function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
