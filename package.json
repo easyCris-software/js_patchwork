@@ -33,6 +33,10 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@types/node": "^22.20.5",
+    "playwright-core": "^1.57.0",
+    "plotly2": "npm:plotly.js-dist-min@^2.35.2",
+    "plotly4": "npm:plotly.js-dist-min@^4.3.0",
     "tsup": "^9.0.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.1"
