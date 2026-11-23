@@ -76,7 +76,7 @@ Following patchwork's `as_areas`:
 - Areas are assigned to children in label sort order, using `localeCompare(…, 'en')` for reproducible English ordering (R follows its collation locale): `1 2 a A b B`.
 - An `Area[]` design (from `area()`) is used as given, and overlaps are allowed. The grid size is `max(b) × max(r)`.
 
-**Too few areas.** Extra children are dropped, with warning `dropped-panels`. Too many areas: the extras stay empty.
+**Too few areas.** Extra children are dropped. The `dropped-panels` warning identifies their panel ids, including panels inside a dropped composition. Too many areas: the extras stay empty.
 
 ### Geometry
 
@@ -111,7 +111,7 @@ Each panel's cartesian axes get fresh, globally numbered ids, allocated in depth
   - `splom`
 - Cartesian v0.1 types: `scatter` (also the default), `scattergl`, `bar`, `histogram`, `histogram2d`, `histogram2dcontour`, `heatmap`, `contour`, `box`, `violin`, `funnel`, `waterfall`, `candlestick`, `ohlc` and `image`. Accept these and the domain types above. Unknown trace types and Smith subplots also raise `unsupported-subplot`. A domain-only figure acquires no Cartesian axes unless it actually references them.
 - **`layout.grid`.** A panel whose layout has `grid` gets error `panel-grid`.
-- **Panel titles.** A panel's `layout.title` (a string or `{ text }`) becomes a paper annotation at the cell's top-left (`xanchor: 'left'`, `yanchor: 'bottom'`).
+- **Panel titles.** A nonempty panel title (a string or `{ text, font? }`) becomes a paper annotation with its explicit font at the cell's top-left (`xanchor: 'left'`, `yanchor: 'bottom'`).
 - **Empty panels.** An empty panel (no traces) still gets one `x`/`y` pair, so its cell shows axes.
 
 ## 6. Figure-level settings
@@ -160,7 +160,7 @@ These keys are owned by panels and never merged: `xaxis*`, `yaxis*`, `annotation
 
 **Placement:**
 - **Tag:** a paper annotation at the cell's top-left corner (`xanchor: 'right'`, `yanchor: 'bottom'`, `xshift: -4`, font size 14).
-- **Title:** `layout.title = { text, x: 0, xref: 'paper', xanchor: 'left' }`. It is left-aligned, as in ggplot.
+- **Title:** align the left edge with the plotting area and the top with the figure container. Reserve 8 pixels above the text so that a subtitle has its own line.
 - **Subtitle:** an annotation at paper (0, 1), `yanchor: 'bottom'`, `yshift: 24`.
 - **Caption:** an annotation at paper (1, 0), `xanchor: 'right'`, `yanchor: 'top'`, `yshift: -36`.
 
@@ -168,7 +168,7 @@ These keys are owned by panels and never merged: `xaxis*`, `yaxis*`, `annotation
 
 **Modes.** A panel's effective mode is `'collect'` when its parent's effective mode is `'collect'` and its own is not `'keep'`. Otherwise it is its own value (default `'auto'`).
 
-**v0.1 keeps one figure legend.** Each collecting subtree has its own collection scope. A child `keep` breaks inheritance. Namespace existing legend groups by panel occurrence, preserving group clicks inside each panel. Panel-owned legend visibility applies before collection.
+**v0.1 keeps one figure legend.** Each collecting subtree has its own collection scope. A child `keep` breaks inheritance. Namespace existing legend groups on traces and shapes by panel occurrence, preserving group clicks inside each panel. Honor an explicit panel request to display a single-entry legend. Panel-owned legend visibility applies before collection.
 
 Use a conservative first release: collect simple, visible, ungrouped bars, marker-only scatters or line-only scatters when their trace type, mode, nonempty display name and explicit scalar colour agree. Only collect when all other legend appearance settings are at their known identical defaults.
 

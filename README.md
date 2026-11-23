@@ -62,6 +62,7 @@ A runnable page is in [`examples/browser`](examples/browser/index.html).
 
 **Results:**
 - `layout.meta.compose.panels` lists each panel's `id`, cell `rect`, axis ids and shape offset (`shapeStart`, `shapeCount`), so an app can map edits back to the source figure.
+- A dropped-panel warning includes the ids of the omitted panels.
 - Problems that would misrepresent a chart throw a `ComposeError` with a `code` and the `panels` involved.
 
 ## Differences from patchwork
@@ -70,6 +71,7 @@ A runnable page is in [`examples/browser`](examples/browser/index.html).
 - **Plotly domains instead of ggplot alignment.** Panels are placed by axis domains. Gaps are fixed fractions of the figure rather than measured from label text, so very long axis labels can need a larger `gap`.
 - **One legend in v0.1.** `guides: 'collect'` merges identical entries: same name, type and explicit colour and style. Per-panel legends come in v0.2.
 - **Conflicting chart modes are refused.** A stacked-bar panel next to a grouped-bar panel throws `mode-conflict` instead of silently changing one of them. Pass `onModeConflict: 'first'` to keep the first and get a warning.
+- Histogram bin groups and pie, funnel-area and violin scaling groups are kept within each source panel. Trace and shape legend groups preserve their relationships within that panel.
 - **Automatic colours continue across panels.**
   - Plotly hands out its `colorway` colours by trace position in the whole figure. A panel that relies on automatic colours can therefore change colour once composed: three single-trace panels that are all blue on their own become blue, orange and green.
   - patchwork keeps each plot's colours. Set explicit trace colours when they must match the source plots.

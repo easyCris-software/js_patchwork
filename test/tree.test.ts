@@ -28,6 +28,17 @@ it('lists panels depth-first, skipping spacers', () => {
   expect(panelOccurrences(tree).map(p => p.figure)).toEqual([a, b, c])
   expect(countPanels(column(a, row(b, c)))).toBe(3)
 })
+it('rejects malformed JavaScript children instead of treating them as empty panels', () => {
+  for (const child of [null, 0, {}, { kind: 'unknown' }, { kind: 'panel', figure: {} },
+    { kind: 'composition', children: {}, layout: {} }, { kind: 'composition', children: [] }]) {
+    // @ts-expect-error Plain JavaScript callers can pass these values.
+    expect(() => row(fig(), child)).toThrow(TypeError)
+  }
+  // @ts-expect-error A panel always requires a figure.
+  expect(() => plot({ data: 'not an array' })).toThrow(TypeError)
+  expect(() => wrap(new Array(2))).toThrow(TypeError)
+})
+
 it('recognises figures', () => {
   expect(isFigure({ data: [] })).toBe(true)
   expect(isFigure({ kind: 'panel', figure: fig() })).toBe(false)

@@ -24,6 +24,18 @@ it('uses an Area[] design as given, sizing the grid from it', () => {
   const p = placeChildren({ design: [area(1, 1, 2, 1), area(1, 2)] }, 2)
   expect([p.nrow, p.ncol]).toEqual([2, 2]); expect(p.areas[0]).toEqual({ t: 1, l: 1, b: 2, r: 1 })
 })
+it('validates every raw area before measuring the grid, including unplaced areas', () => {
+  const box = { t: 1, l: 1, b: 2, r: 2 }
+  for (const bad of [{ ...box, t: 0 }, { ...box, l: 3 }, { ...box, b: NaN },
+    { ...box, r: Infinity }, { ...box, b: 1.5 }]) {
+    expect(() => placeChildren({ design: [box, bad] }, 1)).toThrow(expect.objectContaining({ code: 'invalid-area' }))
+  }
+  for (const bad of [null, [null], [{ t: 1, l: 1 }]]) {
+    // @ts-expect-error These can arrive as JSON from untyped consumers.
+    expect(() => placeChildren({ design: bad }, 1)).toThrow(expect.objectContaining({ code: 'invalid-area' }))
+  }
+})
+
 it('recycles track sizes and rejects non-positive ones', () => {
   expect(trackSizes([2, 1], 3)).toEqual([2, 1, 2]); expect(trackSizes(undefined, 2)).toEqual([1, 1])
   expect(() => trackSizes([0], 1)).toThrow(expect.objectContaining({ code: 'invalid-size' }))

@@ -1,5 +1,6 @@
 import { AxisAllocator, axisIdFromKey, keyFromAxisId, parseAxisRef } from './axes'
 import { ComposeError, type ComposeErrorCode } from './errors'
+import { groupId } from './legend'
 import type { ComposeWarning, Figure, Layout, Rect, Trace } from './types'
 
 /** Trace types drawn on x/y axes that v0.1 can place in a cell. */
@@ -24,6 +25,7 @@ export interface RemappedPanel {
   selections: Layout[]
   axes: { x: string[]; y: string[] }
   title?: string
+  titleFont?: Layout
   meta?: unknown
   warnings: ComposeWarning[]
 }
@@ -33,6 +35,13 @@ type Obj = Record<string, unknown>
 const isObj = (value: unknown): value is Obj => typeof value === 'object' && value !== null && !Array.isArray(value)
 const list = (value: unknown): Obj[] => (Array.isArray(value) ? value.filter(isObj) : [])
 const nonEmpty = (value: unknown) => Array.isArray(value) && value.length > 0
+const isPath = (item: Obj) => item.type === 'path' || (item.type === undefined && typeof item.path === 'string' && item.path.length > 0)
+/** Plotly accepts finite numeric strings, but an empty string is not a coordinate. */
+function coordinate(value: unknown): number | undefined {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim() !== '')) return undefined
+  const n = Number(value)
+  return Number.isFinite(n) ? n : undefined
+}
 const axisNumber = (id: string) => (id.length === 1 ? 1 : Number(id.slice(1)))
 const byNumber = (a: string, b: string) => axisNumber(a) - axisNumber(b)
 const traceType = (trace: Trace) => trace.type ?? 'scatter'
@@ -102,7 +111,7 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     }
   }
   if (figure.data.length === 0) { pool.x.push(...sorted.x); pool.y.push(...sorted.y) }
-  const defaultRef = (letter: Letter) => [...pool[letter]].sort(byNumber)[0] ?? 'paper'
+  const defaultRefs = { x: pool.x.sort(byNumber)[0] ?? 'paper', y: pool.y.sort(byNumber)[0] ?? 'paper' }
 
   // Annotations, shapes and selections default to that axis, images to paper.
   // An invalid ref is read the same way Plotly reads it: as if omitted.
@@ -113,7 +122,7 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
       const raw = item[key]
       if (raw === 'container') fail('unsupported-feature', `${kind}[${index}].${key}`, 'container references are not supported')
       const valid = raw === 'paper' || refAxis(raw, letter) !== null
-      out[key] = valid ? raw : fallback === 'axis' ? defaultRef(letter) : 'paper'
+      out[key] = valid ? raw : fallback === 'axis' ? defaultRefs[letter] : 'paper'
     }
     return out
   }
@@ -125,7 +134,7 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     items.forEach((item, i) => {
       for (const letter of ['x', 'y'] as const) {
         if (item[`${letter}ref`] !== 'paper') continue
-        if (item.type === 'path') fail('unsupported-feature', `${kind}[${i}]`, 'SVG paths in paper coordinates cannot be moved into a cell')
+        if (isPath(item)) fail('unsupported-feature', `${kind}[${i}]`, 'SVG paths in paper coordinates cannot be moved into a cell')
         if (item[`${letter}sizemode`] === 'pixel') fail('unsupported-feature', `${kind}[${i}]`, 'pixel-sized shapes anchored in paper space are not supported')
       }
     })
@@ -154,27 +163,45 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
       const source = key !== undefined && isObj(layout[key]) ? (layout[key] as Obj) : {}
       const axis: Obj = { ...source }
       const anchor = parseAxisRef(source.anchor)
+      const position = coordinate(source.position)
       if (anchor && anchor.axis[0] === counter && !anchor.domain) axis.anchor = map.get(anchor.axis)
       else if (source.anchor !== 'free') {
-        axis.anchor = typeof source.position === 'number' ? 'free' : map.get(sorted[counter][0] as string)
+        axis.anchor = position !== undefined ? 'free' : map.get(sorted[counter][0] as string)
       }
       for (const link of ['overlaying', 'matches', 'scaleanchor']) {
         if (parseAxisRef(source[link])) axis[link] = remapRef(source[link])
       }
       if (!parseAxisRef(source.overlaying)) axis.domain = mapRange(letter, source.domain)
       if (axis.anchor === 'free') {
-        axis.position = along[counter](typeof source.position === 'number' ? source.position : 0)
+        axis.position = along[counter](position ?? 0)
+      }
+      if (letter === 'x' && isObj(source.rangeselector)) {
+        const selector = { ...source.rangeselector }
+        for (const dim of ['x', 'y'] as const) {
+          const value = coordinate(selector[dim])
+          if (value !== undefined) selector[dim] = along[dim](value)
+        }
+        axis.rangeselector = selector
       }
       axisLayout[keyFromAxisId(map.get(id) as string)] = axis
     }
   }
 
   const hideLegend = layout.showlegend === false
-  const traces = figure.data.map(trace => {
+  const panelGroup = (group: string) => `js-patchwork:${JSON.stringify([panelId, group])}`
+  const traces = figure.data.map((trace, index) => {
     const out: Trace = { ...trace }
     for (const key of BIN_GROUP_KEYS) {
-      const group = trace[key]
-      if (typeof group === 'string' && group !== '') out[key] = `js-patchwork:${panelId}:${group}`
+      const group = groupId(trace[key])
+      if (group !== undefined) out[key] = panelGroup(group)
+    }
+    const type = traceType(trace)
+    if (type === 'violin' && !coordinate(trace.width)) {
+      // Plotly defaults violin scalegroup to the display name (including its generated name).
+      out.scalegroup = panelGroup(String(trace.scalegroup ?? trace.name ?? `trace ${index}`))
+    } else if (type === 'pie' || type === 'funnelarea') {
+      const group = groupId(trace.scalegroup)
+      if (group !== undefined) out.scalegroup = panelGroup(group)
     }
     if (CARTESIAN_TRACE_TYPES.includes(traceType(trace))) {
       out.xaxis = map.get(traceAxis(trace.xaxis, 'x'))
@@ -194,11 +221,11 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
       const ref = item[`${letter}ref`]
       if (ref === 'paper') {
         for (const key of Object.keys(defaults).filter(k => k[0] === letter)) {
-          const value = typeof item[key] === 'number' ? (item[key] as number) : defaults[key]
+          const value = coordinate(item[key]) ?? defaults[key]
           if (value !== undefined) out[key] = along[letter](value)
         }
         for (const key of lengths.filter(k => k.endsWith(letter))) {
-          if (typeof item[key] === 'number') out[key] = (item[key] as number) * (letter === 'x' ? w : h)
+          out[key] = (coordinate(item[key]) ?? 0) * (letter === 'x' ? w : h)
         }
       } else {
         out[`${letter}ref`] = remapRef(ref)
@@ -208,19 +235,17 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     return out
   }
   const outAnnotations = resolvedAnnotations.map(a => placeDecoration(a, { x: 0.5, y: 0.5 }))
+  if (figure.data.length === 0) {
+    // Axis layout alone does not register a subplot alongside another panel's data.
+    outAnnotations.push({ xref: map.get(sorted.x[0]!), yref: map.get(sorted.y[0]!), visible: false })
+  }
   const outShapes = resolvedShapes.map(s => {
-    const defaults: Record<string, number> = s.type === 'path' ? {} : { x0: 0.25, x1: 0.75, y0: 0.25, y1: 0.75 }
+    const defaults: Record<string, number> = isPath(s) ? {} : { x0: 0.25, x1: 0.75, y0: 0.25, y1: 0.75 }
     const out = placeDecoration(s, defaults)
     if (hideLegend) out.showlegend = false
     return out
   })
-  const outImages = resolvedImages.map(m => {
-    const out = placeDecoration(m, { x: 0, y: 0 }, ['sizex', 'sizey'])
-    for (const [key, letter] of [['sizex', 'x'], ['sizey', 'y']] as const) {
-      if (m[`${letter}ref`] === 'paper' && typeof m[key] !== 'number') out[key] = 0
-    }
-    return out
-  })
+  const outImages = resolvedImages.map(m => placeDecoration(m, { x: 0, y: 0 }, ['sizex', 'sizey']))
 
   const title = typeof layout.title === 'string' ? layout.title
     : isObj(layout.title) && typeof layout.title.text === 'string' ? layout.title.text : undefined
@@ -233,7 +258,7 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     images: outImages,
     selections: resolvedSelections.map(s => placeDecoration(s, { x0: undefined, x1: undefined, y0: undefined, y1: undefined })),
     axes: { x: sorted.x.map(id => map.get(id) as string), y: sorted.y.map(id => map.get(id) as string) },
-    ...(title === undefined ? {} : { title }),
+    ...(title?.trim() ? { title, ...(isObj(layout.title) && isObj(layout.title.font) ? { titleFont: { ...layout.title.font } } : {}) } : {}),
     ...(layout.meta === undefined ? {} : { meta: layout.meta }),
     warnings: [],
   }
@@ -291,6 +316,11 @@ function validate(
     if (/^legend\d+$/.test(key)) fail('unsupported-feature', `layout.${key}`, 'secondary legends are not supported')
   }
   if (nonEmpty((figure as { frames?: unknown }).frames)) fail('unsupported-feature', 'frames', 'animation frames are not supported')
+  list(layout.shapes).forEach((shape, i) => {
+    if (shape.legend !== undefined && shape.legend !== 'legend') {
+      fail('unsupported-feature', `layout.shapes[${i}].legend`, 'secondary legends are not supported')
+    }
+  })
   for (const key of ['updatemenus', 'sliders']) {
     if (nonEmpty(layout[key])) fail('unsupported-feature', `layout.${key}`, 'update menus and sliders are not supported')
   }

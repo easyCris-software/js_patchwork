@@ -95,9 +95,23 @@ describe('collection boundaries', () => {
     const sized = marks({ size: [1, 2] })
     expect(hidden(collectLegends([{ traces: [sized], mode: 'collect' }, { traces: [{ ...sized }], mode: 'collect' }]))).toEqual([])
   })
+  it('namespaces numeric legend groups per panel, as Plotly reads them as text', () => {
+    const out = collectLegends([
+      { traces: [{ ...bar('A', 'red'), legendgroup: 1 }], mode: 'auto' },
+      { traces: [{ ...bar('B', 'red'), legendgroup: 1 }], mode: 'auto' },
+    ])
+    expect(typeof out[0]![0]!.legendgroup).toBe('string')
+    expect(out[0]![0]!.legendgroup).not.toBe(out[1]![0]!.legendgroup)
+  })
   it('shares data arrays and leaves untouched traces as the same objects', () => {
     const plain: Trace = { type: 'scatter', x: [1, 2], y: [3, 4] }
     const out = collectLegends([{ traces: [plain], mode: 'collect' }])
     expect(out[0]![0]).toBe(plain)
   })
+})
+
+it('leaves typed per-point marker sizes uncollected', () => {
+  const trace = { type: 'scatter', mode: 'markers', name: 'Dots', marker: { color: 'blue', size: new Float32Array([3, 8]) } }
+  const out = collectLegends([{ traces: [trace, trace], mode: 'collect' }])
+  expect(out[0]![1]!.showlegend).toBeUndefined()
 })

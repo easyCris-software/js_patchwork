@@ -12,6 +12,12 @@ it('applies relative widths', () => {
   const tracks = { widths: [2, 1], heights: [1] }
   near(areaRect({ t: 1, l: 1, b: 1, r: 1 }, tracks, FULL_RECT, { x: 0, y: 0 }), { x0: 0, x1: 2 / 3, y0: 0, y1: 1 })
 })
+it('keeps the proportions when finite track weights overflow their sum', () => {
+  const huge = Number.MAX_VALUE
+  const tracks = { widths: [huge, huge], heights: [huge, huge] }
+  near(areaRect({ t: 1, l: 2, b: 2, r: 2 }, tracks, FULL_RECT, { x: 0, y: 0 }), { x0: 0.5, x1: 1, y0: 0, y1: 1 })
+})
+
 it('lets a spanning area include the gap it crosses', () => {
   near(areaRect({ t: 1, l: 1, b: 1, r: 2 }, even2, FULL_RECT, { x: 0.1, y: 0.1 }), { x0: 0, x1: 1, y0: 0.55, y1: 1 })
 })

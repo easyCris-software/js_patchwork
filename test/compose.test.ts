@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { axisIdFromKey, keyFromAxisId } from '../src/axes'
-import { annotate, column, compose, plot, row, spacer, wrap } from '../src/index'
+import { DEFAULT_GAP, DEFAULT_MARGIN, annotate, column, compose, plot, row, spacer, wrap } from '../src/index'
 import type { Layout } from '../src/types'
 import { deepFreeze, fig } from './helpers'
 
@@ -123,9 +123,62 @@ describe('compose() setup and bookkeeping', () => {
     expect((layout.selections as Layout[])[0]).toMatchObject({ xref: 'x2', yref: 'y2' })
     expect(data[0]!.bingroup).not.toBe(data[1]!.bingroup)
   })
+  it('keeps numeric legend and scale groups apart across panels', () => {
+    const { data } = compose([fig({ name: 'A', legendgroup: 1 }), fig({ name: 'B', legendgroup: 1 })])
+    expect(data[0]!.legendgroup).not.toBe(data[1]!.legendgroup)
+    const pie = (values: number[]) => ({ data: [{ type: 'pie', values, scalegroup: 1 }] })
+    const pies = compose([pie([1]), pie([100])]).data
+    expect(pies[0]!.scalegroup).not.toBe(pies[1]!.scalegroup)
+  })
+  it('reserves room above the top row for large panel-title fonts', () => {
+    const big = fig({}, { title: { text: 'Growth', font: { size: 20 } } })
+    const { layout } = compose(annotate(row(big, fig()), { title: 'T', subtitle: 'S' }))
+    const subtitle = (layout.annotations as Layout[]).find(a => a.text === 'S')!
+    expect(subtitle.yshift).toBe(30)
+    expect((layout.margin as { t: number }).t).toBe(96)
+    const plain = compose(annotate(row(fig({}, { title: 'Plot 1' }), fig()), { title: 'T', subtitle: 'S' })).layout
+    expect((plain.annotations as Layout[]).find(a => a.text === 'S')!.yshift).toBe(24)
+    expect((plain.margin as { t: number }).t).toBe(90)
+    const lower = compose(annotate(column(fig(), fig({}, { title: { text: 'Low', font: { size: 30 } } })), { subtitle: 'S' })).layout
+    expect((lower.margin as { t: number }).t).toBe(60)
+  })
   it('applies explicit gaps and margins', () => {
     const { layout } = compose([fig(), fig()], { gap: { x: 0.2 }, margin: { l: 10 }, width: 800, height: 600 })
     expect(dom(layout, 'xaxis2')[0] - dom(layout, 'xaxis')[1]).toBeCloseTo(0.2)
     expect(layout).toMatchObject({ margin: { t: 40, r: 20, b: 50, l: 10 }, width: 800, height: 600 })
   })
+})
+
+it('keeps partial margins finite and exported defaults stable', () => {
+  expect(compose(fig(), { margin: { t: undefined, r: 0 } }).layout.margin).toEqual({ t: 40, r: 0, b: 50, l: 60 })
+  expect(Object.isFrozen(DEFAULT_MARGIN)).toBe(true)
+  expect(Object.isFrozen(DEFAULT_GAP)).toBe(true)
+})
+it('rejects non-finite and negative margins', () => {
+  for (const b of [NaN, Infinity, -1]) {
+    expect(() => compose(fig(), { margin: { b } })).toThrow(expect.objectContaining({ code: 'invalid-size' }))
+  }
+})
+it('keeps a requested single-entry legend and links shape groups only within their own panel', () => {
+  const panel = fig({ legendgroup: 'data' }, { showlegend: true, shapes: [{ type: 'line', legendgroup: 'data', showlegend: true }] })
+  expect(compose(panel).layout.showlegend).toBe(true)
+  const { data, layout } = compose([panel, panel])
+  const groups = (layout.shapes as Layout[]).map(shape => shape.legendgroup)
+  expect(groups).toEqual(data.map(t => t.legendgroup))
+  expect(groups[0]).not.toBe(groups[1])
+})
+it('keeps the source title font and skips empty panel titles', () => {
+  const font = { size: 18, color: 'red' }
+  const result = compose([fig({}, { title: { text: 'Source', font } }), fig({}, { title: '   ' })])
+  expect(result.layout.annotations).toEqual([expect.objectContaining({ text: 'Source', font })])
+})
+it('lists nested dropped panel occurrences and skips spacers in diagnostics', () => {
+  const { warnings } = compose(wrap([fig(), row(plot(fig(), { id: 'unused' }), spacer(), fig())], { design: 'A' }))
+  expect(warnings).toEqual([expect.objectContaining({ code: 'dropped-panels', panels: ['unused', 'panel-3'] })])
+})
+
+it('keeps automatic ids distinct from explicitly named dropped panels', () => {
+  const { layout, warnings } = compose(wrap([fig(), plot(fig(), { id: 'panel-1' })], { design: 'A' }))
+  expect(layout.meta).toMatchObject({ compose: { panels: [{ id: 'panel-2' }] } })
+  expect(warnings[0]?.panels).toEqual(['panel-1'])
 })

@@ -11,9 +11,8 @@
   <script>
     // Load one of the two pinned Plotly bundles: ?plotly=plotly2 (default) or ?plotly=plotly4.
     (function () {
-      var allowed = { plotly2: true, plotly4: true }
       var requested = new URLSearchParams(location.search).get('plotly') || 'plotly2'
-      var bundle = allowed[requested] ? requested : 'plotly2'
+      var bundle = requested === 'plotly4' ? 'plotly4' : 'plotly2'
       window.__plotlyReady = new Promise(function (resolve, reject) {
         var script = document.createElement('script')
         script.src = '../../node_modules/' + bundle + '/plotly.min.js'
@@ -42,6 +41,7 @@
         data: [{ type: 'scatter', mode: 'markers', name: 'B', x: [1, 2, 3, 4], y: [5, 3, 4, 2], marker: { color: 'rgb(0,0,220)', size: 10 } }],
         layout: {
           title: { text: 'Decline' },
+          xaxis: { range: [0, 5] }, yaxis: { range: [0, 6] },
           // A significance bracket in data coordinates.
           shapes: [{ type: 'path', xref: 'x', yref: 'y', path: 'M 1 5.3 L 1 5.6 L 3 5.6 L 3 5.3', line: { color: 'black', width: 2 }, name: 'sig_bracket_0' }],
         },
@@ -53,7 +53,9 @@
 
       // Two stacked panels beside one tall panel, tagged A, B, C.
       const result = compose(
-        annotate(row(column(growth, decline), counts), { tagLevels: 'A', title: 'Example' }),
+        annotate(row(column(growth, decline), counts), {
+          tagLevels: 'A', title: 'Example', subtitle: 'Three panels', caption: 'Source: example data',
+        }),
         { width: 900, height: 640 },
       )
       await Plotly.newPlot('chart', result.data, result.layout)

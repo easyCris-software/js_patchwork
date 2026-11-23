@@ -75,7 +75,7 @@ describe.each(['plotly2', 'plotly4'])('the browser example with %s', bundle => {
       expect(rendered.traces).toEqual([['x', 'y'], ['x2', 'y2'], ['x3', 'y3']])
     }))
 
-  it('keeps the bracket in its panel and the tags and titles unclipped and apart', () =>
+  it('places the bracket at its data coordinates and keeps all figure labels unclipped and apart', () =>
     withExample(bundle, async page => {
       const result = await page.evaluate(() => {
         const gd = document.getElementById('chart') as any
@@ -96,9 +96,13 @@ describe.each(['plotly2', 'plotly4'])('the browser example with %s', bundle => {
         return { panel, bracket, labels, size: { width: svg.width, height: svg.height } }
       })
       const { panel, bracket, labels, size } = result
-      expect(bracket.left).toBeGreaterThanOrEqual(panel.left - 2); expect(bracket.right).toBeLessThanOrEqual(panel.right + 2)
-      expect(bracket.top).toBeGreaterThanOrEqual(panel.top - 2); expect(bracket.bottom).toBeLessThanOrEqual(panel.bottom + 2)
-      const names = ['A', 'B', 'C', 'Growth', 'Decline', 'Counts', '__title']
+      // Fixture ranges [0,5] and [0,6], bracket corners (1,5.6) and (3,5.3).
+      const width = panel.right - panel.left, height = panel.bottom - panel.top
+      expect(Math.abs(bracket.left - (panel.left + width / 5))).toBeLessThan(1)
+      expect(Math.abs(bracket.right - (panel.left + 3 * width / 5))).toBeLessThan(1)
+      expect(Math.abs(bracket.top - (panel.bottom - height * 5.6 / 6))).toBeLessThan(1)
+      expect(Math.abs(bracket.bottom - (panel.bottom - height * 5.3 / 6))).toBeLessThan(1)
+      const names = ['A', 'B', 'C', 'Growth', 'Decline', 'Counts', '__title', 'Three panels', 'Source: example data']
       for (const name of names) {
         const b = labels[name]
         expect(b, name).toBeDefined()
@@ -146,6 +150,114 @@ describe.each(['plotly2', 'plotly4'])('the browser example with %s', bundle => {
       })
       expect([counts.width, counts.height]).toEqual([900, 640])
       for (const colour of ['red', 'blue', 'green', 'bracket'] as const) expect(counts[colour], colour).toBeGreaterThan(30)
+    }))
+
+  it('keeps a large top-row panel title clear of the figure title and subtitle', () =>
+    withExample(bundle, async page => {
+      const rendered = await page.evaluate(async () => {
+        const { annotate, compose, row } = (window as any).jsPatchwork
+        const titled = (size: number) => ({ data: [{ x: [1, 2], y: [1, 2] }], layout: { title: { text: 'Big', font: { size } } } })
+        const out: Array<{ size: number; labels: Record<string, { left: number; top: number; right: number; bottom: number }> }> = []
+        for (const size of [20, 30]) {
+          const result = compose(annotate(row(titled(size), { data: [{ x: [1], y: [1] }] }), { title: 'Figure', subtitle: 'Sub' }), { width: 700, height: 400 })
+          const div = document.createElement('div'); document.body.appendChild(div)
+          await (window as any).Plotly.newPlot(div, result.data, result.layout)
+          const svg = div.querySelector('.main-svg')!.getBoundingClientRect()
+          const box = (el: Element) => {
+            const r = el.getBoundingClientRect()
+            return { left: r.left - svg.left, top: r.top - svg.top, right: r.right - svg.left, bottom: r.bottom - svg.top }
+          }
+          const labels: Record<string, ReturnType<typeof box>> = {}
+          for (const note of Array.from(div.querySelectorAll('.annotation'))) {
+            labels[note.querySelector('.annotation-text')?.textContent ?? ''] = box(note.querySelector('.annotation-text-g') ?? note)
+          }
+          labels.Figure = box(div.querySelector('.gtitle')!)
+          out.push({ size, labels })
+          div.remove()
+        }
+        return out
+      })
+      for (const { size, labels } of rendered) {
+        const names = ['Big', 'Sub', 'Figure']
+        for (const name of names) {
+          expect(labels[name], `${name} at ${size}px`).toBeDefined()
+          expect(labels[name]!.top, `${name} at ${size}px`).toBeGreaterThanOrEqual(0)
+        }
+        for (const [i, a] of names.entries()) {
+          for (const b of names.slice(i + 1)) {
+            const p = labels[a]!, q = labels[b]!
+            const overlap = p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1
+            expect(overlap, `${a} overlaps ${b} at ${size}px`).toBe(false)
+          }
+        }
+      }
+    }))
+
+  it('draws the tick axes for empty panels alone and alongside populated panels', () =>
+    withExample(bundle, async page => {
+      const missing = await page.evaluate(async () => {
+        const { compose, row } = (window as any).jsPatchwork
+        const empty = { data: [] }, filled = { data: [{ x: [1], y: [1] }] }
+        const missing: string[] = []
+        for (const panels of [[empty], [empty, empty], [filled, empty]]) {
+          const result = compose(row(...panels))
+          const gd = document.getElementById('chart')!
+          await (window as any).Plotly.newPlot(gd, result.data, result.layout)
+          panels.forEach((panel, i) => {
+            if (panel !== empty) return
+            for (const axis of ['x', 'y']) {
+              const selector = '.' + axis + (i === 0 ? '' : i + 1) + 'tick text'
+              if (!gd.querySelector(selector)) missing.push(selector)
+            }
+          })
+        }
+        return missing
+      })
+      expect(missing).toEqual([])
+    }))
+
+  it('renders a financial trace beside a panel with an independently scaled overlay axis', () =>
+    withExample(bundle, async page => {
+      const rendered = await page.evaluate(async () => {
+        const { compose, row } = (window as any).jsPatchwork
+        const financial = {
+          data: [{ type: 'candlestick', x: [1, 2], open: [3, 6], high: [7, 8], low: [1, 2], close: [5, 4] }],
+          layout: { xaxis: { rangeslider: { visible: false } } },
+        }
+        const overlay = {
+          data: [{ x: [0, 1], y: [0, 1] }, { x: [0, 1], y: [100, 200], yaxis: 'y2' }],
+          layout: { xaxis: { range: [0, 1] }, yaxis: { range: [0, 1] }, yaxis2: { overlaying: 'y', side: 'right', range: [100, 200] } },
+        }
+        const result = compose(row(financial, overlay))
+        const gd = document.getElementById('chart') as any
+        await (window as any).Plotly.newPlot(gd, result.data, result.layout)
+        const paths = [...gd.querySelectorAll('.subplot.xy path.box')] as SVGPathElement[]
+        const leftTrace = gd._fullLayout.xaxis
+        const left = gd.getBoundingClientRect().left + leftTrace._offset
+        const right = left + leftTrace._length
+        return {
+          candlesInLeftPanel: paths.filter(p => {
+            const b = p.getBoundingClientRect()
+            return b.width > 0 && b.height > 0 && b.left >= left - 1 && b.right <= right + 1
+          }).length,
+          sliders: gd.querySelectorAll('.rangeslider-container').length,
+          overlay: gd._fullLayout.yaxis3.overlaying,
+          anchor: gd._fullLayout.yaxis3.anchor,
+          range: gd._fullLayout.yaxis3.range,
+          overlayDomain: gd._fullLayout.yaxis3.domain,
+          primaryDomain: gd._fullLayout.yaxis2.domain,
+          overlayTrace: [gd._fullData[2].xaxis, gd._fullData[2].yaxis],
+          rightTickCount: gd.querySelectorAll('.y3tick text').length,
+        }
+      })
+      expect(rendered.candlesInLeftPanel).toBe(2)
+      expect(rendered.sliders).toBe(0)
+      expect(rendered.overlay).toBe('y2')
+      expect(rendered.anchor).toBe('x2')
+      expect(rendered.range).toEqual([100, 200])
+      expect(rendered.overlayDomain).toEqual(rendered.primaryDomain)
+      expect(rendered.overlayTrace).toEqual(['x2', 'y3'])
+      expect(rendered.rightTickCount).toBeGreaterThan(0)
     }))
 
   it('toggles only the clicked group of collected legend entries', () =>

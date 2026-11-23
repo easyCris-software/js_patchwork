@@ -11,10 +11,15 @@ export function isFigure(value: unknown): value is Figure {
 }
 
 export function toNode(child: Node | Figure): Node {
-  return isFigure(child) ? plot(child) : child
+  if (isFigure(child)) return plot(child)
+  if (child?.kind === 'spacer' || (child?.kind === 'panel' && isFigure(child.figure))) return child
+  if (child?.kind === 'composition' && Array.isArray(child.children) &&
+      child.layout !== null && typeof child.layout === 'object' && !Array.isArray(child.layout)) return child
+  throw new TypeError('Expected a Plotly figure with a data array, a panel, a spacer or a composition.')
 }
 
 export function plot(figure: Figure, opts: { id?: string } = {}): PanelNode {
+  if (!isFigure(figure)) throw new TypeError('plot() expects a Plotly figure with a data array.')
   return opts.id === undefined ? { kind: 'panel', figure } : { kind: 'panel', figure, id: opts.id }
 }
 
@@ -23,7 +28,8 @@ export function spacer(): SpacerNode {
 }
 
 export function wrap(children: Array<Node | Figure>, layout: LayoutSpec = {}): CompositionNode {
-  return { kind: 'composition', children: children.map(toNode), layout: { ...layout } }
+  if (!Array.isArray(children)) throw new TypeError('wrap() expects an array of children.')
+  return { kind: 'composition', children: Array.from(children, toNode), layout: { ...layout } }
 }
 
 /** Children side by side (patchwork's `|`). */

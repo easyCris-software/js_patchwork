@@ -17,16 +17,18 @@ export function toRoman(n: number): string {
 
 /** The first `n` labels of a tag level; labels past the end of a finite sequence are ''. */
 export function tagSequence(level: TagLevel, n: number): string[] {
-  return Array.from({ length: n }, (_, i) => {
-    if (typeof level !== 'string') return level[i] ?? ''
-    switch (level) {
-      case 'A': return i < 26 ? String.fromCharCode(65 + i) : ''
-      case 'a': return i < 26 ? String.fromCharCode(97 + i) : ''
-      case '1': return String(i + 1)
-      case 'I': return toRoman(i + 1)
-      case 'i': return toRoman(i + 1).toLowerCase()
-    }
-  })
+  return Array.from({ length: n }, (_, i) => labelAt(level, i))
+}
+
+function labelAt(level: TagLevel, i: number): string {
+  if (typeof level !== 'string') return level[i] ?? ''
+  switch (level) {
+    case 'A': return i < 26 ? String.fromCharCode(65 + i) : ''
+    case 'a': return i < 26 ? String.fromCharCode(97 + i) : ''
+    case '1': return String(i + 1)
+    case 'I': return toRoman(i + 1)
+    case 'i': return toRoman(i + 1).toLowerCase()
+  }
 }
 
 /**
@@ -41,7 +43,6 @@ export function assignTags(root: CompositionNode, annotation: AnnotationSpec | u
   if (!levels || levels.length === 0) return Array.from({ length: count }, () => '')
   const sep = annotation?.tagSep ?? ''
   const suffix = annotation?.tagSuffix ?? ''
-  const label = (level: TagLevel, i: number) => tagSequence(level, i + 1)[i] ?? ''
   const out: string[] = []
 
   const walk = (node: CompositionNode, at: TagLevel[], prefix: string, start: number): number => {
@@ -49,11 +50,11 @@ export function assignTags(root: CompositionNode, annotation: AnnotationSpec | u
     for (const child of node.children) {
       if (child.kind === 'spacer') continue
       if (child.kind === 'panel') {
-        const own = label(at[0] as TagLevel, i)
+        const own = labelAt(at[0] as TagLevel, i)
         out.push(own === '' ? '' : prefix + own + suffix)
         i++
       } else if (child.layout.tagLevel === 'new' && at.length > 1) {
-        walk(child, at.slice(1), prefix + label(at[0] as TagLevel, i) + sep, 0)
+        walk(child, at.slice(1), prefix + labelAt(at[0] as TagLevel, i) + sep, 0)
         i++
       } else {
         i = walk(child, at, prefix, i)

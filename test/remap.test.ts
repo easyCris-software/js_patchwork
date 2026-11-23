@@ -56,6 +56,56 @@ it('moves free axis positions and keeps the panel title', () => {
   expect(r.axisLayout.yaxis2).toMatchObject({ anchor: 'free', position: 0.6 })
   expect(r.title).toBe('Plot 1')
 })
+
+it('preserves source title font and skips empty titles', () => {
+  const font = { color: 'purple', size: 18 }
+  expect(remapPanel(fig({}, { title: { text: 'Title', font } }), cell, used(), 'p2')).toMatchObject({ titleFont: font })
+  expect(remapPanel(fig({}, { title: { text: '', font } }), cell, used(), 'p2')).not.toHaveProperty('title')
+})
+
+it('maps numeric strings on paper while leaving category strings in data space', () => {
+  const r = remapPanel(fig({}, {
+    annotations: [{ xref: 'paper', x: '0.8', y: '007' }],
+    shapes: [{ type: 'line', xref: 'paper', x0: '0', x1: '0.8' }],
+    images: [{ x: '0.8', y: '1', sizex: '0.4', sizey: '0.2' }],
+    yaxis: { position: '0.2' },
+  }), cell, used(), 'p2')
+  expect(r.annotations[0]).toMatchObject({ x: 0.9, y: '007' })
+  expect(r.shapes[0]).toMatchObject({ x0: 0.5, x1: 0.9 })
+  expect(r.images[0]).toMatchObject({ x: 0.9, y: 0.5, sizex: 0.2, sizey: 0.1 })
+  expect(r.axisLayout.yaxis2).toMatchObject({ anchor: 'free', position: 0.6 })
+})
+
+it('remaps explicit range-selector positions independently of range sliders', () => {
+  const r = remapPanel(fig({}, { xaxis: { type: 'date', rangeselector: { buttons: [{ step: 'all' }], x: '0.4', y: 1.1 } } }), cell, used(), 'p2')
+  expect(r.axisLayout.xaxis2).toMatchObject({ rangeselector: { buttons: [{ step: 'all' }], x: 0.7, y: 0.55 } })
+})
+
+it('gives Plotly a subplot reference even when an empty panel has no trace', () => {
+  const r = remapPanel({ data: [] }, cell, used(), 'p2')
+  expect(r.annotations).toContainEqual(expect.objectContaining({ xref: 'x2', yref: 'y2', visible: false }))
+  expect(r.traces).toEqual([])
+})
+
+it('isolates scaling and bin groups even if panel ids and group names contain separators', () => {
+  const run = (id: string, group: string) => remapPanel({ data: [
+    { type: 'histogram', x: [0], bingroup: group },
+    { type: 'pie', values: [1], scalegroup: group },
+    { type: 'violin', y: [1, 2], name: group },
+    { type: 'violin', y: [2, 3], scalegroup: group },
+  ] }, cell, used(), id).traces
+  const left = run('a:b', 'c')
+  const right = run('a', 'b:c')
+  expect(left[0]!.bingroup).not.toBe(right[0]!.bingroup)
+  expect(left[1]!.scalegroup).not.toBe('c')
+  expect(left[1]!.scalegroup).not.toBe(right[1]!.scalegroup)
+  expect(left[2]!.scalegroup).toBe(left[3]!.scalegroup)
+  expect(left[2]!.scalegroup).not.toBe(right[2]!.scalegroup)
+})
+
+it('refuses a shape routed to a secondary legend', () => {
+  refuses(fig({}, { shapes: [{ type: 'line', legend: 'legend2', showlegend: true }] }), 'unsupported-feature')
+})
 it('refuses unsupported subplots and panel grids', () => {
   expect(() => remapPanel({ data: [{ type: 'scatterpolar' }] }, cell, used(), 'p2'))
     .toThrow(expect.objectContaining({ code: 'unsupported-subplot', panels: ['p2'] }))
@@ -102,6 +152,13 @@ describe('unsupported trace types and features', () => {
   it('refuses paper-referenced paths and pixel-sized shapes anchored in paper space', () => {
     refuses(fig({}, { shapes: [{ type: 'path', xref: 'paper', yref: 'y', path: 'M 0 0 L 1 1' }] }), 'unsupported-feature')
     refuses(fig({}, { shapes: [{ type: 'rect', xref: 'paper', xsizemode: 'pixel', xanchor: 0.5, x0: -5, x1: 5, y0: 0, y1: 1 }] }), 'unsupported-feature')
+  })
+  it('recognizes the implicit path type for both shapes and selections', () => {
+    const path = { path: 'M 0 0 L 1 1 Z', xref: 'paper', yref: 'paper' }
+    for (const key of ['shapes', 'selections']) refuses(fig({}, { [key]: [path] }), 'unsupported-feature')
+    const dataPath = { ...path, xref: 'x', yref: 'y' }
+    const r = remapPanel(fig({}, { shapes: [dataPath] }), cell, used(), 'p2')
+    expect(r.shapes[0]).toEqual({ ...dataPath, xref: 'x2', yref: 'y2' })
   })
 })
 
@@ -161,6 +218,16 @@ describe('final review fixes', () => {
     refuses({ data: [{ ...candle, type: 'ohlc' }] }, 'unsupported-feature')
     refuses(fig({}, { xaxis: { rangeslider: {} } }), 'unsupported-feature')
     expect(() => remapPanel({ data: [candle], layout: { xaxis: { rangeslider: { visible: false } } } }, cell, used(), 'p2')).not.toThrow()
+  })
+  it('keeps numeric bin groups and pie or funnel-area scale groups inside their panel', () => {
+    const binned = remapPanel({ data: [{ type: 'histogram', x: [1], bingroup: 1 }] }, cell, used(), 'p2')
+    expect(binned.traces[0]!.bingroup).toEqual(expect.stringContaining('p2'))
+    for (const type of ['pie', 'funnelarea']) {
+      for (const scalegroup of [1, 'g']) {
+        const r = remapPanel({ data: [{ type, values: [1], scalegroup }] }, cell, used(), 'p2')
+        expect(r.traces[0]!.scalegroup, `${type} ${scalegroup}`).toEqual(expect.stringContaining('p2'))
+      }
+    }
   })
   it('keeps histogram bin groups inside their panel', () => {
     const r = remapPanel({ data: [

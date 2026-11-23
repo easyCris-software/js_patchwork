@@ -1,4 +1,4 @@
-import { parseDesign } from './design'
+import { parseDesign, validateArea } from './design'
 import { ComposeError } from './errors'
 import { wrapDims } from './grid'
 import type { Area, LayoutSpec } from './types'
@@ -16,8 +16,13 @@ export interface Placement {
 export function placeChildren(layout: LayoutSpec, count: number): Placement {
   if (layout.design !== undefined) {
     const design = typeof layout.design === 'string' ? parseDesign(layout.design) : layout.design
-    const nrow = Math.max(1, ...design.map(a => a.b))
-    const ncol = Math.max(1, ...design.map(a => a.r))
+    if (!Array.isArray(design)) throw new ComposeError('invalid-area', 'A design must be a string or an array of areas.')
+    let nrow = 1, ncol = 1
+    for (const entry of design) {
+      validateArea(entry)
+      nrow = Math.max(nrow, entry.b)
+      ncol = Math.max(ncol, entry.r)
+    }
     return { nrow, ncol, areas: design.slice(0, count), dropped: Math.max(0, count - design.length) }
   }
   const ncolHint = layout.ncol ?? (layout.widths && layout.widths.length > 1 ? layout.widths.length : undefined)

@@ -47,6 +47,11 @@ function span(weights: number[], first: number, last: number, size: number, gap:
     throw new ComposeError('invalid-size', `Gaps of ${gap} leave no room for ${weights.length} tracks.`)
   }
   const total = weights.reduce((sum, w) => sum + w, 0)
+  if (total === Infinity) {
+    // Ratios survive a common scaling even when the original total overflows.
+    const max = weights.reduce((largest, w) => Math.max(largest, w), 0)
+    return span(weights.map(w => w / max), first, last, size, gap)
+  }
   const before = weights.slice(0, first - 1).reduce((sum, w) => sum + w, 0)
   const inside = weights.slice(first - 1, last).reduce((sum, w) => sum + w, 0)
   const start = (before / total) * usable + gap * (first - 1)

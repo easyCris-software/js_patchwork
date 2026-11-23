@@ -4,14 +4,20 @@ import type { Area } from './types'
 /** A grid area spanning rows t..b and columns l..r (1-based, inclusive). */
 export function area(t: number, l: number, b: number = t, r: number = l): Area {
   const values = { t, l, b, r }
-  for (const [name, value] of Object.entries(values)) {
+  validateArea(values)
+  return values
+}
+
+export function validateArea(values: Area): void {
+  for (const name of ['t', 'l', 'b', 'r'] as const) {
+    const value = values?.[name]
     if (!Number.isSafeInteger(value) || value < 1) {
       throw new ComposeError('invalid-area', `Area ${name} must be a positive integer, got ${value}.`)
     }
   }
+  const { t, l, b, r } = values
   if (t > b) throw new ComposeError('invalid-area', `Area top ${t} is below its bottom ${b}.`)
   if (l > r) throw new ComposeError('invalid-area', `Area left ${l} is right of its right ${r}.`)
-  return values
 }
 
 /**
