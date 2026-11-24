@@ -4,6 +4,7 @@ import type {
   AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Layout, Node, Trace,
 } from '../types'
 import { idNumber } from './ids'
+import { applyLinks } from './links'
 import { applyOverrides } from './overrides'
 import { parseRecipe } from './parse'
 import { resolveOwner, resolveSource, type ResolvedSource } from './sources'
@@ -116,6 +117,6 @@ export function composeRecipe(recipe: Recipe, sources: SourceMap, options: Compo
   }
   layout.annotations = annotations
   layout.meta = { ...(composed.layout.meta as Obj), compose: { ...meta, annotations: owners } }
-  return { data, layout, warnings }
+  return applyLinks(recipe, sources, { data, layout, warnings })
 }
 
