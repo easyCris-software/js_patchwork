@@ -80,8 +80,8 @@ Then they export exactly what they arranged.
 - **Plotly writes into the figure it is given.** Probed on both versions:
   - `newPlot`/`react` writes the axis `type` it detected and the `range` it computed into the layout objects passed in.
   - Relayout edits also write there.
-  - **Rule:** the editor gives `react` its own layout and trace option objects, including nested mutable options. Only read-only data buffers can be shared. Export uses a fresh disposable copy (§9).
-  - **Test:** browser tests deep-freeze the recipe and sources, so any write into them fails.
+  - Give `react` and `toImage` independent copies of every layout array and mutable trace option. Only explicitly supported, read-only trace coordinates (`x` and `y` in v0.2) share storage.
+  - The browser test relayouts an axis from `[0,10]` to `[2,7]` by index. The source and previous canonical range must still read `[0,10]`. Deep-freeze ordinary options and snapshot typed-buffer values.
 - **Margins can grow past the composed ones.** In the probe, a legend pushed the right margin from 20 px to 110 px. Card positions must therefore come from `_fullLayout._size`, never from `layout.margin`.
 - **v0.1 stays compatible.** `compose()` keeps its API and its existing meta fields. The meta version becomes `'0.2'`, with additive fields only (§6).
 - **Naming and licence.**
@@ -146,7 +146,7 @@ interface AxisLink { id: string; members: Array<AxisMember & { revision: string;
   - On refresh, skip missing or ambiguous named owners and obsolete index keys with a panel-scoped `stale-override` warning. Render from current sources without mutating the recipe. Explicitly replacing the source key clears source-specific edits as specified in §7.
   - **A saved zoom survives a data refresh.**
     - A fixed range is skipped, with `stale-override`, only when the axis is *known* to have changed type or category order since the range was set. Known means its `rangeFacts` disagree with current source-supplied or provable facts (§8).
-    - Unknown facts keep the range. The axis still labels whatever window it shows, so a kept range cannot misstate the data; at worst it frames an odd window, which a double-click resets.
+    - With unknown facts, retain the saved range as the user's framing choice. For an implicit category axis this can hide newly relevant categories after refresh. Supplying the new type and category order lets the core detect a stale range. Double-clicking autoscale clears the saved framing.
     - Core and editor apply this rule to the same inputs, so they always agree.
 
 **AxisStyle and the override rules**
@@ -177,14 +177,14 @@ interface AxisLink { id: string; members: Array<AxisMember & { revision: string;
      - the layered style;
      - source-annotation patches whose owner still resolves. Leave source legend visibility intact for the collection pass.
    - A missing source becomes an empty panel, with warning `missing-source` naming the panel.
-   - An empty nested composition occupies its assigned slot as a spacer during composition and retains its recipe id as an insertion target. An empty root supplies zero data and no panel axes, with the normal page text/options path. The public v0.1 `compose(wrap([]))` contract stays intact.
+   - An empty nested group retains its allocated rectangle and its own id. In a flowing group the insertion address is `{into: groupId, at: 0}`. An empty fixed group (including the root) exposes its declared slots. An empty flowing root offers its first Add action and composes with zero traces, normal page text and margins. Public `compose(wrap([]))` keeps its v0.1 behaviour.
 3. **Run `compose()`** using host option defaults with explicit recipe options taking precedence (merge `margin` and `gap` per member). Set `panelOrder` from the placed panels in creation order.
    - Once source-defined legend groups and their representative entries are resolved, apply recipe visibility by owner. Preserve generated group ids, `showlegend` and swatch count when hiding or revealing members. Apply shape visibility and the figure-wide label visibility overrides to the composed shape list and `layout.hiddenlabels`. A user action affecting several owners is one atomic history entry.
 4. **Add notes.**
    - A panel note is placed at `x0 + x·w`, `y0 + y·h` of the panel's plotting area. It uses paper refs, and `showarrow: false`.
    - Page notes render directly in paper coordinates. Both kinds explicitly set `xref: 'paper'`, `yref: 'paper'` and `showarrow: false`. The note id belongs in the ownership metadata.
 5. **Apply links.** Every member after the first gets `matches: <first member's output axis id>`.
-   - Validate all members, including the first, before emitting any `matches`. Check axis presence, current facts (§8), letter, and existing `matches`/`scaleanchor` constraints including incoming links. If a member fails, skip the whole recipe link with `link-skipped`; preserve source constraints.
+   - Validate all members, including the first, before emitting any `matches`. Check axis presence, current facts (§8), letter, and existing `matches`/`scaleanchor` constraints including incoming links. If a member fails, skip the whole recipe link with `link-skipped`; preserve source constraints. Record applied recipe link ids in `meta.compose.activeLinkIds` for this composition; the editor uses these ids when translating zoom events.
 
 **Core `compose()` additions** (additive; the meta version becomes `'0.2'`):
 - **`ComposeOptions.panelOrder?: string[]`** separates *where* a panel sits from *the order its contents enter the figure*.
@@ -196,7 +196,7 @@ interface AxisLink { id: string; members: Array<AxisMember & { revision: string;
   - Without `panelOrder`, v0.1 behaviour is unchanged.
 - `meta.compose.panels[i].axisMap: Record<sourceAxisId, outputAxisId>`. `axes` keeps its v0.1 shape.
 - `meta.compose.traces: Array<{ panel: string; index: number }>`, index-aligned with `data`. It maps a legend click back to the source trace.
-- `meta.compose.slots` lists placed panel and spacer ids, their parent, child index and paper rect, including an empty nested container as an insertion target. It uses the same placement pass as `panels`. A root with no slots still exposes an Add action. Shape indices resolve through existing `shapeStart`/`shapeCount`.
+- `meta.compose.slots` describes placed nodes and the rectangles of unused declared areas or fixed-grid slots. A real spacer can be swapped or filled. An unused slot or empty group is add-only. Its `addTarget` addresses the destination group and child index. Emit no add target for a `#` hole. A flowing root without children offers `{into: rootId, at: 0}`. Shape indices still resolve through `shapeStart`/`shapeCount`.
 - `meta.compose.annotations: AnnotationOwner[]`, index-aligned with `layout.annotations`:
 
 ```ts
@@ -235,7 +235,7 @@ Operations are pure. By default `(recipe, …) → Recipe`. `equalSizes` returns
 | `addNote(r, owner: panelId \| 'page', note)` → `{ recipe, id }` / `updateNote(r, id, patch)` / `removeNote(r, id)` | Add, change or remove a note. |
 | `setSourceAnnotation(r, panel, key, patch \| undefined)` | Edits a source annotation's text or position. `undefined` reverts it. |
 | `setFigureText(r, { title?, subtitle?, caption? })` | Edits the recipe's `annotation`. `null` removes a part. |
-| `linkAxes(r, membersWithFactsAndRevisions)` → `{ recipe, id }` / `unlinkAxes(r, members)` | Link or unlink axes. A member is in at most one link; linking a member already linked merges the links. Unlinking leaves the remaining members linked when two or more are left. |
+| `linkAxes(r, membersWithFactsAndRevisions)` → `{ recipe, id }` / `unlinkAxes(r, members)` | Link or unlink axes. Loading a recipe checks panel existence, canonical axis ids (`x`, `x2`, …), same-letter and unique membership within and across groups. Reject aliases such as `x1` at their field path. A member is in at most one link; linking a member already linked merges the links. Unlinking leaves the remaining members linked when two or more are left. |
 | `copyRange(r, { to: membersWithFacts, range })` | Calls `setAxisRange` for each member. The editor supplies the reference's live range and each target's facts. |
 
 **Match appearance** copies styling, never content. `parts` defaults to `['text', 'axes']`.
@@ -308,14 +308,14 @@ const editor = createEditor(element, {
 - **Commands:** `matchAppearance(parts?)`, `equalSizes(dimension)`, `makeUniform()`, `copyRange(letter)`, `linkAxes(letter)`, `unlinkAxes(letter)`.
   - Each returns `{ ok: true, warnings }` or `{ ok: false, code, reason }`.
   - The **reference** is the first selected panel. Commands act on each panel's first axis of the given letter. The pure operations take any axis.
-- `editor.on('change' | 'selection' | 'warning' | 'render', fn)` returns an unsubscribe function. `change` carries `{ recipe, cause }`, so the host can save.
+- `editor.on('change' | 'selection' | 'warning' | 'render' | 'add', fn)` returns an unsubscribe function. `change` carries `{ recipe, cause }`, so the host can save. An `add` event supplies `{into, at}`. The host chooses the source and fills that address.
 - `editor.destroy()` removes the overlays and listeners, then calls `plotly.purge`.
 
 **Render loop**
 - Serialize `plotly.react` calls. Coalesce pending renders to the latest recipe and sources. Each completed render installs one matching set of owner maps and listeners. Ignore events from superseded renders, programmatic updates and disposed editors; never apply an old annotation index to a newly arranged figure. Disable edit capture during the transition. Roll back the projection or report a render error if rendering fails; retain the last confirmed owner map only for its own view.
 - Give each rendered trace a deterministic `uid` encoding (panel occurrence id, source key, resolved trace key). A duplicate use of the same source gets a distinct uid. Give each rendered axis a revision scoped to its panel, source axis and source revision. A new document, source replacement or reassigned axis resets stale UI state. Advance `selectionrevision` on removal/replacement or a data revision that can invalidate point indices. A pure swap of the same traces preserves selection on its owner. The UI revision for drag/hover mode can stay stable during edits within a document.
 - **Render-only additions stay out of the canonical figure.** These are:
-  - trace `uid`s;
+  - qualified editor trace `uid`s (the canonical figure keeps any source `uid`);
   - axis and selection revisions;
   - `uirevision`.
 
@@ -378,7 +378,7 @@ Map events using the owner table and `axisMap` from the emitting render. For pan
 |---|---|
 | `annotations[i].text` / `.x` / `.y` / `.ax` / `.ay` | `updateNote`, `setSourceAnnotation`, `setPanelTitle` or `setFigureText` (position edits on layout-placed text are reverted) |
 | `<axisKey>.title.text` | `setAxisTitle` |
-| `<axisKey>.range…` / `.autorange` | `setAxisRange`, for every member of a link |
+| `<axisKey>.range…` / `.autorange` | `setAxisRange` on the edited axis and members of any **active recipe link** in the emitting render. Suspended links and source-only constraints never propagate a recipe edit. |
 | `title.text` | `setFigureText` |
 | Trace visibility on restyle/update | Map every affected trace to its stable owner and apply `setTraceVisibility`, including all members toggled by a collected entry. |
 | `layout.hiddenlabels` on relayout/update | Diff previous and resulting label visibility and apply `setSliceVisibility` using Plotly’s figure-wide label semantics. |
@@ -404,7 +404,7 @@ Map events using the owner table and `axisMap` from the emitting render. For pan
 
 **Unit tests (Node, Vitest)**
 - Recipe validation.
-- Every operation, including immutability: recipes and sources are deep-frozen.
+- Every operation is checked for immutability. Deep-freeze ordinary structures and snapshot the contents of populated typed arrays.
 - `composeRecipe`: overrides, notes, links and the owner table.
 - `panelOrder`: a swap leaves trace order, axis ids and merged settings unchanged. Without the option, existing v0.1 data, layout and meta fields keep their behavior; allow the documented meta additions and version change.
 - Add, remove and replace panels, including that ids are never reused and that removal from a design layout leaves a spacer.
@@ -460,13 +460,61 @@ Run the interaction cases on **both pinned Plotly bundles**; exercise recipe-onl
 | Export with point selection active | All canonically visible points keep canonical styling; deliberate source styling survives. A deep snapshot of sources, recipe and `editor.figure` is identical after export. |
 | Add p4, undo, save, reopen, add; also branch before saving | The new panel never receives p4. Ordinary redo restores p4 when redo is still available. |
 | Reorder traces on source refresh; duplicate a trace uid or an annotation name; replace the source | The intended unique uid follows its trace; stale index edits are skipped with diagnostics. Replacement retains panel notes and clears source edits. |
-| Refresh a member of a three-axis link with incompatible categories or unknown type | No member receives the recipe link. Check both live refresh and fresh Node reconstruction, including missing sources; a compatible revision can restore the whole link. |
+| Refresh a member of a three-axis link with incompatible categories or unknown type | The link suspends as a whole. Zoom A and reopen. B and C retain their prior windows. Confirm the link can resume on compatible data and that a missing source suspends it. |
 | Higher-priority style override on a target secondary axis | Match appearance changes the selected style keys, preserves other styles and leaves that axis’s title and range intact. |
 | Remove the last ordinary or nested panel, undo, then add again; repeat in a one-slot design | No grid-size exception. A fixed design exposes its vacant slot; adding fills it. An additional add reports `grid-full` without changing history. |
 | Select a point and zoom on A; swap, remove A, then reuse its output axis for B | A pure swap preserves A’s selection. B never inherits A’s selection or range. Delay a render, then replace the document: late events and completions cannot modify the replacement. |
 | Zoom A, refresh its data with the same axis type and categories, then refresh with new categories | The zoom survives the first refresh, in the editor and in a Node rebuild. After the second it is skipped with `stale-override`, and the recipe still holds it. |
 | Empty-axis annotation precedes an editable note | Editing the note updates its id; the hidden annotation has an internal owner and cannot create a patch. |
 | Swap across nested collect/keep containers | Panel ids, notes and automatic colours follow the panels. Legend grouping and click membership follow the destination scope. |
+
+### Headed end-to-end suite (decided by the user, 2026-11-23)
+
+The automated tests above prove each rule. The headed suite proves the whole product works the way a person uses it.
+
+- **`npm run e2e` opens a visible Chromium window.**
+  - It walks through every feature on both pinned Plotly versions, v0.1 composition and v0.2 editing alike, using real pointer and keyboard input.
+  - It records a video and a final screenshot per feature, as evidence anyone can watch.
+  - `E2E_HEADLESS=1` runs the same suite without a window.
+- A feature registry lists each walkthrough. Its coverage ledger starts empty for every invocation and requires a success in that same run.
+- **The suite ends with the R head-to-head** (below), so one command shows both what works and how it compares.
+
+### Head-to-head with R patchwork (part of v0.2, decided by the user, 2026-11-23)
+
+**Toolchain.** The local R install is used: R 4.6.0 with patchwork 1.3.2, ggplot2 4.0.3, ragg, svglite and jsonlite. The benchmark installs nothing.
+
+**Parity: does js-patchwork lay plots out the way patchwork does?**
+- **The cases.** patchwork's 41 active snapshot cases at 6b1d88c: 12 arithmetic, 6 collection and 23 layout. Each is rebuilt in both R and js-patchwork from our own scripts, which name the case they mirror.
+  - Both sides use the same mtcars data and plots p1–p4, with patchwork's test theme (`theme_test()` without grid lines).
+  - Both render at 960 × 640 px.
+- **What is compared** (semantics, not pixels):
+  - the number of panels;
+  - their arrangement into rows and columns;
+  - their relative sizes;
+  - plot-title reading order;
+  - legend containers and their contents, including discrete entries and continuous colour bars;
+  - the named feature in each case. For axis collection, record visible ticks and titles per panel and side. For styling, measure the targeted and untouched panels. Take observations independently from the rendered R and JS figures.
+- **Verdict per case:** `match` requires the geometry, titles and required visible features to agree. Use `partial` for the same arrangement with differing sizes, guides, styling or collection. Use `differs` when the structure or title order differs. Use `unsupported` when there is no meaningful JS counterpart. State the evidence or reason in the report.
+- Keep all 41 reference cases. Physical units, fixed aspect, grob insertion, insets and `free()` have known limitations. Score each case on its evidence. Missing measurements fail verification.
+- **Declared expectations.** Each case declares its expected verdict, with a reason for anything other than `match`.
+  - The run fails when a measured verdict differs from its declaration, in either direction. A better result than declared usually means a measurement is wrong.
+  - Changing a declaration is a recorded decision, and its reason appears in the report. Never change one only to make the run pass.
+- **p3's colour bar.** js-patchwork cannot draw colour bars yet (v0.1 rejects them).
+  - Outside the three guide-collection cases, both sides draw p3 without its colour bar, so the layout cases compare like with like.
+  - The guide-collection cases keep R's colour bars and are expected `partial`.
+
+**Performance**
+- **Two datasets:**
+  - the p1–p3 mtcars composition;
+  - nine panels of 100,000 points.
+
+  Both sides generate the points from the same formula, and both render at the same output size.
+- For a cross-engine time comparison, measure prepared in-memory data through complete SVG text at 960 × 640, including plot construction, composition, drawing and encoding on both sides. Use fresh figures with matching mark types, one warm-up and five repetitions. Exclude disk I/O, recording and browser startup. Report a JS/R ratio only for equivalent output, checking embedded raster versus vector marks for the dense case.
+- Report engine-specific measurements separately. R's gtable construction and heap high-water estimate, core JS composition, first browser render and Chromium JS heap samples remain useful diagnostics. None supplies a comparable peak process-memory measure. Keep the visible walkthrough separate from the timed runs.
+
+**Usability.** The editor flow (§11) is reported as a capability R does not have.
+
+**Report.** One Markdown report has a per-case parity table, the performance table, environment versions and a summary.
 
 ## 12. Performance
 
@@ -476,13 +524,7 @@ Run the interaction cases on **both pinned Plotly bundles**; exercise recipe-onl
 
 ## 13. Roadmap after v0.2
 
-**Next: head-to-head with R patchwork** (its own design and plan, after v0.2 ships):
-- **Parity.** Use patchwork's 41 active snapshots at 6b1d88c: 12 arithmetic, 6 collection and 23 layout.
-  - Rebuild each as a js-patchwork recipe.
-  - Compare panel bounds, order, shared axes, legends and tags. Do not compare pixels.
-  - Mark each one supported, partial or unsupported.
-- **Performance.** Measure composition, first completed render, export and peak memory, on identical data and output size.
-- **Usability.** Run the editor acceptance flow (§11). R has no equivalent; report it as a capability.
+The head-to-head with R patchwork is now part of v0.2 (§11).
 
 **v0.3 candidates** (ordered by what the parity results show):
 - per-panel legends and `guideArea()`;
@@ -500,6 +542,7 @@ Run the interaction cases on **both pinned Plotly bundles**; exercise recipe-onl
 **Decided by the user (2026-11-23):**
 - **Reorder is a swap.** Dropping a card on another swaps their positions. Tags and guide policies follow the destination. Panel-owned edits travel with their panel.
 - **No drag-to-resize in v0.2.** It is a v0.3 candidate. Hosts can offer size fields through `setTrackSizes`, and Equal sizes evens them out.
+- **v0.2 ships with a headed end-to-end suite** covering every feature, ending with the R patchwork head-to-head (§11).
 
 **Calls made in this design (to check while reading):**
 
