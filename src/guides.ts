@@ -1,4 +1,4 @@
-import type { Trace } from './types'
+import type { Rect, Trace } from './types'
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -55,4 +55,58 @@ export function visibleColourBars(trace: Trace, visible: unknown = trace.visible
 export function barOf(trace: Trace, host: BarHost): Obj | undefined {
   const container = host === '' ? trace : trace[host]
   return isObj(container) && isObj(container.colorbar) ? container.colorbar : undefined
+}
+
+/**
+ * A copy of a colour bar with its legacy title keys in their current form: a string `title` becomes
+ * `title.text`, `titlefont` becomes `title.font` and `titleside` becomes `title.side`. R's ggplotly writes the
+ * legacy form, which plotly.js 4 no longer draws. Returns the bar itself when there is nothing to convert.
+ */
+export function normalizeBar(bar: Obj): Obj {
+  if (typeof bar.title !== 'string' && bar.titlefont === undefined && bar.titleside === undefined) return bar
+  const title: Obj = isObj(bar.title) ? { ...bar.title } : typeof bar.title === 'string' ? { text: bar.title } : {}
+  if (bar.titlefont !== undefined && title.font === undefined) title.font = bar.titlefont
+  if (bar.titleside !== undefined && title.side === undefined) title.side = bar.titleside
+  const { titlefont: _font, titleside: _side, ...rest } = bar
+  return { ...rest, title }
+}
+
+/** A bar its source placed itself (`x` or `y` given): it is mapped into the panel and floats, taking no strip. */
+export const isSourcePositioned = (bar: Obj) => bar.x !== undefined || bar.y !== undefined
+
+/** A panel's plotting area and the strips beside it: `right` for vertical bars, `bottom` for horizontal ones. */
+export interface GuideFrame { panel: Rect; right: Rect; bottom: Rect }
+
+const lerp = (a: number, b: number, t: number) => a * (1 - t) + b * t
+const finite = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
+
+/**
+ * Places a panel's drawn colour bars, in paper coordinates. Vertical bars stand in the right strip, stacked
+ * from the top in equal shares of the panel height and centred in their share; horizontal bars sit under the
+ * panel, side by side. A fraction `len` is scaled to the share; `lenmode: 'pixels'` keeps its length. A bar
+ * placed by its source is mapped from the source paper into the panel (Plotly defaults fill a missing
+ * coordinate). Inputs are never mutated.
+ */
+export function placeColourBars(bars: readonly Obj[], frame: GuideFrame): Obj[] {
+  const { panel, right, bottom } = frame
+  const w = panel.x1 - panel.x0, h = panel.y1 - panel.y0
+  const horizontal = (bar: Obj) => bar.orientation === 'h'
+  const auto = (bar: Obj) => !isSourcePositioned(bar)
+  const nv = bars.filter(b => auto(b) && !horizontal(b)).length, nh = bars.filter(b => auto(b) && horizontal(b)).length
+  let kv = 0, kh = 0
+  const length = (bar: Obj, span: number, n: number) =>
+    bar.lenmode === 'pixels' ? { len: bar.len, lenmode: 'pixels' } : { len: finite(bar.len, 1) * span / n, lenmode: 'fraction' }
+  return bars.map(bar => {
+    const refs = { xref: 'paper', yref: 'paper' }
+    if (!auto(bar)) {
+      const x = finite(bar.x, horizontal(bar) ? 0.5 : 1.02), y = finite(bar.y, horizontal(bar) ? 1.02 : 0.5)
+      return { ...bar, ...refs, x: panel.x0 + x * w, y: panel.y0 + y * h, ...length(bar, horizontal(bar) ? w : h, 1) }
+    }
+    if (horizontal(bar)) {
+      const k = kh++
+      return { ...bar, ...refs, x: lerp(panel.x0, panel.x1, (k + 0.5) / nh), xanchor: 'center', y: bottom.y1, yanchor: 'top', ...length(bar, w, nh) }
+    }
+    const k = kv++
+    return { ...bar, ...refs, x: right.x0, xanchor: 'left', y: lerp(panel.y0, panel.y1, (nv - k - 0.5) / nv), yanchor: 'middle', ...length(bar, h, nv) }
+  })
 }

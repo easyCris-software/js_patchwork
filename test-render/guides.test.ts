@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { visibleColourBars } from '../src/guides'
+import { compose, plot, type Figure } from '../src/index'
 import { TRUTH_TABLE } from '../test/guides.cases'
-import { served, useBrowser } from './serve'
+import { openPage, served, useBrowser } from './serve'
 
 useBrowser()
 
@@ -36,4 +39,25 @@ describe.each(['plotly2', 'plotly4'])('colour bars with %s', bundle => {
       await page.close()
     }
   })
+
+  it('shows the ggplotly bar title and ticks on both bundles (Task 4)', () =>
+    openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, async page => {
+      const figure = compose([plot(GGPLOTLY)], { width: 700, height: 450 })
+      expect(figure.data).toHaveLength(2)
+      expect(figure.data[1]!.opacity).toBe(0) // the helper trace that carries the bar is preserved
+      const drawn = await page.evaluate(async f => {
+        const div = document.getElementById('chart')!
+        await (window as any).Plotly.newPlot(div, f.data, f.layout)
+        const bars = Array.from(div.querySelectorAll('.infolayer g.colorbar'))
+        return {
+          bars: bars.length,
+          title: bars[0]?.querySelector('.cbtitle text')?.textContent ?? null,
+          ticks: Array.from(bars[0]?.querySelectorAll('text') ?? []).map(t => t.textContent ?? '').filter(s => /^\d+$/.test(s)),
+        }
+      }, { data: figure.data, layout: figure.layout })
+      expect(drawn).toEqual({ bars: 1, title: 'mpg', ticks: ['15', '20', '25', '30'] })
+    }))
 })
+
+/** R plotly 4.12.1's ggplotly(p3_bar), written by bench/r/ggplotly-fixture.R. */
+const GGPLOTLY = JSON.parse(readFileSync(resolve(import.meta.dirname, '../test/fixtures/ggplotly-p3-bar.json'), 'utf8')) as Figure

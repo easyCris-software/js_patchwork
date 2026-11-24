@@ -1,6 +1,6 @@
 import { AxisAllocator, axisIdFromKey, keyFromAxisId, parseAxisRef } from './axes'
 import { ComposeError, type ComposeErrorCode } from './errors'
-import { barOf, visibleColourBars } from './guides'
+import { barOf, normalizeBar, placeColourBars, visibleColourBars, type BarHost, type GuideFrame } from './guides'
 import { groupId } from './legend'
 import type { AnnotationOwner, ComposeWarning, Figure, Layout, Rect, Trace } from './types'
 
@@ -137,7 +137,7 @@ export function discoverAxes(figure: Figure): { x: string[]; y: string[] } {
  * and paper-space decorations mapped into the cell, references rewritten.
  * Nothing in `figure` is mutated; data arrays are shared.
  */
-export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, panelId: string): RemappedPanel {
+export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, panelId: string, frame?: GuideFrame): RemappedPanel {
   const layout: Obj = figure.layout ?? {}
   const fail = (code: ComposeErrorCode, path: string, why: string): never => {
     throw new ComposeError(code, `Panel "${panelId}" ${path}: ${why}`, [panelId])
@@ -235,6 +235,15 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     }
   }
 
+  // Colour bars: every drawn bar of the panel is placed together, so bars of different traces stack in one strip.
+  // Without a frame (no room reserved) the strip is empty and bars sit at the panel's right and bottom edges.
+  const guideFrame: GuideFrame = frame ?? {
+    panel: rect, right: { x0: rect.x1, x1: rect.x1, y0: rect.y0, y1: rect.y1 }, bottom: { x0: rect.x0, x1: rect.x1, y0: rect.y0, y1: rect.y0 },
+  }
+  const barSlots: Array<{ trace: number; host: BarHost }> = []
+  figure.data.forEach((trace, index) => { for (const host of visibleColourBars(trace)) barSlots.push({ trace: index, host }) })
+  const placedBars = placeColourBars(barSlots.map(s => normalizeBar(barOf(figure.data[s.trace]!, s.host) ?? {})), guideFrame)
+
   const hideLegend = layout.showlegend === false
   const panelGroup = (group: string) => `js-patchwork:${JSON.stringify([panelId, group])}`
   const traces = figure.data.map((trace, index) => {
@@ -258,6 +267,11 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
       const domain = isObj(trace.domain) ? trace.domain : {}
       out.domain = { ...domain, x: mapRange('x', domain.x), y: mapRange('y', domain.y) }
     }
+    barSlots.forEach((slot, k) => {
+      if (slot.trace !== index) return
+      if (slot.host === '') out.colorbar = placedBars[k]
+      else out[slot.host] = { ...(isObj(trace[slot.host]) ? (trace[slot.host] as Obj) : {}), colorbar: placedBars[k] }
+    })
     if (hideLegend) out.showlegend = false
     return out
   })
