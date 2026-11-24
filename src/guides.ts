@@ -131,16 +131,25 @@ export function legendAllowance(figures: readonly { data: readonly Trace[]; layo
   return asked || entries >= 2 ? 40 + 0.6 * 12 * longest : 0
 }
 
-/** The finite numbers of a value (nested and typed arrays included; nulls are gaps), or undefined if any entry is not one. */
-function numbers(value: unknown): number[] | undefined {
-  const out: number[] = []
+/**
+ * The [min, max] of a value's finite numbers (nested and typed arrays included; nulls are gaps), in one pass
+ * without copying or spreading (data can hold millions of values), or undefined when any entry is not a finite
+ * number or there are none.
+ */
+function extent(value: unknown): [number, number] | undefined {
+  let min = Infinity, max = -Infinity
+  const take = (n: number) => { if (!Number.isFinite(n)) return false; if (n < min) min = n; if (n > max) max = n; return true }
   const visit = (v: unknown): boolean => {
-    if (Array.isArray(v)) return v.every(visit)
-    if (ArrayBuffer.isView(v) && !(v instanceof DataView)) return Array.from(v as unknown as ArrayLike<number>).every(visit)
-    if (typeof v === 'number') { if (!Number.isFinite(v)) return false; out.push(v); return true }
+    if (Array.isArray(v)) { for (const item of v) if (!visit(item)) return false; return true }
+    if (ArrayBuffer.isView(v) && !(v instanceof DataView)) {
+      const view = v as unknown as ArrayLike<number | bigint>
+      for (let i = 0; i < view.length; i++) if (!take(Number(view[i]))) return false
+      return true
+    }
+    if (typeof v === 'number') return take(v)
     return v === null
   }
-  return visit(value) && out.length > 0 ? out : undefined
+  return visit(value) && min <= max ? [min, max] : undefined
 }
 const TICK_KEYS = ['tickmode', 'tickvals', 'ticktext', 'tickformat', 'tickprefix', 'ticksuffix', 'nticks', 'dtick', 'tick0', 'exponentformat', 'showticklabels', 'tickangle']
 
@@ -159,9 +168,9 @@ export function barIdentity(trace: Trace, host: BarHost): string | undefined {
   if (typeof container[min] === 'number' && typeof container[max] === 'number' && container[auto] !== true) {
     range = [container[min], container[max]]
   } else {
-    const data = numbers(host === '' ? trace.z : container.color ?? container.colors)
+    const data = extent(host === '' ? trace.z : container.color ?? container.colors)
     if (data === undefined) return undefined
-    range = [Math.min(...data), Math.max(...data), container[mid] ?? null]
+    range = [data[0], data[1], container[mid] ?? null]
   }
   const type = typeof trace.type === 'string' ? trace.type : 'scatter'
   const title = isObj(bar.title) ? bar.title : {}
