@@ -4,7 +4,7 @@ export interface Layout {
   /** Panels in reading order; observation keys `p<k>.…` number them from 1. */
   panels: Rect[]
   titles: Array<{ text: string; x: number; y: number }>
-  /** Guide containers: guide boxes holding at least one guide, colour bars included. JS counts its stacked bars as one (`barContainers`). */
+  /** Guide containers: guide boxes holding at least one guide, colour bars included. JS counts them with `guideContainers`. */
   legends: number
   observations: Record<string, string | number | boolean>
 }
@@ -26,24 +26,26 @@ export interface ParityRow {
 }
 
 /**
- * The number of places a set of drawn colour bars occupies: bars stacked in one strip are one container, as R
- * draws them in one guide box. Two vertical bars share a container when their left edges are within 2 px and
- * they do not overlap vertically; two horizontal bars (wider than tall) when their top edges are within 2 px
- * and they do not overlap horizontally.
+ * The number of guide containers a set of drawn guides occupies, as R counts guide boxes (guides plan, Task 8).
+ * Guides are legend boxes and colour-bar fills. Two guides share a container when their top-left corners fall in the
+ * same panel cell, or both in none (a collect scope's strip), and they stand in one strip: left edges within 2 px and
+ * apart vertically (stacked), or top edges within 2 px and apart horizontally (side by side). Guides of stacked
+ * panels line up too, but stand in different cells, so they stay apart, as R's boxes do.
  */
-export function barContainers(bars: readonly Rect[]): number {
-  const parent = bars.map((_, i) => i)
+export function guideContainers(boxes: readonly Rect[], cells: readonly Rect[]): number {
+  const parent = boxes.map((_, i) => i)
   const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)))
-  const vertical = (r: Rect) => r.y1 - r.y0 >= r.x1 - r.x0
+  // A guide starts inside its own strip, even when a crowded one runs past its cell.
+  const cellOf = (r: Rect) => cells.findIndex(c => r.x0 + 0.5 >= c.x0 && r.x0 + 0.5 <= c.x1 && r.y0 + 0.5 >= c.y0 && r.y0 + 0.5 <= c.y1)
+  const owner = boxes.map(cellOf)
   const apart = (a0: number, a1: number, b0: number, b1: number) => a1 <= b0 || b1 <= a0
-  bars.forEach((a, i) => bars.forEach((b, j) => {
-    if (j <= i || vertical(a) !== vertical(b)) return
-    const same = vertical(a)
-      ? Math.abs(a.x0 - b.x0) <= 2 && apart(a.y0, a.y1, b.y0, b.y1)
-      : Math.abs(a.y0 - b.y0) <= 2 && apart(a.x0, a.x1, b.x0, b.x1)
-    if (same) parent[root(j)] = root(i)
+  boxes.forEach((a, i) => boxes.forEach((b, j) => {
+    if (j <= i || owner[i] !== owner[j]) return
+    const stacked = Math.abs(a.x0 - b.x0) <= 2 && apart(a.y0, a.y1, b.y0, b.y1)
+    const sideBySide = Math.abs(a.y0 - b.y0) <= 2 && apart(a.x0, a.x1, b.x0, b.x1)
+    if (stacked || sideBySide) parent[root(j)] = root(i)
   }))
-  return new Set(bars.map((_, i) => root(i))).size
+  return new Set(boxes.map((_, i) => root(i))).size
 }
 
 /** The benchmark figure size; band tolerances are 5% of it. */

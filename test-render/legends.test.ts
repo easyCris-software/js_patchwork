@@ -1,0 +1,154 @@
+// Guides plan, M2: per-panel legends, rendered. Task 8 predeclares R's placement (bench/r/legend-boxes.R, measured
+// 2026-11-24 at 960 x 640 px) before the code that has to meet it.
+import { describe, expect, it } from 'vitest'
+import { guideContainers } from '../bench/compare'
+import { column, compose, row, wrap, type ComposeResult } from '../src/index'
+import { heat, p1, pA, pB, pC, pLB, pLong } from './legend-figures'
+import { openPage, useBrowser } from './serve'
+
+useBrowser()
+
+type Box = { x0: number; x1: number; y0: number; y1: number }
+type Measured = {
+  panels: Array<{ id: string; plot: Box; cell: Box; xLabelsBottom: number }>
+  legends: Array<{ id: string; box: Box; entries: string[] }>
+  fills: Box[]
+  marginR: number
+}
+
+/** Draws a composed figure at 960 x 640 and measures, in px (y down), each panel, each legend and each colour bar's fill. */
+async function measure(page: import('playwright-core').Page, figure: ComposeResult): Promise<Measured> {
+  return page.evaluate(async f => {
+    const gd = document.getElementById('chart') as any
+    gd.style.width = '960px'; gd.style.height = '640px'
+    await (window as any).Plotly.newPlot(gd, f.data, { ...f.layout, width: 960, height: 640 })
+    const fl = gd._fullLayout, size = fl._size, svg = gd.querySelector('.main-svg').getBoundingClientRect()
+    const box = (el: Element) => { const r = el.getBoundingClientRect(); return { x0: r.left - svg.left, x1: r.right - svg.left, y0: r.top - svg.top, y1: r.bottom - svg.top } }
+    const px = (c: Box) => ({ x0: size.l + c.x0 * size.w, x1: size.l + c.x1 * size.w, y0: size.t + (1 - c.y1) * size.h, y1: size.t + (1 - c.y0) * size.h })
+    const panels = (f.layout.meta as any).compose.panels.map((p: any) => {
+      const xa = fl[p.axes.x[0].replace(/^x/, 'xaxis')], ya = fl[p.axes.y[0].replace(/^y/, 'yaxis')]
+      const labels = Array.from(gd.querySelectorAll(`.xaxislayer-above .${xa._id}tick text, .infolayer .g-${xa._id}title`)).map(t => box(t as Element))
+      return {
+        id: p.id, plot: { x0: xa._offset, x1: xa._offset + xa._length, y0: ya._offset, y1: ya._offset + ya._length },
+        cell: px(p.cell), xLabelsBottom: Math.max(ya._offset + ya._length, ...labels.map(l => l.y1)),
+      }
+    })
+    const legends = (Array.from(gd.querySelectorAll('.infolayer > g')) as Element[])
+      .map(g => ({ g, id: (g.getAttribute('class') ?? '').split(' ')[0]! }))
+      .filter(({ id }) => /^legend\d*$/.test(id))
+      .map(({ g, id }) => ({ id, box: box(g.querySelector('.bg') ?? g), entries: Array.from(g.querySelectorAll(`.traces text.${id}text`)).map(t => t.textContent ?? '') }))
+    const fills = Array.from(gd.querySelectorAll('.infolayer g.colorbar')).map(g => box((g as Element).querySelector('.cbfills') ?? (g as Element)))
+    return { panels, legends, fills, marginR: size.r }
+  }, figure as any) as Promise<Measured>
+}
+
+const width = (b: Box) => b.x1 - b.x0, height = (b: Box) => b.y1 - b.y0
+const midX = (b: Box) => (b.x0 + b.x1) / 2, midY = (b: Box) => (b.y0 + b.y1) / 2
+const legendOf = (m: Measured, entry: string) => {
+  const found = m.legends.find(l => l.entries.includes(entry))
+  expect(found, `a legend listing ${entry}`).toBeDefined()
+  return found!
+}
+const draw = (root: Parameters<typeof compose>[0]) => compose(root, { width: 960, height: 640 })
+
+describe.each(['plotly2', 'plotly4'])('per-panel legends with %s', bundle => {
+  const open = (check: (page: import('playwright-core').Page) => Promise<void>) =>
+    openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, check)
+
+  // R, pA | pB: two guide boxes, each centred beside its own panel; panels 370.3 and 370.3 px wide.
+  it('gives each plot its own legend beside it', () => open(async page => {
+    const m = await measure(page, draw(row(pA(), pB())))
+    expect(m.legends).toHaveLength(2)
+    const [a, b] = m.panels
+    const la = legendOf(m, 'vs 0'), lb = legendOf(m, 'gear 3')
+    expect(la.entries).toEqual(['vs 0', 'vs 1'])
+    expect(lb.entries).toEqual(['gear 3', 'gear 4', 'gear 5'])
+    expect(la.box.x0).toBeGreaterThanOrEqual(a!.plot.x1)
+    expect(la.box.x1).toBeLessThanOrEqual(b!.plot.x0)
+    expect(lb.box.x0).toBeGreaterThanOrEqual(b!.plot.x1)
+    expect(lb.box.x1).toBeLessThanOrEqual(960)
+    expect(Math.abs(midY(la.box) - midY(a!.plot))).toBeLessThanOrEqual(2)
+    expect(Math.abs(midY(lb.box) - midY(b!.plot))).toBeLessThanOrEqual(2)
+    expect(Math.abs(width(a!.plot) - width(b!.plot))).toBeLessThanOrEqual(2)
+  }))
+
+  // R, (pA | pB) collected: one box at the right, the stack centred; panels 396.1 and 396.1 px wide.
+  it('pools legends when the group collects', () => open(async page => {
+    const m = await measure(page, draw(wrap([pA(), pB()], { guides: 'collect' })))
+    expect(m.legends).toHaveLength(1)
+    const [a, b] = m.panels, l = m.legends[0]!
+    expect(l.entries).toEqual(['vs 0', 'vs 1', 'gear 3', 'gear 4', 'gear 5'])
+    expect(l.box.x0).toBeGreaterThanOrEqual(Math.max(a!.plot.x1, b!.plot.x1))
+    expect(Math.abs(midY(l.box) - midY(a!.plot))).toBeLessThanOrEqual(2)
+    expect(Math.abs(width(a!.plot) - width(b!.plot))).toBeLessThanOrEqual(2)
+  }))
+
+  // R, (pA | pA) collected: one box, one legend.
+  it('merges identical legends when collected', () => open(async page => {
+    const m = await measure(page, draw(wrap([pA(), pA()], { guides: 'collect' })))
+    expect(m.legends.map(l => l.entries)).toEqual([['vs 0', 'vs 1']])
+  }))
+
+  // R, pA / pB: two boxes, each centred on its own panel, with equal left edges.
+  it("keeps stacked plots' legends apart", () => open(async page => {
+    const m = await measure(page, draw(column(pA(), pB())))
+    const [a, b] = m.panels
+    const la = legendOf(m, 'vs 0'), lb = legendOf(m, 'gear 3')
+    expect(Math.abs(midY(la.box) - midY(a!.plot))).toBeLessThanOrEqual(2)
+    expect(Math.abs(midY(lb.box) - midY(b!.plot))).toBeLessThanOrEqual(2)
+    expect(guideContainers(m.legends.map(l => l.box), m.panels.map(p => p.cell))).toBe(2)
+  }))
+
+  // R, pLB | p1: one box, the legend above the colour bar, both left edges at 451.8; panels 386.3 and 386.3 px wide.
+  it("stacks a plot's legend above its colour bar", () => open(async page => {
+    const m = await measure(page, draw(row(pLB(), p1())))
+    expect(m.legends).toHaveLength(1)
+    expect(m.fills).toHaveLength(1)
+    const l = m.legends[0]!.box, bar = m.fills[0]!, [a, b] = m.panels
+    expect(Math.abs(l.x0 - bar.x0)).toBeLessThanOrEqual(2)
+    expect(l.y1).toBeLessThanOrEqual(bar.y0)
+    expect(l.x0).toBeGreaterThanOrEqual(a!.plot.x1)
+    expect(Math.abs(width(a!.plot) - width(b!.plot))).toBeLessThanOrEqual(2)
+    expect(guideContainers([l, bar], m.panels.map(p => p.cell))).toBe(1)
+  }))
+
+  // R, pA (legend at the bottom) | pB: pA's legend centred under its panel; both panels 396.1 x 539.9 px.
+  it('puts a horizontal legend under its plot', () => open(async page => {
+    const m = await measure(page, draw(row(pA({ orientation: 'h' }), pB())))
+    const [a, b] = m.panels
+    const la = legendOf(m, 'vs 0'), lb = legendOf(m, 'gear 3')
+    expect(la.box.y0).toBeGreaterThanOrEqual(a!.xLabelsBottom)
+    expect(Math.abs(midX(la.box) - midX(a!.plot))).toBeLessThanOrEqual(2)
+    expect(lb.box.x0).toBeGreaterThanOrEqual(b!.plot.x1)
+    expect(Math.abs(width(a!.plot) - width(b!.plot))).toBeLessThanOrEqual(2)
+    expect(Math.abs(height(a!.plot) - height(b!.plot))).toBeLessThanOrEqual(2)
+  }))
+
+  // R, (pA | ((pB | pC) keep)) collected: three boxes. Declared deviation: R draws the scope's box over pC's legend
+  // (both at x 908.5, y 270.2-336.6); js-patchwork keeps them apart.
+  it("keeps a keep child's legends inside a collect scope", () => open(async page => {
+    const m = await measure(page, draw(wrap([pA(), wrap([pB(), pC()], { guides: 'keep' })], { guides: 'collect' })))
+    expect(m.legends).toHaveLength(3)
+    const [, b, c] = m.panels
+    const la = legendOf(m, 'vs 0'), lb = legendOf(m, 'gear 3'), lc = legendOf(m, 'am 0')
+    expect(lb.box.x0).toBeGreaterThanOrEqual(b!.plot.x1)
+    expect(lb.box.x1).toBeLessThanOrEqual(c!.plot.x0)
+    expect(lc.box.x0).toBeGreaterThanOrEqual(c!.plot.x1)
+    expect(la.box.x0).toBeGreaterThanOrEqual(lc.box.x1)
+  }))
+
+  // js-patchwork's own: the estimate holds the drawn legend, so Plotly's auto-margin never grows.
+  it("keeps the right margin when the last column's legend has long entries", () => open(async page => {
+    const m = await measure(page, draw(row(p1(), pLong())))
+    expect(m.legends).toHaveLength(1)
+    expect(m.marginR).toBe(20)
+    expect(m.legends[0]!.box.x1).toBeLessThanOrEqual(960 - 20 + 1)
+  }))
+
+  // js-patchwork's own: heatmaps are never listed, so no legend allowance narrows their strips (78.8 px at defaults).
+  it('sizes heatmap bar strips without a legend allowance', () => open(async page => {
+    const m = await measure(page, draw(row(heat(), heat())))
+    expect(m.legends).toHaveLength(0)
+    for (const p of m.panels) expect(Math.abs(p.cell.x1 - p.plot.x1 - 78.8)).toBeLessThanOrEqual(1)
+  }))
+})

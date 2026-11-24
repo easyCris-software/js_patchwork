@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import type { Page } from 'playwright-core'
 import { expect, it } from 'vitest'
 import { CASES, type Case } from '../bench/cases'
-import { barContainers, checkExpectations, compareLayouts, readingOrder, type Layout, type ParityRow, type Rect } from '../bench/compare'
+import { checkExpectations, guideContainers, compareLayouts, readingOrder, type Layout, type ParityRow, type Rect } from '../bench/compare'
 import { makePlots, type Mtcars } from '../bench/plots'
 import * as api from '../src/index'
 import { BENCH_OUT as OUT, feature, headed, runR, useHarness } from './harness'
@@ -46,16 +46,24 @@ async function measureJs(page: Page, figure: api.ComposeResult): Promise<Layout>
       const b = ((g as Element).querySelector('.cbfills') ?? (g as Element)).getBoundingClientRect()
       return { x0: b.x - svg.x, y0: b.y - svg.y, x1: b.x - svg.x + b.width, y1: b.y - svg.y + b.height }
     })
-    return { panels, titles, bars, legendGroups: gd.querySelectorAll('.infolayer g.legend').length }
-  }, figure as any) as { panels: Measured[]; titles: Layout['titles']; bars: Rect[]; legendGroups: number }
+    // Each drawn legend by its background box, and each panel's cell (its plotting area and guide strips) in px.
+    const legends = (Array.from(gd.querySelectorAll('.infolayer > g')) as Element[])
+      .filter(g => /^legend\d*$/.test((g.getAttribute('class') ?? '').split(' ')[0]!))
+      .map(g => { const b = (g.querySelector('.bg') ?? g).getBoundingClientRect(); return { x0: b.x - svg.x, y0: b.y - svg.y, x1: b.x - svg.x + b.width, y1: b.y - svg.y + b.height } })
+    const size = fl._size
+    const cells = (figure.layout.meta as any).compose.panels.map((p: any) => ({
+      x0: size.l + p.cell.x0 * size.w, x1: size.l + p.cell.x1 * size.w, y0: size.t + (1 - p.cell.y1) * size.h, y1: size.t + (1 - p.cell.y0) * size.h,
+    }))
+    return { panels, titles, bars, legends, cells }
+  }, figure as any) as { panels: Measured[]; titles: Layout['titles']; bars: Rect[]; legends: Rect[]; cells: Rect[] }
   const order = readingOrder(raw.panels.map(p => p.rect))
   const panels = order.map(i => raw.panels[i]!)
   const observations: Layout['observations'] = { 'guides.colorbars': raw.bars.length }
   panels.forEach((p, k) => {
     for (const key of ['grid', 'xTicks', 'yTicks', 'xTitle', 'yTitle'] as const) observations[`p${k + 1}.${key}`] = p[key]
   })
-  // Guide containers, as R counts guide boxes: legend groups, plus the strips the bars stand in.
-  return { panels: panels.map(p => p.rect), titles: raw.titles, legends: raw.legendGroups + barContainers(raw.bars), observations }
+  // Guide containers, as R counts guide boxes: the places the legends and bars stand in (guides plan, Task 8).
+  return { panels: panels.map(p => p.rect), titles: raw.titles, legends: guideContainers([...raw.legends, ...raw.bars], raw.cells), observations }
 }
 
 /**

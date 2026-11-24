@@ -1,7 +1,7 @@
 // Guides plan, Task 2: the colour-bar acceptance is declared before the code that has to meet it.
 import { expect, it } from 'vitest'
 import { CASES } from '../../bench/cases'
-import { barContainers, checkExpectations, type ParityRow } from '../../bench/compare'
+import { checkExpectations, guideContainers, type ParityRow } from '../../bench/compare'
 import { makePlots } from '../../bench/plots'
 import * as api from '../../src/index'
 
@@ -9,14 +9,34 @@ import * as api from '../../src/index'
 const UPSTREAM = ['standard-addition', 'adding-to-patchwork', 'add-patchwork-to-plot', 'nest-left', 'nest-right', 'stack-3', 'pack-4',
   'complex', 'add-to-all', 'add-to-level', 'ncol', 'nrow', 'widths', 'heights'].sort()
 
-it('barContainers counts stacked bars as one container and side-by-side bars as two', () => {
+it('guideContainers counts stacked bars as one container and side-by-side bars as two', () => {
   const R = (x0: number, y0: number, x1: number, y1: number) => ({ x0, y0, x1, y1 })
-  expect(barContainers([])).toBe(0)
-  expect(barContainers([R(800, 50, 823, 250)])).toBe(1)
-  expect(barContainers([R(800, 50, 823, 250), R(801, 300, 824, 500)])).toBe(1) // stacked, left edges within 2 px
-  expect(barContainers([R(400, 50, 423, 250), R(800, 50, 823, 250)])).toBe(2) // side by side
-  expect(barContainers([R(800, 50, 823, 250), R(800, 200, 823, 400)])).toBe(2) // same edge but overlapping: two places
-  expect(barContainers([R(100, 600, 400, 620), R(450, 601, 750, 621)])).toBe(1) // horizontal bars in one strip
+  const cells = [R(0, 0, 480, 640), R(480, 0, 960, 640)]
+  expect(guideContainers([], cells)).toBe(0)
+  expect(guideContainers([R(800, 50, 823, 250)], cells)).toBe(1)
+  expect(guideContainers([R(800, 50, 823, 250), R(801, 300, 824, 500)], cells)).toBe(1) // stacked, left edges within 2 px
+  expect(guideContainers([R(400, 50, 423, 250), R(800, 50, 823, 250)], cells)).toBe(2) // side by side
+  expect(guideContainers([R(800, 50, 823, 250), R(800, 200, 823, 400)], cells)).toBe(2) // same edge but overlapping: two places
+  expect(guideContainers([R(100, 600, 200, 620), R(250, 601, 350, 621)], cells)).toBe(1) // horizontal bars in one strip
+})
+
+it('guideContainers puts a legend and a bar in one strip into one container', () => {
+  const R = (x0: number, y0: number, x1: number, y1: number) => ({ x0, y0, x1, y1 })
+  const cells = [R(0, 0, 500, 640), R(500, 0, 960, 640)]
+  // A legend above a colour bar, both starting at the strip's left edge (R: one guide box).
+  expect(guideContainers([R(452, 195, 502, 284), R(452, 299, 482, 434)], cells)).toBe(1)
+  // A legend wider than it is tall still joins the bar below it.
+  expect(guideContainers([R(452, 195, 590, 243), R(453, 299, 483, 600)], cells)).toBe(1)
+})
+
+it("guideContainers keeps stacked panels' guides apart", () => {
+  const R = (x0: number, y0: number, x1: number, y1: number) => ({ x0, y0, x1, y1 })
+  // pA / pB in R: two guide boxes with equal left edges (908.5), one per panel cell.
+  const cells = [R(0, 0, 960, 300), R(0, 320, 960, 640)]
+  expect(guideContainers([R(908, 114, 945, 180), R(908, 415, 945, 504)], cells)).toBe(2)
+  // A collect scope's strip lies outside every panel cell: its stacked guides stay one container.
+  const inner = [R(0, 0, 880, 300), R(0, 320, 880, 640)]
+  expect(guideContainers([R(908, 218, 945, 284), R(908, 299, 945, 389)], inner)).toBe(1)
 })
 
 it('gates the upstream-guide verdict against its declaration', () => {
