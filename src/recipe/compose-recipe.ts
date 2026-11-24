@@ -1,0 +1,121 @@
+import { composeTree } from '../compose'
+import { plot } from '../tree'
+import type {
+  AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Layout, Node, Trace,
+} from '../types'
+import { idNumber } from './ids'
+import { applyOverrides } from './overrides'
+import { parseRecipe } from './parse'
+import { resolveOwner, resolveSource, type ResolvedSource } from './sources'
+import { allPanels } from './tree'
+import type { Note, Recipe, RecipeNode, RecipePanel, SourceMap } from './types'
+
+type Obj = Record<string, unknown>
+
+/** Host options with the recipe's own taking precedence; `gap` and `margin` merge per member. */
+function mergeOptions(host: ComposeOptions, own: Recipe['options']): ComposeOptions {
+  const out: ComposeOptions = { ...host }
+  if (own?.gap !== undefined) out.gap = { ...host.gap, ...own.gap }
+  if (own?.margin !== undefined) out.margin = { ...host.margin, ...own.margin }
+  if (own?.width !== undefined) out.width = own.width
+  if (own?.height !== undefined) out.height = own.height
+  return out
+}
+
+/** A note as a paper-space annotation. */
+function noteAnnotation(note: Note, x: number, y: number): Layout {
+  const { id: _, text, x: _x, y: _y, ...style } = note
+  return { ...style, text, x, y, xref: 'paper', yref: 'paper', showarrow: false }
+}
+
+/**
+ * The figure a recipe describes, built from the current sources. Validates
+ * the recipe, applies each panel's edits, composes in creation order, then
+ * applies visibility overrides and notes. Neither input is mutated.
+ */
+export function composeRecipe(recipe: Recipe, sources: SourceMap, options: ComposeOptions = {}): ComposeResult {
+  parseRecipe(recipe)
+  const warnings: ComposeWarning[] = []
+  const resolved = new Map<string, ResolvedSource>()
+
+  const convert = (node: RecipeNode): Node => {
+    if (node.kind === 'spacer') return { kind: 'spacer', id: node.id }
+    if (node.kind === 'composition') return { kind: 'composition', id: node.id, layout: { ...node.layout }, children: node.children.map(convert) }
+    const source = resolveSource(sources, node.source)
+    if (source === undefined) {
+      warnings.push({ code: 'missing-source', message: `Panel "${node.id}": source "${node.source}" is missing, so the panel is empty.`, panels: [node.id] })
+      return plot({ data: [] }, { id: node.id })
+    }
+    resolved.set(node.id, source)
+    const out = applyOverrides(node, source)
+    warnings.push(...out.warnings)
+    return plot(out.figure, { id: node.id })
+  }
+  const root: CompositionNode = { ...(convert(recipe.root) as CompositionNode) }
+  if (recipe.annotation !== undefined) root.annotation = recipe.annotation
+
+  const panels = allPanels(recipe)
+  const panelOrder = panels.map(p => p.id).sort((a, b) => (idNumber(a) ?? 0) - (idNumber(b) ?? 0))
+  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true)
+  warnings.push(...composed.warnings)
+
+  const meta = (composed.layout.meta as { compose: ComposeMeta }).compose
+  const data: Trace[] = composed.data.slice()
+  const shapes = Array.isArray(composed.layout.shapes) ? (composed.layout.shapes as Layout[]).slice() : []
+  const stale = (panel: string, what: string) =>
+    warnings.push({ code: 'stale-override', message: `Panel "${panel}": ${what}; the edit is skipped.`, panels: [panel] })
+
+  // Visibility by owner, after legend groups and their representatives are settled.
+  const byPanel = new Map(panels.map(p => [p.id, p]))
+  for (const [id, panel] of byPanel) {
+    const source = resolved.get(id)
+    if (source === undefined) continue
+    for (const [key, { visible }] of Object.entries(panel.traces ?? {})) {
+      const index = resolveOwner('trace', source.figure.data, key, source.revision)
+      const at = index === undefined ? -1 : meta.traces.findIndex(t => t.panel === id && t.index === index)
+      if (at < 0) { stale(id, `trace ${key} no longer resolves`); continue }
+      data[at] = { ...data[at]!, visible }
+    }
+    const placed = meta.panels.find(p => p.id === id)
+    const sourceShapes = Array.isArray(source.figure.layout?.shapes) ? (source.figure.layout!.shapes as unknown[]) : []
+    for (const [key, { visible }] of Object.entries(panel.shapes ?? {})) {
+      const index = resolveOwner('shape', sourceShapes, key, source.revision)
+      if (index === undefined || placed === undefined || index >= placed.shapeCount) { stale(id, `shape ${key} no longer resolves`); continue }
+      shapes[placed.shapeStart + index] = { ...shapes[placed.shapeStart + index]!, visible }
+    }
+  }
+
+  const layout: Layout = { ...composed.layout }
+  if (shapes.length > 0) layout.shapes = shapes
+
+  // Figure-wide pie labels: the merged source list, plus labels set false, minus labels set true.
+  if (recipe.sliceVisibility !== undefined) {
+    const hidden = Array.isArray(layout.hiddenlabels) ? (layout.hiddenlabels as unknown[]).slice() : []
+    for (const [label, visible] of Object.entries(recipe.sliceVisibility)) {
+      const i = hidden.indexOf(label)
+      if (!visible && i < 0) hidden.push(label)
+      if (visible && i >= 0) hidden.splice(i, 1)
+    }
+    layout.hiddenlabels = hidden
+  }
+
+  // Notes: panel notes in their plotting area (panel-local 0..1), then page notes in paper space.
+  const annotations = Array.isArray(layout.annotations) ? (layout.annotations as Layout[]).slice() : []
+  const owners: AnnotationOwner[] = meta.annotations.slice()
+  for (const placed of meta.panels) {
+    const panel: RecipePanel | undefined = byPanel.get(placed.id)
+    const { x0, x1, y0, y1 } = placed.rect
+    for (const note of panel?.notes ?? []) {
+      annotations.push(noteAnnotation(note, x0 + note.x * (x1 - x0), y0 + note.y * (y1 - y0)))
+      owners.push({ kind: 'panel-note', panel: placed.id, note: note.id })
+    }
+  }
+  for (const note of recipe.pageNotes ?? []) {
+    annotations.push(noteAnnotation(note, note.x, note.y))
+    owners.push({ kind: 'page-note', note: note.id })
+  }
+  layout.annotations = annotations
+  layout.meta = { ...(composed.layout.meta as Obj), compose: { ...meta, annotations: owners } }
+  return { data, layout, warnings }
+}
+

@@ -29,9 +29,11 @@ export function compose(root: Node | Figure | Array<Node | Figure>, options: Com
 }
 
 /**
- * Composes a root composition. With `allowEmptyRoot`, a root without
- * children composes to zero traces with its page text and margins, and a
- * fixed root still reports its declared cells as vacancies.
+ * Composes a root composition. With `allowEmptyRoot` (recipe mode), empty
+ * compositions compose instead of throwing: an empty root gives zero traces
+ * with its page text and margins, an empty flowing group keeps its cell as
+ * one add-only vacancy carrying its id, and an empty fixed group or root
+ * reports its declared cells as vacancies.
  */
 export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean): ComposeResult {
   const warnings: ComposeWarning[] = []
@@ -44,13 +46,17 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const dropped: { node: PanelNode; occurrence: number; warning: ComposeWarning }[] = []
   let occurrence = 0
   let scopes = 0
-  const walk = (node: CompositionNode, container: Rect, mode: GuidesMode, scope: number | undefined) => {
+  const walk = (node: CompositionNode, container: Rect, mode: GuidesMode, scope: number | undefined, at?: { parent: string | null; index: number }) => {
     const count = node.children.length
     const parent = node.id ?? null
-    const emptyRoot = count === 0 && allowEmptyRoot && node === top
+    const empty = count === 0 && allowEmptyRoot
     const declared = declaredAreas(node.layout)
-    if (emptyRoot && declared === undefined) return // an empty flowing root has nothing to place
-    const placement: Placement = emptyRoot
+    if (empty && declared === undefined) {
+      // An empty flowing root has nothing to place; an empty flowing group keeps its cell as one add-only vacancy.
+      if (at !== undefined) slots.push({ kind: 'vacancy', id: parent, parent: at.parent, index: at.index, rect: container, ...(parent === null ? {} : { addTarget: { into: parent, at: 0 } }) })
+      return
+    }
+    const placement: Placement = empty
       ? { nrow: declared!.nrow, ncol: declared!.ncol, areas: [], dropped: 0 }
       : placeChildren(node.layout, count)
     const tracks = { widths: trackSizes(node.layout.widths, placement.ncol), heights: trackSizes(node.layout.heights, placement.nrow) }
@@ -78,7 +84,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
         }
         const childMode = effectiveGuides(mode, child.layout.guides)
         const childScope = childMode !== 'collect' ? undefined : mode === 'collect' ? scope : ++scopes
-        walk(child, rect, childMode, childScope)
+        walk(child, rect, childMode, childScope, { parent, index: i })
       }
     })
     // Declared areas or fixed-grid cells no child occupies are add-only vacancies.
