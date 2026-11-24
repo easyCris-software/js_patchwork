@@ -1,4 +1,4 @@
-import { keyFromAxisId } from '../axes'
+import { layoutKeyFor } from '../axes'
 import { discoverAxes } from '../remap'
 import { RecipeError } from './errors'
 import { resolveSource } from './sources'
@@ -57,7 +57,7 @@ export function matchAppearance(
   for (const letter of ['x', 'y'] as const) {
     const first = axes[letter][0]
     if (first === undefined) continue
-    const definition = source.figure.layout?.[keyFromAxisId(first)]
+    const definition = source.figure.layout?.[layoutKeyFor(source.figure.layout, first)]
     const axis: Obj = isObj(definition) ? definition : {}
     const style: AxisStyle = {}
     for (const key of keys) {

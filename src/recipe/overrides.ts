@@ -1,4 +1,4 @@
-import { keyFromAxisId } from '../axes'
+import { layoutKeyFor } from '../axes'
 import { discoverAxes } from '../remap'
 import type { ComposeWarning, Figure, Layout } from '../types'
 import { currentFacts, sameFacts } from './facts'
@@ -57,7 +57,7 @@ export function applyOverrides(panel: RecipePanel, source: ResolvedSource): { fi
   for (const id of known) {
     const override = panel.axes?.[id]
     const letter = id[0] as 'x' | 'y'
-    const key = keyFromAxisId(id)
+    const key = layoutKeyFor(source.figure.layout, id) // keep a source's own key, such as xaxis1
     const axis: Obj = isObj(layout[key]) ? { ...(layout[key] as Obj) } : {}
     let changed = applyStyle(axis, panel.axisStyle?.[letter])
     if (override !== undefined) {
@@ -90,5 +90,5 @@ export function applyOverrides(panel: RecipePanel, source: ResolvedSource): { fi
     }
     layout.annotations = annotations
   }
-  return { figure: { data: source.figure.data, layout }, warnings }
+  return { figure: { ...source.figure, layout }, warnings } // other figure keys (frames) still reach remap's checks
 }

@@ -11,6 +11,7 @@ export { parseRecipe } from './parse'
 export { equalSizes } from './sizes'
 export { addPanel, removePanel, replaceSource, setTrackSizes, swapNodes } from './structure'
 export { matchAppearance, setAxisStyle } from './style'
+export { allPanels, findPanel } from './tree'
 export {
   AXIS_STYLE_KEYS, LINE_STYLE_KEYS, RECIPE_FORMAT, TEXT_STYLE_KEYS,
   type AnnotationPatch, type AxisFacts, type AxisLink, type AxisLinkMember, type AxisMember, type AxisOverride, type AxisStyle,

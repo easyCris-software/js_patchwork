@@ -36,9 +36,18 @@ export function linkAxes(r: Recipe, members: AxisLinkMember[]): { recipe: Recipe
     checkAxisFacts(m.facts, `members[${i}].facts`)
   })
   const touched = (r.links ?? []).filter(l => l.members.some(m => members.some(n => same(m, n))))
+  // A clean copy of each member: no caller-owned objects or extra keys end up in the recipe.
+  const copy = (m: AxisLinkMember): AxisLinkMember => ({
+    panel: m.panel, axis: m.axis, revision: m.revision,
+    facts: {
+      type: m.facts.type,
+      ...(m.facts.categories !== undefined && { categories: m.facts.categories.map(c => (Array.isArray(c) ? [...c] : c)) }),
+      ...(m.facts.title !== undefined && { title: m.facts.title }),
+    },
+  })
   const merged: AxisLinkMember[] = []
-  for (const m of [...touched.flatMap(l => l.members), ...members]) {
-    const fresh = members.find(n => same(n, m)) ?? m // the caller's facts and revision are the newest
+  for (const m of [...touched.flatMap(l => l.members), ...members.map(copy)]) {
+    const fresh = members.some(n => same(n, m)) ? copy(members.find(n => same(n, m))!) : m // the caller's facts and revision are the newest
     if (!merged.some(o => same(o, fresh))) merged.push(fresh)
   }
   checkMembers(r, merged)

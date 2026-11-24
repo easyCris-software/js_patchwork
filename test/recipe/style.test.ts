@@ -43,3 +43,9 @@ it('refuses a missing reference source or an unknown panel', () => {
   expect(() => matchAppearance(createRecipe(['a', 'b']), sources(), { from: 'p2', to: ['p9'] })).toThrow(expect.objectContaining({ code: 'unknown-id' }))
   expect(() => setAxisStyle(createRecipe(['a']), ['p9'], 'x', { gridcolor: 'red' })).toThrow(expect.objectContaining({ code: 'unknown-id' }))
 })
+
+it('M2 fix: reads a reference axis written as xaxis1', () => {
+  const s = { ...sources(), r: { data: [{ x: [1], y: [1] }], layout: { xaxis1: { gridcolor: 'blue' } } } }
+  const out = findPanel(matchAppearance(createRecipe(['r', 'a']), s, { from: 'p2', to: ['p3'], parts: ['axes'] }), 'p3')
+  expect(out.axisStyle!.x!.gridcolor).toBe('blue')
+})

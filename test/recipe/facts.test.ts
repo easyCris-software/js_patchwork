@@ -42,3 +42,11 @@ it('prefers source-supplied facts over provable ones', () => {
   expect(currentFacts({ figure, revision: 'r', axisFacts: { x: lin } }, 'x')).toEqual(lin)
   expect(currentFacts({ figure, revision: 'r', axisFacts: {} }, 'x')).toEqual({ type: 'date' })
 })
+
+it('M2 fix: two category axes without a known order cannot be compared, so the check blocks', () => {
+  expect(checkAxisCompatibility({ type: 'category' }, { type: 'category' }).map(p => [p.code, p.blocking])).toEqual([['categories-differ', true]])
+})
+
+it('M2 fix: proves the type of a source axis written as xaxis1', () => {
+  expect(provableFacts({ data: [], layout: { xaxis1: { type: 'log' } } }, 'x')).toEqual({ type: 'log' })
+})

@@ -32,3 +32,8 @@ it('exports every operation, the meta types and the constants', async () => {
     expect(api).toHaveProperty(name)
   for (const internal of ['composeTree', 'applyLinks', 'applyOverrides']) expect(api).not.toHaveProperty(internal)
 })
+
+it('M2 ruling: exports the read helpers findPanel and allPanels that hosts and the editor tests use', async () => {
+  const api = await import('../../src/index')
+  for (const name of ['findPanel', 'allPanels']) expect(api).toHaveProperty(name)
+})

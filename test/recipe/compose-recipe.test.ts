@@ -115,3 +115,14 @@ it('moves a duplicate across a keep/collect boundary on swap', () => {
   expect(after.data[0]!.legendgroup).toBe(after.data[2]!.legendgroup)
   expect(after.data.map(t => t.xaxis)).toEqual(before.data.map(t => t.xaxis))
 })
+
+it('M2 fix: edits a source axis written as xaxis1 without losing its definition', () => {
+  const src = { s: { data: [{ x: [1, 10], y: [1, 2] }], layout: { xaxis1: { type: 'log', title: { text: 'Dose' } } } } }
+  const out = composeRecipe(setAxisRange(createRecipe(['s']), 'p2', 'x', [0, 1]), src)
+  expect(out.layout.xaxis).toMatchObject({ type: 'log', title: { text: 'Dose' }, range: [0, 1], autorange: false })
+})
+
+it('M2 fix: refuses an animated source like compose() does, instead of dropping its frames', () => {
+  const animated = { data: [{ x: [1], y: [1] }], frames: [{ data: [{ x: [2], y: [2] }] }] }
+  expect(() => composeRecipe(createRecipe(['f']), { f: animated as Figure })).toThrow(expect.objectContaining({ code: 'unsupported-feature' }))
+})

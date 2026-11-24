@@ -15,6 +15,16 @@ export function keyFromAxisId(id: string): string {
   return `${match[1]}axis${digits === '' || digits === '1' ? '' : digits}`
 }
 
+/**
+ * The layout key a figure uses for axis `id`: the last key that names it (as
+ * `remapPanel` reads it, so `xaxis1` counts as `x`), else the short form.
+ */
+export function layoutKeyFor(layout: Record<string, unknown> | undefined, id: string): string {
+  let found: string | undefined
+  for (const key of Object.keys(layout ?? {})) if (axisIdFromKey(key) === id) found = key
+  return found ?? keyFromAxisId(id)
+}
+
 /** An axis reference such as `'x2'` or `'y domain'`; null for paper, container, free, pixel and non-strings. */
 export function parseAxisRef(ref: unknown): { axis: string; domain: boolean } | null {
   if (typeof ref !== 'string') return null

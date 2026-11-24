@@ -1,4 +1,4 @@
-import { keyFromAxisId } from '../axes'
+import { layoutKeyFor } from '../axes'
 import type { Figure } from '../types'
 import type { ResolvedSource } from './sources'
 import type { AxisFacts } from './types'
@@ -33,7 +33,8 @@ export function checkAxisCompatibility(reference: AxisFacts, target: AxisFacts):
   const problems: Problem[] = []
   if (reference.type !== target.type) {
     problems.push({ code: 'type-differs', blocking: true, message: `A ${target.type} axis cannot follow a ${reference.type} axis.` })
-  } else if (categorical(reference) && normalised(reference.categories) !== normalised(target.categories)) {
+  } else if (categorical(reference) && (reference.categories === undefined || target.categories === undefined
+    || normalised(reference.categories) !== normalised(target.categories))) {
     problems.push({ code: 'categories-differ', blocking: true, message: 'The categories or their order differ from the reference.' })
   }
   const ref = reference.title?.trim() ?? '', own = target.title?.trim() ?? ''
@@ -45,7 +46,7 @@ export function checkAxisCompatibility(reference: AxisFacts, target: AxisFacts):
 
 /** Facts the core can prove from the figure alone: only an explicit linear, log or date type. */
 export function provableFacts(figure: Figure, axis: string): AxisFacts | undefined {
-  const definition = figure.layout?.[keyFromAxisId(axis)]
+  const definition = figure.layout?.[layoutKeyFor(figure.layout, axis)]
   const type = typeof definition === 'object' && definition !== null ? (definition as { type?: unknown }).type : undefined
   return type === 'linear' || type === 'log' || type === 'date' ? { type } : undefined
 }

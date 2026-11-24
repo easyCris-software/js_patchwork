@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { composeRecipe } from '../../src/recipe/compose-recipe'
 import { createRecipe } from '../../src/recipe/create'
 import { linkAxes, unlinkAxes } from '../../src/recipe/links'
+import { parseRecipe } from '../../src/recipe/parse'
 import type { AxisFacts } from '../../src/recipe/types'
 import { fig } from '../helpers'
 import { catFig, sources } from './fixtures'
@@ -67,4 +68,25 @@ it('suspends a link whose member has no source, and one pointed at by a source c
   const pointed = { data: [{ x: [1], y: [1] }], layout: { yaxis: { scaleanchor: 'x' } } }
   const out = composeRecipe(recipe, { a: pointed, b: fig() })
   expect(active(out)).toEqual([]); expect((out.layout.xaxis2 as any).matches).toBeUndefined()
+})
+
+it('M2 fix: stores a clean copy of each member, so the recipe parses and is not aliased', () => {
+  const extra = { ...member('p2'), label: 'B' } as any, plain = member('p3')
+  const { recipe } = linkAxes(createRecipe(['a', 'a']), [extra, plain])
+  expect(recipe.links![0]!.members[0]).toEqual({ panel: 'p2', axis: 'x', revision: 'a', facts: { type: 'linear' } })
+  expect(() => parseRecipe(recipe)).not.toThrow()
+  ;(plain.facts as any).type = 'log'
+  expect(recipe.links![0]!.members[1]!.facts.type).toBe('linear')
+})
+
+it('M2 fix: a category axis whose order is unknown blocks linking and suspends a link', () => {
+  const typeOnly = { type: 'category' } as AxisFacts
+  expect(() => linkAxes(createRecipe(['a', 'a']), [member('p2', typeOnly), member('p3', typeOnly)]))
+    .toThrow(expect.objectContaining({ code: 'incompatible-axes' }))
+  const { recipe } = linkAxes(createRecipe(['k', 'm']), [member('p2', facts(['a']), 'k'), member('p3', facts(['a']), 'm')])
+  const refreshed = composeRecipe(recipe, {
+    k: { figure: catFig(), revision: 'k2', axisFacts: { x: typeOnly } },
+    m: { figure: catFig(), revision: 'm2', axisFacts: { x: typeOnly } },
+  })
+  expect(active(refreshed)).toEqual([]); expect(refreshed.warnings).toContainEqual(expect.objectContaining({ code: 'link-skipped' }))
 })
