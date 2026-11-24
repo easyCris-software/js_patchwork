@@ -33,3 +33,10 @@ it('leaves the input untouched and refuses duplicates or a bad dimension', () =>
   expect(() => equalSizes(r, { panels: ['p2', 'p2'], dimension: 'width' })).toThrow(expect.objectContaining({ code: 'bad-value' }))
   expect(() => equalSizes(r, { panels: ['p2', 'p3'], dimension: 'depth' as any })).toThrow(expect.objectContaining({ code: 'bad-value' }))
 })
+
+it('M6 fix: after evening both dimensions of a flowing grid, a fifth panel is refused as grid-full instead of breaking compose', async () => {
+  const { addPanel } = await import('../../src/recipe/structure')
+  const out = equalSizes(createRecipe(['a', 'a', 'a', 'a']), { panels: ['p2', 'p3', 'p4', 'p5'], dimension: 'both' }).recipe
+  expect(out.root.layout).toEqual({ widths: [1, 1], heights: [1, 1] }) // spec: expanded to the full track count
+  expect(() => addPanel(out, 'a')).toThrow(expect.objectContaining({ code: 'grid-full' }))
+})

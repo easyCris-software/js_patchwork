@@ -12,6 +12,16 @@ export interface Placement {
   dropped: number
 }
 
+/**
+ * A grid's row and column counts as given: `nrow` and `ncol`, or else (as in patchwork) the number of
+ * `heights` and `widths` when there is more than one. Both present fix the grid's capacity.
+ */
+export function gridHints(layout: LayoutSpec): { nrow?: number; ncol?: number } {
+  const ncol = layout.ncol ?? (layout.widths && layout.widths.length > 1 ? layout.widths.length : undefined)
+  const nrow = layout.nrow ?? (layout.heights && layout.heights.length > 1 ? layout.heights.length : undefined)
+  return { ...(nrow !== undefined && { nrow }), ...(ncol !== undefined && { ncol }) }
+}
+
 /** Where each of `count` children goes in a composition's grid. */
 export function placeChildren(layout: LayoutSpec, count: number): Placement {
   if (layout.design !== undefined) {
@@ -25,9 +35,8 @@ export function placeChildren(layout: LayoutSpec, count: number): Placement {
     }
     return { nrow, ncol, areas: design.slice(0, count), dropped: Math.max(0, count - design.length) }
   }
-  const ncolHint = layout.ncol ?? (layout.widths && layout.widths.length > 1 ? layout.widths.length : undefined)
-  const nrowHint = layout.nrow ?? (layout.heights && layout.heights.length > 1 ? layout.heights.length : undefined)
-  const { nrow, ncol } = wrapDims(count, nrowHint, ncolHint)
+  const hints = gridHints(layout)
+  const { nrow, ncol } = wrapDims(count, hints.nrow, hints.ncol)
   const byrow = layout.byrow ?? true
   const areas = Array.from({ length: count }, (_, i) => gridCell(i, nrow, ncol, byrow))
   return { nrow, ncol, areas, dropped: 0 }
@@ -41,16 +50,17 @@ function gridCell(i: number, nrow: number, ncol: number, byrow: boolean): Area {
 
 /**
  * Every area a composition declares, in child order: all design areas, or
- * every cell of a grid whose `nrow` and `ncol` are both given. A flowing
- * layout declares none, so it has no trailing blank cells to fill.
+ * every cell of a grid whose row and column counts are both given (`gridHints`).
+ * A flowing layout declares none, so it has no trailing blank cells to fill.
  */
 export function declaredAreas(layout: LayoutSpec): { nrow: number; ncol: number; areas: Area[] } | undefined {
   if (layout.design !== undefined) {
     const { nrow, ncol } = placeChildren(layout, 0)
     return { nrow, ncol, areas: typeof layout.design === 'string' ? parseDesign(layout.design) : [...layout.design] }
   }
-  if (layout.nrow === undefined || layout.ncol === undefined) return undefined
-  const { nrow, ncol } = wrapDims(1, layout.nrow, layout.ncol) // validates both
+  const hints = gridHints(layout)
+  if (hints.nrow === undefined || hints.ncol === undefined) return undefined
+  const { nrow, ncol } = wrapDims(1, hints.nrow, hints.ncol) // validates both
   const byrow = layout.byrow ?? true
   return { nrow, ncol, areas: Array.from({ length: nrow * ncol }, (_, i) => gridCell(i, nrow, ncol, byrow)) }
 }

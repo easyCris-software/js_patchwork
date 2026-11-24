@@ -1,13 +1,14 @@
 import { parseDesign } from '../design'
 import { ComposeError } from '../errors'
+import { gridHints } from '../placement'
 import { RecipeError } from './errors'
 import { allocateId } from './ids'
 import { findNode, replaceAt } from './tree'
 import type { Recipe, RecipeComposition, RecipeNode, RecipePanel } from './types'
 
-/** Slots of a fixed-capacity composition (a design, or both nrow and ncol); undefined when it flows. */
+/** Slots of a fixed-capacity composition (a design, or row and column counts both given); undefined when it flows. */
 function capacity(comp: RecipeComposition): number | undefined {
-  const { design, nrow, ncol } = comp.layout
+  const { design } = comp.layout
   if (typeof design === 'string') {
     try { return parseDesign(design).length } catch (e) {
       if (e instanceof ComposeError) throw new RecipeError('bad-value', e.message)
@@ -15,7 +16,8 @@ function capacity(comp: RecipeComposition): number | undefined {
     }
   }
   if (design !== undefined) return design.length
-  return nrow !== undefined && ncol !== undefined ? nrow * ncol : undefined
+  const hints = gridHints(comp.layout)
+  return hints.nrow !== undefined && hints.ncol !== undefined ? hints.nrow * hints.ncol : undefined
 }
 
 function composition(r: Recipe, id: string) {

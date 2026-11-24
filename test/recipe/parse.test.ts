@@ -31,6 +31,8 @@ it.each([
   ['non-rectangular design', comp({ design: 'AB\nBA' }), 'root.layout.design'],
   ['inverted area', comp({ design: [{ t: 2, l: 1, b: 1, r: 1 }] }), 'root.layout.design[0]'],
   ['grid too small for its children', { ...comp({ nrow: 1, ncol: 1 }, [{ kind: 'panel', id: 'p2', source: 'a' }, { kind: 'panel', id: 'p3', source: 'a' }]), nextId: 4 }, 'root.layout'],
+  ['grid fixed by weights too small for its children (M6 fix)', { ...comp({ widths: [1, 1], heights: [1] , nrow: 1 }, [2, 3, 4].map(n => ({ kind: 'panel', id: `p${n}`, source: 'a' }))), nextId: 5 }, 'root.layout'],
+  ['grid fixed by width and height weights too small (M6 fix)', { ...comp({ widths: [1, 1], heights: [1, 1] }, [2, 3, 4, 5, 6].map(n => ({ kind: 'panel', id: `p${n}`, source: 'a' }))), nextId: 7 }, 'root.layout'],
   ['negative margin', { options: { margin: { t: -5 } } }, 'options.margin.t'],
   ['negative gap', { options: { gap: { x: -0.1 } } }, 'options.gap.x'],
   ['zero width', { options: { width: 0 } }, 'options.width'],

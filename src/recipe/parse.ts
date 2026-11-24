@@ -1,5 +1,7 @@
 import { parseDesign } from '../design'
 import { ComposeError } from '../errors'
+import { gridHints } from '../placement'
+import type { LayoutSpec } from '../types'
 import { RecipeError } from './errors'
 import { idNumber, isAxisId } from './ids'
 import { AXIS_STYLE_KEYS, RECIPE_FORMAT, type Recipe } from './types'
@@ -174,9 +176,9 @@ class Walk {
       this.claim(node.id, NODE_PREFIX[k], join(path, 'id'), k)
       layoutSpec(node.layout, join(path, 'layout'))
       if (!Array.isArray(node.children)) fail('bad-node', join(path, 'children'), 'expected an array of children')
-      const { nrow, ncol, design } = node.layout as Obj
-      if (design === undefined && nrow !== undefined && ncol !== undefined && (node.children as unknown[]).length > (nrow as number) * (ncol as number)) {
-        fail('bad-value', join(path, 'layout'), `${String(nrow)} × ${String(ncol)} cells cannot hold ${(node.children as unknown[]).length} children`)
+      const { nrow, ncol } = gridHints(node.layout as LayoutSpec)
+      if ((node.layout as Obj).design === undefined && nrow !== undefined && ncol !== undefined && (node.children as unknown[]).length > nrow * ncol) {
+        fail('bad-value', join(path, 'layout'), `${nrow} × ${ncol} cells cannot hold ${(node.children as unknown[]).length} children`)
       }
       ;(node.children as unknown[]).forEach((child, i) => this.node(child, join(join(path, 'children'), i)))
     } else if (k === 'spacer') {

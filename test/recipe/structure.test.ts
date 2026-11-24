@@ -96,3 +96,10 @@ it('finds, updates and lists nodes without touching the input', () => {
   expect(updated.root.children[0]).toBe(r.root.children[0])
   expect(allPanels(r).map(p => p.id)).toEqual(['p2', 'p3'])
 })
+
+it('M6 fix: counts a grid fixed by width and height weights as full, as placement does', () => {
+  const grid = setTrackSizes(setTrackSizes(createRecipe(['a', 'b', 'c']), 'g1', { widths: [1, 1] }), 'g1', { heights: [1, 1] })
+  const four = addPanel(grid, 'd').recipe
+  expect(allPanels(four)).toHaveLength(4)
+  expect(() => addPanel(four, 'e')).toThrow(expect.objectContaining({ code: 'grid-full' }))
+})
