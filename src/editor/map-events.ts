@@ -1,0 +1,263 @@
+import { axisIdFromKey, layoutKeyFor } from '../axes'
+import { idNumber } from '../recipe/ids'
+import {
+  removeNote, setAxisRange, setAxisTitle, setFigureText, setPanelTitle, setShapeVisibility, setSliceVisibility, setSourceAnnotation,
+  setTraceVisibility, updateNote,
+} from '../recipe/edits'
+import { ownerKey, resolveSource, type ResolvedSource } from '../recipe/sources'
+import { allPanels, findNode } from '../recipe/tree'
+import type { AnnotationPatch, AxisFacts, Recipe, SourceMap } from '../recipe/types'
+import type { ComposeMeta, ComposeResult, ComposeWarning, Layout, PanelMeta } from '../types'
+
+export type PlotlyEvent =
+  | { type: 'relayout'; data: Record<string, unknown> }
+  | { type: 'restyle'; data: [Record<string, unknown>, number[]] }
+  | { type: 'update'; data: { data: [Record<string, unknown>, number[]] | undefined; layout: Record<string, unknown> } }
+
+export interface MapContext {
+  recipe: Recipe
+  /** The canonical figure the event's render showed; its compose metadata names the active links. */
+  figure: ComposeResult
+  sources: SourceMap
+  /** Live facts of an output axis, measured by the editor. */
+  facts(outputAxis: string): AxisFacts | undefined
+}
+
+export interface MappedEvent {
+  apply: ((r: Recipe) => Recipe) | null
+  cause: string
+  coalesceKey?: string
+  /** True when some part of the event must be undone on screen (a re-render snaps it back). */
+  revert: boolean
+  warnings: ComposeWarning[]
+}
+
+type Op = (r: Recipe) => Recipe
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+const ANNOTATION = /^annotations\[(\d+)\]\.(text|x|y|ax|ay)$/
+const SHAPE = /^shapes\[(\d+)\]\.visible$/
+const AXIS = /^([xy]axis\d*)\.(range(?:\[([01])\])?|autorange|title\.text|title)$/
+
+/**
+ * Turns one Plotly event into one recipe edit, using the owner table and
+ * axis maps of the render that emitted it. Position edits on layout-placed
+ * text and tag edits are reverted; view-only keys map to nothing.
+ */
+export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
+  const meta = (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
+  const ops: Op[] = []
+  const warnings: ComposeWarning[] = []
+  let cause = ''
+  let coalesceKey: string | undefined
+  let revert = false
+  const note = (c: string) => { if (cause === '') cause = c }
+
+  const layoutChanges = event.type === 'relayout' ? event.data : event.type === 'update' ? event.data.layout ?? {} : {}
+  const restyle = event.type === 'restyle' ? event.data : event.type === 'update' ? event.data.data : undefined
+
+  const sourceOf = (panel: string): ResolvedSource | undefined => {
+    const node = findNode(ctx.recipe, panel)?.node
+    return node?.kind === 'panel' ? resolveSource(ctx.sources, node.source) : undefined
+  }
+  const panelMeta = (id: string): PanelMeta | undefined => meta.panels.find(p => p.id === id)
+  /** The panel and source axis behind an output axis. */
+  const ownerOfAxis = (outputAxis: string) => {
+    for (const p of meta.panels) {
+      const entry = Object.entries(p.axisMap).find(([, out]) => out === outputAxis)
+      if (entry) return { panel: p.id, axis: entry[0], output: outputAxis }
+    }
+    return undefined
+  }
+
+  // ---- Annotations, grouped by index.
+  const annotationEdits = new Map<number, Obj>()
+  const axisEdits = new Map<string, Obj>()
+  for (const [key, value] of Object.entries(layoutChanges)) {
+    const a = ANNOTATION.exec(key)
+    if (a) { const i = Number(a[1]); annotationEdits.set(i, { ...(annotationEdits.get(i) ?? {}), [a[2]!]: value }); continue }
+    const x = AXIS.exec(key)
+    if (x) { const edits = axisEdits.get(x[1]!) ?? {}; edits[x[3] !== undefined ? `range[${x[3]}]` : x[2]!] = value; axisEdits.set(x[1]!, edits); continue }
+    if (key === 'title.text' || (key === 'title' && typeof value === 'string')) {
+      note('figure-title')
+      ops.push(r => setFigureText(r, { title: typeof value === 'string' && value !== '' ? value : null }))
+    }
+  }
+  const composed = Array.isArray(ctx.figure.layout.annotations) ? (ctx.figure.layout.annotations as Obj[]) : []
+  for (const [i, edit] of annotationEdits) {
+    const owner = meta.annotations[i]
+    if (owner === undefined || owner.kind === 'internal') continue
+    const text = edit.text
+    const moved = ['x', 'y', 'ax', 'ay'].some(k => k in edit)
+    const textOrNull = typeof text === 'string' && text !== '' ? text : null
+    switch (owner.kind) {
+      case 'panel-note': case 'page-note': {
+        if (text !== undefined && textOrNull === null) { note('edit-text'); ops.push(r => removeNote(r, owner.note)); break }
+        const patch: Obj = {}
+        if (text !== undefined) { patch.text = text; note('edit-text') }
+        if (moved) {
+          note('move-text')
+          const rect = owner.kind === 'panel-note' ? panelMeta(owner.panel)?.rect : undefined
+          if (typeof edit.x === 'number') patch.x = rect ? (edit.x - rect.x0) / (rect.x1 - rect.x0) : edit.x
+          if (typeof edit.y === 'number') patch.y = rect ? (edit.y - rect.y0) / (rect.y1 - rect.y0) : edit.y
+        }
+        if (Object.keys(patch).length > 0) ops.push(r => updateNote(r, owner.note, patch))
+        break
+      }
+      case 'source': {
+        const source = sourceOf(owner.panel)
+        const rect = panelMeta(owner.panel)?.rect
+        if (!source || !rect) break
+        const items = Array.isArray(source.figure.layout?.annotations) ? (source.figure.layout!.annotations as unknown[]) : []
+        const key = ownerKey('annotation', items, owner.index, source.revision)
+        const shown = composed[i] ?? {}
+        const patch: AnnotationPatch = {}
+        if (text !== undefined) { patch.text = String(text); note('edit-text') }
+        // Paper coordinates were mapped into the cell at compose time; data coordinates and pixel offsets stay as they are.
+        if (edit.x !== undefined) patch.x = shown.xref === 'paper' && typeof edit.x === 'number' ? (edit.x - rect.x0) / (rect.x1 - rect.x0) : edit.x
+        if (edit.y !== undefined) patch.y = shown.yref === 'paper' && typeof edit.y === 'number' ? (edit.y - rect.y0) / (rect.y1 - rect.y0) : edit.y
+        if (typeof edit.ax === 'number') patch.ax = edit.ax
+        if (typeof edit.ay === 'number') patch.ay = edit.ay
+        if (moved) note('move-text')
+        ops.push(r => setSourceAnnotation(r, owner.panel, key, patch))
+        break
+      }
+      case 'panel-title':
+        if (moved) revert = true
+        if (text !== undefined) { note('edit-text'); ops.push(r => setPanelTitle(r, owner.panel, textOrNull)) }
+        break
+      case 'subtitle': case 'caption':
+        if (moved) revert = true
+        if (text !== undefined) { note('edit-text'); ops.push(r => setFigureText(r, { [owner.kind]: textOrNull })) }
+        break
+      case 'tag':
+        revert = true
+        if (text !== undefined) warnings.push({ code: 'tags-follow-order', message: 'Tags follow panel order; edit tagLevels to change them.', panels: [owner.panel] })
+        break
+    }
+  }
+
+  // ---- Axes: titles, then ranges (propagated through the links active in this render).
+  const ranges = new Map<string, [number | string, number | string] | 'auto' | undefined>() // output axis → value
+  for (const [axisKey, edit] of axisEdits) {
+    const output = axisIdFromKey(axisKey)
+    const owner = output === null ? undefined : ownerOfAxis(output)
+    if (!owner) continue
+    const title = edit['title.text'] ?? (typeof edit.title === 'string' ? edit.title : undefined)
+    if (title !== undefined) {
+      note('axis-title')
+      ops.push(r => setAxisTitle(r, owner.panel, owner.axis, typeof title === 'string' && title !== '' ? title : null))
+    }
+    const shown = isObj(ctx.figure.layout[axisKey]) ? (ctx.figure.layout[axisKey] as Obj) : {}
+    const previous = Array.isArray(shown.range) ? shown.range : undefined
+    const pair = Array.isArray(edit.range) && edit.range.length === 2 ? edit.range
+      : edit['range[0]'] !== undefined || edit['range[1]'] !== undefined
+        ? [edit['range[0]'] ?? previous?.[0], edit['range[1]'] ?? previous?.[1]] : undefined
+    if (pair && pair[0] !== undefined && pair[1] !== undefined) ranges.set(owner.output, [pair[0] as number, pair[1] as number])
+    else if (edit.autorange === true) {
+      const source = sourceOf(owner.panel)
+      const definition = source?.figure.layout?.[layoutKeyFor(source.figure.layout, owner.axis)]
+      const fixed = isObj(definition) && Array.isArray(definition.range) && definition.autorange !== true
+      ranges.set(owner.output, fixed ? 'auto' : undefined)
+    }
+  }
+  if (ranges.size > 0) {
+    note('zoom')
+    const active = new Set(meta.activeLinkIds)
+    const members = new Map<string, { panel: string; axis: string; output: string; value: [number | string, number | string] | 'auto' | undefined }>()
+    for (const [output, value] of ranges) {
+      const owner = ownerOfAxis(output)!
+      members.set(`${owner.panel}|${owner.axis}`, { ...owner, value })
+      for (const link of ctx.recipe.links ?? []) {
+        if (!active.has(link.id) || !link.members.some(m => m.panel === owner.panel && m.axis === owner.axis)) continue
+        for (const m of link.members) {
+          const out = panelMeta(m.panel)?.axisMap[m.axis]
+          const key = `${m.panel}|${m.axis}`
+          if (out !== undefined && !members.has(key)) members.set(key, { panel: m.panel, axis: m.axis, output: out, value })
+        }
+      }
+    }
+    for (const m of members.values()) {
+      const facts = Array.isArray(m.value) ? ctx.facts(m.output) : undefined
+      ops.push(r => setAxisRange(r, m.panel, m.axis, m.value, facts))
+    }
+    coalesceKey = `range:${[...members.keys()].sort().join(',')}`
+  }
+
+  // ---- Figure-wide pie labels: diff against what the render showed.
+  if ('hiddenlabels' in layoutChanges) {
+    const before = new Set(Array.isArray(ctx.figure.layout.hiddenlabels) ? (ctx.figure.layout.hiddenlabels as unknown[]).map(String) : [])
+    const after = new Set(Array.isArray(layoutChanges.hiddenlabels) ? (layoutChanges.hiddenlabels as unknown[]).map(String) : [])
+    const sourceHidden = new Set(firstSourceHiddenLabels(ctx))
+    for (const label of new Set([...before, ...after])) {
+      if (before.has(label) === after.has(label)) continue
+      note('legend')
+      const hidden = after.has(label)
+      const value = hidden ? (sourceHidden.has(label) ? undefined : false) : (sourceHidden.has(label) ? true : undefined)
+      ops.push(r => setSliceVisibility(r, label, value))
+    }
+  }
+
+  // ---- Shapes: single-shape keys or a full array replacement, diffed against the render.
+  const shownShapes = Array.isArray(ctx.figure.layout.shapes) ? (ctx.figure.layout.shapes as Obj[]) : []
+  const shapeValues = new Map<number, unknown>()
+  for (const [key, value] of Object.entries(layoutChanges)) {
+    const s = SHAPE.exec(key)
+    if (s) shapeValues.set(Number(s[1]), value)
+  }
+  if (Array.isArray(layoutChanges.shapes)) {
+    (layoutChanges.shapes as unknown[]).forEach((shape, i) => {
+      const visible = isObj(shape) ? shape.visible : undefined
+      if (visible !== (shownShapes[i]?.visible)) shapeValues.set(i, visible)
+    })
+  }
+  for (const [i, visible] of shapeValues) {
+    const placed = meta.panels.find(p => i >= p.shapeStart && i < p.shapeStart + p.shapeCount)
+    const source = placed && sourceOf(placed.id)
+    if (!placed || !source) continue
+    const items = Array.isArray(source.figure.layout?.shapes) ? (source.figure.layout!.shapes as unknown[]) : []
+    const index = i - placed.shapeStart
+    const original = isObj(items[index]) ? (items[index] as Obj).visible : undefined
+    const value = visible === 'legendonly' ? 'legendonly' : visible === true || visible === undefined ? (original === undefined || original === true ? undefined : true) : null
+    if (value === null) continue
+    note('legend')
+    const key = ownerKey('shape', items, index, source.revision)
+    ops.push(r => setShapeVisibility(r, placed.id, key, value))
+  }
+
+  // ---- Trace visibility from restyle or update.
+  if (restyle && restyle[0] && 'visible' in restyle[0]) {
+    const indices = restyle[1] ?? ctx.figure.data.map((_, i) => i)
+    const values = restyle[0].visible
+    indices.forEach((traceIndex, k) => {
+      const visible = Array.isArray(values) ? values[k % values.length] : values
+      const owner = meta.traces[traceIndex]
+      const source = owner && sourceOf(owner.panel)
+      if (!owner || !source) return
+      const original = (source.figure.data[owner.index] as Obj | undefined)?.visible
+      const value = visible === 'legendonly' ? 'legendonly' : visible === true ? (original === undefined || original === true ? undefined : true) : null
+      if (value === null) return
+      note('legend')
+      const key = ownerKey('trace', source.figure.data, owner.index, source.revision)
+      ops.push(r => setTraceVisibility(r, owner.panel, key, value))
+    })
+  }
+
+  return {
+    apply: ops.length > 0 ? (r: Recipe) => ops.reduce((acc, op) => op(acc), r) : null,
+    cause: cause || 'none',
+    ...(coalesceKey !== undefined && { coalesceKey }),
+    revert,
+    warnings,
+  }
+}
+
+/** The pie labels the sources themselves hide: the first source (in creation order) that sets `hiddenlabels`, as `compose` merges them. */
+function firstSourceHiddenLabels(ctx: MapContext): string[] {
+  const panels = allPanels(ctx.recipe).sort((a, b) => (idNumber(a.id) ?? 0) - (idNumber(b.id) ?? 0))
+  for (const p of panels) {
+    const layout: Layout | undefined = resolveSource(ctx.sources, p.source)?.figure.layout
+    if (Array.isArray(layout?.hiddenlabels)) return (layout!.hiddenlabels as unknown[]).map(String)
+  }
+  return []
+}

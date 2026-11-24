@@ -1,0 +1,101 @@
+import { expect, it } from 'vitest'
+import { keyFromAxisId } from '../../src/axes'
+import { mapEvent, type MapContext, type PlotlyEvent } from '../../src/editor/map-events'
+import {
+  addNote, allPanels, composeRecipe, createRecipe, findPanel, linkAxes, parseRecipe, setAxisRange, type Recipe, type SourceMap,
+} from '../../src/index'
+import type { AnnotationOwner, ComposeMeta } from '../../src/types'
+import { fig } from '../helpers'
+import { collectedBarsRecipe, collectedBarsSources, sources } from '../recipe/fixtures'
+
+const context = (recipe: Recipe, s: SourceMap = sources()): MapContext => ({ recipe, figure: composeRecipe(recipe, s), sources: s, facts: () => undefined })
+const meta = (ctx: MapContext) => (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
+const ownerIndex = (ctx: MapContext, owner: AnnotationOwner) => meta(ctx).annotations.findIndex(o => JSON.stringify(o) === JSON.stringify(owner))
+const panelRect = (ctx: MapContext, id: string) => meta(ctx).panels.find(p => p.id === id)!.rect
+const relayout = (data: Record<string, unknown>): PlotlyEvent => ({ type: 'relayout', data })
+
+it('maps note text, note drags in panel-local coordinates, and an emptied note to a removal', () => {
+  const { recipe } = addNote(createRecipe(['a', 'b']), 'p3', { text: 'Text', x: 0.5, y: 0.5 }), ctx = context(recipe)
+  const i = ownerIndex(ctx, { kind: 'panel-note', panel: 'p3', note: 'n4' }), rect = panelRect(ctx, 'p3')
+  const moved = mapEvent(relayout({ [`annotations[${i}].x`]: rect.x0 + 0.25 * (rect.x1 - rect.x0), [`annotations[${i}].y`]: rect.y1 }), ctx)
+  expect(findPanel(moved.apply!(recipe), 'p3').notes![0]).toMatchObject({ x: 0.25, y: 1 })
+  expect(findPanel(mapEvent(relayout({ [`annotations[${i}].text`]: '' }), ctx).apply!(recipe), 'p3').notes).toBeUndefined()
+})
+it('reverts layout-placed text moves and tag edits, warning on tags', () => {
+  const ctx = context({ ...createRecipe(['a']), annotation: { tagLevels: 'A' } })
+  const tag = ownerIndex(ctx, { kind: 'tag', panel: 'p2' }), title = ownerIndex(ctx, { kind: 'panel-title', panel: 'p2' })
+  expect(mapEvent(relayout({ [`annotations[${tag}].text`]: 'Z' }), ctx)).toMatchObject({ apply: null, revert: true, warnings: [expect.objectContaining({ code: 'tags-follow-order' })] })
+  expect(mapEvent(relayout({ [`annotations[${title}].x`]: 0.3 }), ctx)).toMatchObject({ apply: null, revert: true })
+})
+it('ignores the internal empty-axis annotation and still maps a note after it', () => {
+  const { recipe } = addNote(createRecipe(['zz']), 'page', { text: 'Text', x: 0.5, y: 0.5 }), ctx = context(recipe)
+  expect(mapEvent(relayout({ 'annotations[0].text': 'x' }), ctx).apply).toBeNull()
+  const i = ownerIndex(ctx, { kind: 'page-note', note: 'n3' })
+  expect(mapEvent(relayout({ [`annotations[${i}].text`]: 'Hi' }), ctx).apply!(recipe).pageNotes![0]!.text).toBe('Hi')
+})
+it('saves a zoom only on axes actively linked in this render', () => {
+  const panels = ['p2','p3','p4'], src = { a: fig(), b: fig(), c: fig() }
+  const members = panels.map((panel,i) => ({ panel, axis: 'x', revision: Object.keys(src)[i]!, facts: {type:'linear'} as const }))
+  const r = linkAxes(createRecipe(Object.keys(src)), members).recipe
+  const changed = { ...src, b: { figure: fig(), revision: 'b2', axisFacts: { x: { type: 'log' as const } } } }
+  const zoom = relayout({ 'xaxis.range[0]': 2, 'xaxis.range[1]': 7 })
+  for (const [sources, expected] of [[src, [[2,7],[2,7],[2,7]]], [changed, [[2,7],undefined,undefined]]] as const) {
+    const ctx = context(r, sources), edit = mapEvent(zoom, ctx)
+    const saved = parseRecipe(JSON.parse(JSON.stringify(edit.apply!(r))))
+    expect(panels.map(id => findPanel(saved,id).axes?.x?.range)).toEqual(expected)
+    const reopened = composeRecipe(saved,sources)
+    expect(['xaxis','xaxis2','xaxis3'].map(k => (reopened.layout[k] as any).range)).toEqual(expected)
+    expect(edit.coalesceKey).toBeTruthy()
+  }
+})
+it("maps a double-click autoscale to 'auto' only over a fixed source range", () => {
+  const s = { ...sources(), f: { data: [{ x: [1], y: [1] }], layout: { xaxis: { range: [0, 9] } } } }
+  const r = setAxisRange(setAxisRange(createRecipe(['a', 'f']), 'p2', 'x', [0, 1]), 'p3', 'x', [0, 2]), ctx = context(r, s)
+  const out = mapEvent(relayout({ 'xaxis.autorange': true, 'xaxis2.autorange': true }), ctx).apply!(r)
+  expect(findPanel(out, 'p2').axes).toBeUndefined(); expect(findPanel(out, 'p3').axes!.x!.range).toBe('auto')
+})
+it('maps one collected legend click to every trace it toggled, across panels, in one apply', () => {
+  const ctx = context(collectedBarsRecipe(), collectedBarsSources())
+  const out = mapEvent({ type: 'restyle', data: [{ visible: 'legendonly' }, [0, 1]] }, ctx)
+  expect(allPanels(out.apply!(ctx.recipe)).map(p => p.traces)).toEqual([{ 'index:["k",0]': { visible: 'legendonly' } }, { 'index:["m",0]': { visible: 'legendonly' } }])
+  expect(out.cause).toBe('legend')
+})
+
+it('maps axis-title, figure-title and source-annotation edits', () => {
+  const ctx = context(createRecipe(['a', 'b']))
+  const y2 = keyFromAxisId(meta(ctx).panels.find(p => p.id === 'p3')!.axisMap.y2!)
+  const titled = mapEvent(relayout({ [`${y2}.title.text`]: 'Dose (mg)' }), ctx)
+  expect(titled.cause).toBe('axis-title')
+  expect(findPanel(titled.apply!(ctx.recipe), 'p3').axes).toEqual({ y2: { title: 'Dose (mg)' } })
+  expect(findPanel(mapEvent(relayout({ [`${y2}.title.text`]: '' }), ctx).apply!(ctx.recipe), 'p3').axes).toEqual({ y2: { title: null } })
+  const figureTitle = mapEvent(relayout({ 'title.text': 'Fig' }), ctx)
+  expect(figureTitle.cause).toBe('figure-title'); expect(figureTitle.apply!(ctx.recipe).annotation).toEqual({ title: 'Fig' })
+  const title = ownerIndex(ctx, { kind: 'panel-title', panel: 'p2' })
+  expect(findPanel(mapEvent(relayout({ [`annotations[${title}].text`]: '' }), ctx).apply!(ctx.recipe), 'p2').title).toBeNull()
+  const s = { ...sources(), n: { data: [{ x: [1], y: [1] }], layout: { annotations: [{ name: 'k', text: 'old', x: 1, y: 1 }] } } }
+  const c2 = context(createRecipe(['n']), s), i = ownerIndex(c2, { kind: 'source', panel: 'p2', index: 0 })
+  const edited = mapEvent(relayout({ [`annotations[${i}].text`]: 'new', [`annotations[${i}].x`]: 1.5 }), c2)
+  expect(findPanel(edited.apply!(c2.recipe), 'p2').annotations).toEqual({ 'name:k': { text: 'new', x: 1.5 } })
+})
+
+it('maps nothing for view-only keys', () => {
+  const ctx = context(createRecipe(['a']))
+  expect(mapEvent(relayout({ dragmode: 'pan', hovermode: 'x', selections: [] }), ctx)).toMatchObject({ apply: null, revert: false, warnings: [] })
+})
+
+it('diffs hiddenlabels into slice visibility and maps shape and trace toggles from one update together', () => {
+  const pie = { data: [{ type: 'pie', labels: ['Control', 'Dose'], values: [1, 2] }] }
+  const pies = context(createRecipe(['p', 'q']), { p: pie, q: pie })
+  expect(mapEvent(relayout({ hiddenlabels: ['Control'] }), pies).apply!(pies.recipe).sliceVisibility).toEqual({ Control: false })
+  const grouped = { data: [{ x: [1], y: [1], legendgroup: 'g', name: 't' }], layout: { shapes: [{ type: 'line', x0: 0, x1: 1, y0: 0, y1: 1, legendgroup: 'g', showlegend: true, name: 's' }] } }
+  const ctx = context(createRecipe(['g']), { g: grouped })
+  const out = mapEvent({ type: 'update', data: { data: [{ visible: 'legendonly' }, [0]], layout: { 'shapes[0].visible': 'legendonly' } } }, ctx)
+  const panel = findPanel(out.apply!(ctx.recipe), 'p2')
+  expect(panel.traces).toEqual({ 'index:["g",0]': { visible: 'legendonly' } })
+  expect(panel.shapes).toEqual({ 'name:s': { visible: 'legendonly' } })
+  expect(out.cause).toBe('legend')
+  const shown = context(out.apply!(ctx.recipe), { g: grouped })
+  const back = mapEvent({ type: 'update', data: { data: [{ visible: true }, [0]], layout: { 'shapes[0].visible': true } } }, shown)
+  const again = findPanel(back.apply!(shown.recipe), 'p2')
+  expect(again.traces).toBeUndefined(); expect(again.shapes).toBeUndefined()
+})
