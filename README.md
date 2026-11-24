@@ -98,16 +98,78 @@ const reopened = parseRecipe(JSON.parse(saved))
 | `setAxisStyle`, `matchAppearance`, `equalSizes` | Style broadcast, make panels look alike, even out sizes |
 
 - **Ids.** Every node, note and link has an id such as `p2` or `n5`, drawn from one counter (`nextId`). Ids are never reused, even after a removal. `toRecipe` always allocates fresh ids and ignores `plot()` ids.
-- **Operations are pure.** Each returns a new recipe and never changes its input. Bad input throws a `RecipeError` with a `code` and the `path` of the offending field; `parseRecipe` does the same for a hand-edited file.
-- **Refreshing data.** A source can be a bare figure, or `{ figure, revision, axisFacts }`. Give a new `revision` whenever the data, its order or an axis's meaning changes. `axisFacts` (each axis's `type` and `categories`) let a saved zoom be dropped, with a `stale-override` warning, only when the axis really changed.
-- **Make edits survive a refresh.** Edits to a source annotation or shape are keyed by its `name`, and legend clicks on a trace by its `uid`, when that is unique. Without one they are tied to the revision and position, and are skipped after a refresh.
+- **Operations are pure.** Each returns a new recipe and never changes its input. Bad input throws a `RecipeError` with a `code`; `parseRecipe` also gives the `path` of the offending field in a hand-edited file, such as `root.children[0].axes.y.range`.
+- **Refreshing data.** A source can be a bare figure, or `{ figure, revision, axisFacts }`. Give a new `revision` whenever the data, its order or an axis's meaning changes.
+  - A saved zoom is dropped, with a `stale-override` warning, only when it was recorded with the axis facts it was set against (`setAxisRange(…, facts)`, which the editor always does) and the source's current `axisFacts` (each axis's `type` and `categories`) show the axis really changed.
+  - A linked axis on a source with a new `revision` stays linked only if its `axisFacts` (or an explicit linear, log or date type in the figure) show it is still compatible; otherwise the link is suspended with `link-skipped` until it is.
+- **Make edits survive a refresh.** Edits to a source annotation or shape are keyed by its `name` (`name:<name>`), and legend clicks on a trace by its `uid` (`uid:<uid>`), when that is unique. Without one they are keyed by revision and position (`index:["<revision>",<index>]`) and are skipped after a refresh.
 - **Missing sources** render as empty panels with a `missing-source` warning.
+
+## Editor
+
+`js-patchwork/editor` turns a recipe into an editable figure in the browser: drag plot cards to rearrange them, click axis titles and figure text to edit them, add notes anywhere, run consistency commands, undo, save and export. It is compatible with plotly.js 2.x–4.x and framework-neutral; you pass in your own Plotly.
+
+```js
+import { createEditor } from 'js-patchwork/editor'
+
+const editor = createEditor(document.getElementById('editor'), {
+  plotly: { react: Plotly.react, purge: Plotly.purge, toImage: Plotly.toImage },
+  recipe,                 // from createRecipe() or parseRecipe(saved)
+  sources,                // the same source map composeRecipe() takes
+  composeOptions: {},     // host defaults; the recipe's own options win and are what gets saved
+  plotlyConfig: {},       // merged; the editor owns the edit flags it needs
+  axisTitlePlaceholders: true,   // Plotly's faint "Click to enter … axis title"; never exported
+  historyLimit: 100,
+})
+editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
+```
+
+**What a person can do**
+- **Rearrange.** Each panel is a card with a handle at its top right. Drag a handle onto another card to swap them, or use Enter to select and Alt+Arrow to swap from the keyboard. Esc cancels a drag. Dragging inside a plot still zooms it.
+- **Edit text.** Click an axis title (or its placeholder), a panel title, the figure title, subtitle or caption to edit it. `editor.startText()` makes the next click add a note: inside a plot it belongs to that panel and moves with it; anywhere else it stays on the page. Clearing a note's text removes it. Tags follow panel order, so editing one is reverted with a `tags-follow-order` warning; panel titles and figure texts snap back if dragged.
+- **Zoom and legend clicks are saved.** A zoom becomes the panel's saved range; double-click autoscales. Legend clicks (including a collected entry or a pie label shared by several pies) become saved visibility.
+- **Blank slots.** An empty design area, empty group or empty figure shows **Add a plot here**; it emits an `add` event with `{ into, at }`, and your app chooses the source: `editor.apply(r => addPanel(r, source, { into, at }).recipe)`.
+
+**Commands** act on the selection (`editor.select(ids)`); the first selected panel is the reference. Each returns `{ ok: true, warnings }` or `{ ok: false, code, reason }` and changes nothing when it fails.
+
+| Command | What it does | What it never changes |
+|---|---|---|
+| `matchAppearance(parts?)` | Copies axis styling (lines, ticks, grid, zero line) and text fonts from the reference | data, ranges, axis types, categories, tick formats, title text, trace styles |
+| `equalSizes('width' \| 'height' \| 'both')` | Evens panel sizes by changing track weights | data ranges |
+| `makeUniform()` | Match appearance and equal sizes, as one undo step | as above |
+| `copyRange('x' \| 'y')` | Copies the reference's visible range | refuses axes of another type or category order (`type-differs`, `categories-differ`) |
+| `linkAxes(letter)` / `unlinkAxes(letter)` | Zooming one linked axis moves the others | the same refusals as copyRange; a link is suspended (`link-skipped`) while a refreshed source is incompatible |
+
+**Events:** `change` (`{ recipe, cause }`, for saving), `selection`, `warning` (compose warnings such as `missing-source`, `stale-override` or `link-skipped`, each once per document), `render` and `add`. `on()` returns an unsubscribe function.
+
+**History:** `undo()`, `redo()`, `canUndo`, `canRedo`. One gesture is one step; zooms on the same axes within a second merge. Undone ids are never handed out again.
+
+**Save, reopen and export**
+- Save `JSON.stringify(editor.recipe)`. Reopen with `createEditor(element, { recipe: parseRecipe(JSON.parse(saved)), sources, plotly })` in an element of the same size to get the same figure.
+- `editor.figure` is exactly what `composeRecipe(recipe, sources, { width, height })` returns at the element's size, so a server can rebuild the same figure in Node.
+- `await editor.exportImage({ format: 'svg' | 'png' | 'jpeg' | 'webp', scale? })` exports at the figure's size, without editor chrome, placeholders or transient point selections. It rejects with `EditorError` code `empty-figure` when there are no panels.
+- `setSources(sources)` refreshes data without an undo step; `setRecipe(recipe)` opens another document; `destroy()` removes everything and purges the plot.
+
+**React.** Create the editor once in an effect, keep it in a ref, and destroy it on unmount; pass recipe changes back through `change`:
+
+```jsx
+function FigureEditor({ recipe, sources, onSave }) {
+  const element = useRef(null), editor = useRef(null)
+  useEffect(() => {
+    editor.current = createEditor(element.current, { plotly: Plotly, recipe, sources })
+    const off = editor.current.on('change', e => onSave(e.recipe))
+    return () => { off(); editor.current.destroy() }
+  }, [])
+  useEffect(() => { editor.current?.setSources(sources) }, [sources])
+  return <div ref={element} style={{ width: 960, height: 640 }} />
+}
+```
 
 ## Differences from patchwork
 
 - **Functions instead of operators.** JavaScript has no operator overloading, so `p1 | (p2 / p3)` is `row(p1, column(p2, p3))`.
 - **Plotly domains instead of ggplot alignment.** Panels are placed by axis domains. Gaps are fixed fractions of the figure rather than measured from label text, so very long axis labels can need a larger `gap`.
-- **One legend in v0.1.** `guides: 'collect'` merges identical entries: same name, type and explicit colour and style. Per-panel legends come in v0.2.
+- **One legend.** `guides: 'collect'` merges identical entries: same name, type and explicit colour and style. Per-panel legends are on the roadmap.
 - **Conflicting chart modes are refused.** A stacked-bar panel next to a grouped-bar panel throws `mode-conflict` instead of silently changing one of them. Pass `onModeConflict: 'first'` to keep the first and get a warning.
 - Histogram bin groups and pie, funnel-area and violin scaling groups are kept within each source panel. Trace and shape legend groups preserve their relationships within that panel.
 - **Automatic colours continue across panels.**
@@ -124,17 +186,14 @@ const reopened = parseRecipe(JSON.parse(saved))
 
 ## Roadmap
 
-- **v0.2:**
+- **v0.2 (this release):** recipes, the editor, and a headed end-to-end suite with an R patchwork head-to-head (`docs/benchmarks/`).
+- **Next:**
+  - drag-to-resize cards
   - per-panel legends and `guideArea()`
   - axis and axis-title collection
   - insets
-  - named design areas
-  - style broadcast to all panels (patchwork's `&` and `*`)
-- **v0.3:**
   - polar, ternary, geo, map and 3D panels
-  - absolute-size tracks
-  - text-measured gaps and `free()`
-  - fixed-aspect panels
+  - absolute-size tracks, text-measured gaps, `free()` and fixed-aspect panels
 
 ## Credit
 
