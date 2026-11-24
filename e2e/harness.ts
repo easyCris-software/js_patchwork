@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
@@ -37,6 +38,29 @@ export function useHarness(): void {
     await state.browser?.close()
     await state.close?.()
   })
+}
+
+/** Runs an R script from the repo root; fails with "R not found — set RSCRIPT" when R cannot start. */
+export function runR(script: string, ...args: string[]): string {
+  const rscript = process.env.RSCRIPT ?? 'Rscript'
+  const run = spawnSync(rscript, [resolve(ROOT, script), ...args], { encoding: 'utf8', cwd: ROOT, maxBuffer: 64 * 1024 * 1024 })
+  if (run.error) throw new Error(`R not found — set RSCRIPT (${rscript}: ${run.error.message})`)
+  if (run.status !== 0) throw new Error(`${script} failed (${run.status}):\n${run.stderr}`)
+  return run.stdout
+}
+
+/**
+ * The browser example page with plotly2 in a separate browser for timed trials: no video recorder and no
+ * slowMo, headed or headless like the rest of the run. `close()` closes that browser.
+ */
+export async function timedPage(): Promise<{ page: Page; browser: Browser; close(): Promise<void> }> {
+  if (!state.base) throw new Error('call useHarness() in this file first')
+  const browser = await launch({ slowMo: 0 })
+  const page = await (await browser.newContext({ viewport: VIEWPORT })).newPage()
+  await page.goto(`${state.base}/examples/browser/index.html?plotly=plotly2`)
+  await page.waitForFunction(() => (window as any).__composeReady || (window as any).__composeError, undefined, { timeout: 20000 })
+  expect(await page.evaluate(() => (window as any).__composeError ?? null)).toBeNull()
+  return { page, browser, close: () => browser.close() }
 }
 
 /** Pauses so a person watching a headed run can see the result; free when headless. */

@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { Page } from 'playwright-core'
@@ -7,21 +6,12 @@ import { CASES, type Case } from '../bench/cases'
 import { checkExpectations, compareLayouts, readingOrder, type Layout, type ParityRow, type Rect } from '../bench/compare'
 import { makePlots, type Mtcars } from '../bench/plots'
 import * as api from '../src/index'
-import { feature, headed, useHarness } from './harness'
+import { feature, headed, runR, useHarness } from './harness'
 
 useHarness()
 
 const ROOT = resolve(import.meta.dirname, '..')
 const OUT = resolve(ROOT, 'bench/out')
-
-/** Runs an R script; fails with "R not found — set RSCRIPT" when R cannot start. */
-export function runR(script: string, ...args: string[]): string {
-  const rscript = process.env.RSCRIPT ?? 'Rscript'
-  const run = spawnSync(rscript, [resolve(ROOT, script), ...args], { encoding: 'utf8', cwd: ROOT })
-  if (run.error) throw new Error(`R not found — set RSCRIPT (${rscript}: ${run.error.message})`)
-  if (run.status !== 0) throw new Error(`${script} failed (${run.status}):\n${run.stderr}`)
-  return run.stdout
-}
 
 type Measured = { rect: Rect; grid: string; xTicks: boolean; yTicks: boolean; xTitle: string; yTitle: string }
 
