@@ -2,7 +2,7 @@ import { AxisAllocator } from './axes'
 import { ComposeError } from './errors'
 import { areaRects, FULL_RECT, resolveGap } from './geometry'
 import {
-  barIdentity, barOf, guideStrip, isSourcePositioned, legendAllowance, normalizeBar, placeColourBars, visibleColourBars,
+  axisRoom, barIdentity, barOf, guideStrip, isSourcePositioned, legendAllowance, normalizeBar, placeColourBars, visibleColourBars,
   type BarHost, type GuideFrame,
 } from './guides'
 import { collectLegends, effectiveGuides, isCollectedGroup, namespaceLegendGroup } from './legend'
@@ -74,15 +74,23 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const barsOf = (node: PanelNode) => node.figure.data.flatMap((trace, index) =>
     visibleColourBars(trace, finalVisible(node.id, index, trace)).map(host => ({ trace, index, host, bar: normalizeBar(barOf(trace, host) ?? {}) })))
     .filter(e => !isSourcePositioned(e.bar))
-  /** Strips in paper units for a set of bars: right for the vertical ones, bottom for the horizontal ones. */
-  const stripsFor = (bars: Record<string, unknown>[]) => ({
-    r: guideStrip(bars.filter(b => b.orientation !== 'h'), 'v', plotPx) / plotPx.width,
-    b: guideStrip(bars.filter(b => b.orientation === 'h'), 'h', plotPx) / plotPx.height,
-  })
-  const strips = new Map<PanelNode, { r: number; b: number }>()
+  /**
+   * Strips in paper units for a set of bars: right for the vertical ones, bottom for the horizontal ones. Each
+   * strip first leaves `room` (px) for the panel's own axis labels on that side (`roomR`, `roomB`), then the bars.
+   */
+  const stripsFor = (bars: Record<string, unknown>[], room = { right: 0, bottom: 0 }) => {
+    const v = bars.filter(b => b.orientation !== 'h'), h = bars.filter(b => b.orientation === 'h')
+    const roomR = v.length > 0 ? room.right / plotPx.width : 0, roomB = h.length > 0 ? room.bottom / plotPx.height : 0
+    return {
+      r: v.length > 0 ? guideStrip(v, 'v', plotPx) / plotPx.width + roomR : 0,
+      b: h.length > 0 ? guideStrip(h, 'h', plotPx) / plotPx.height + roomB : 0,
+      roomR, roomB,
+    }
+  }
+  const strips = new Map<PanelNode, ReturnType<typeof stripsFor>>()
   const stripOf = (node: PanelNode) => {
     let s = strips.get(node)
-    if (s === undefined) strips.set(node, s = stripsFor(barsOf(node).map(e => e.bar)))
+    if (s === undefined) strips.set(node, s = stripsFor(barsOf(node).map(e => e.bar), axisRoom(node.figure)))
     return s
   }
   const crowded: Array<{ warning: ComposeWarning; placedIndexes: number[] }> = []
@@ -95,17 +103,20 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     const c = toNode(raw)
     return c.kind === 'panel' ? [c] : c.kind === 'composition' && effectiveGuides('collect', c.layout.guides) === 'collect' ? scopePanels(c) : []
   })
-  /** The strips a collect scope needs for its distinct bars. */
+  /** The strips a collect scope needs for its distinct bars, beyond the widest axis labels of its panels. */
   const scopeStripOf = (node: CompositionNode) => {
     const seen = new Set<string>(), distinct: Record<string, unknown>[] = []
+    const room = { right: 0, bottom: 0 }
     for (const panel of scopePanels(node)) {
+      const own = axisRoom(panel.figure)
+      room.right = Math.max(room.right, own.right); room.bottom = Math.max(room.bottom, own.bottom)
       for (const e of barsOf(panel)) {
         const identity = barIdentity(e.trace, e.host)
         if (identity !== undefined) { if (seen.has(identity)) continue; seen.add(identity) }
         distinct.push(e.bar)
       }
     }
-    return stripsFor(distinct)
+    return stripsFor(distinct, room)
   }
   const ZERO = { r: 0, b: 0 }
   /**
@@ -149,6 +160,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   }
   const reserveScope = (node: CompositionNode, container: Rect, scope: number): Rect => {
     let { r, b } = scopeStripOf(node)
+    const { roomR, roomB } = scopeStripOf(node)
     const w = container.x1 - container.x0, h = container.y1 - container.y0
     if (r > 0.35 * w || b > 0.35 * h) {
       r = Math.min(r, 0.35 * w); b = Math.min(b, 0.35 * h)
@@ -156,10 +168,11 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
       warnings.push(crowd.warning); crowded.push(crowd); scopeCrowds.set(scope, crowd)
     }
     const area = { x0: container.x0, x1: container.x1 - r, y0: container.y0 + b, y1: container.y1 }
+    // The bars stand beyond the axis labels of the scope's panels.
     scopeFrames.set(scope, {
       panel: area,
-      right: { x0: area.x1, x1: container.x1, y0: area.y0, y1: area.y1 },
-      bottom: { x0: area.x0, x1: area.x1, y0: container.y0, y1: area.y0 },
+      right: { x0: Math.min(area.x1 + roomR, container.x1), x1: container.x1, y0: area.y0, y1: area.y1 },
+      bottom: { x0: area.x0, x1: area.x1, y0: container.y0, y1: Math.max(area.y0 - roomB, container.y0) },
     })
     return area
   }
@@ -231,10 +244,12 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
       }
       const { rect, cell } = areaRects(area, tracks, container, gap, trackStrips)
       if (child.kind === 'panel') {
+        // The panel's bars stand beyond its own axis labels on that side (M1 gate, reviewers A2 and B4).
+        const own = mode === 'collect' ? undefined : stripOf(child)
         const frame: GuideFrame = {
           panel: rect,
-          right: { x0: rect.x1, x1: cell.x1, y0: rect.y0, y1: rect.y1 },
-          bottom: { x0: rect.x0, x1: rect.x1, y0: cell.y0, y1: rect.y0 },
+          right: { x0: Math.min(rect.x1 + (own?.roomR ?? 0), cell.x1), x1: cell.x1, y0: rect.y0, y1: rect.y1 },
+          bottom: { x0: rect.x0, x1: rect.x1, y0: cell.y0, y1: Math.max(rect.y0 - (own?.roomB ?? 0), cell.y0) },
         }
         if (withBars.has(i)) for (const c of crowds) c.placedIndexes.push(placed.length)
         const scopeCrowd = scope === undefined ? undefined : scopeCrowds.get(scope)

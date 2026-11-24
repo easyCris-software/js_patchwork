@@ -192,6 +192,34 @@ export function barIdentity(trace: Trace, host: BarHost): string | undefined {
 const fontSize = (font: unknown, fallback: number) => finite(isObj(font) ? font.size : undefined, fallback)
 const titleOf = (bar: Obj) => (isObj(bar.title) ? bar.title : {})
 
+/** Trace types placed by `domain`: they draw no cartesian axes. */
+const DOMAIN_TYPES = new Set(['pie', 'sunburst', 'treemap', 'icicle', 'funnelarea', 'sankey', 'parcoords', 'parcats', 'table', 'indicator'])
+
+/**
+ * The room, in px, that a panel's own axis labels take outside its plotting area where a colour-bar strip
+ * would start (M1 gate, reviewers A2 and B4): below it, its bottom x axes; right of it, any y axis drawn on the
+ * right. Each takes its tick length (5 px by default), its tick labels (a line of 1.5 em for x, four characters
+ * at 0.6 em for y, at the tick font, 12 px by default), its title when it has one (1.4 em at the title font,
+ * 14 px by default, plus 4 px) and 6 px of padding. Domain-only panels have no axes.
+ */
+export function axisRoom(figure: { data: readonly Trace[]; layout?: Obj }): { right: number; bottom: number } {
+  if (!figure.data.some(t => !DOMAIN_TYPES.has(typeof t.type === 'string' ? t.type : 'scatter'))) return { right: 0, bottom: 0 }
+  const layout = figure.layout ?? {}
+  const axes = (letter: 'x' | 'y') => Object.entries(layout).filter(([key, v]) => new RegExp(`^${letter}axis\\d*$`).test(key) && isObj(v)).map(([, v]) => v as Obj)
+  const room = (axis: Obj, letter: 'x' | 'y') => {
+    if (axis.visible === false) return 0
+    const tick = fontSize(axis.tickfont, 12)
+    const title = isObj(axis.title) ? axis.title : typeof axis.title === 'string' ? { text: axis.title } : {}
+    const labels = axis.showticklabels === false ? 0 : letter === 'x' ? 1.5 * tick : 0.6 * tick * 4
+    const named = typeof title.text === 'string' && title.text !== '' ? 1.4 * fontSize(title.font, 14) + 4 : 0
+    return finite(axis.ticklen, 5) + labels + named + 6
+  }
+  const xs = axes('x')
+  const bottom = xs.length === 0 ? room({}, 'x') : Math.max(0, ...xs.filter(a => a.side !== 'top').map(a => room(a, 'x')))
+  const right = Math.max(0, ...axes('y').filter(a => a.side === 'right').map(a => room(a, 'y')))
+  return { right, bottom }
+}
+
 /**
  * The strip, in px, that a panel's bars of one orientation need beside its plotting area. A vertical bar
  * takes its thickness (px, or a fraction of the plot-area width), its padding on both sides (`xpad`, 10 by

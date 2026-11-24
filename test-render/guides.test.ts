@@ -122,6 +122,36 @@ describe.each(['plotly2', 'plotly4'])('bar room with %s', bundle => {
     expect(m.bars[0]!.x1).toBeLessThan(p1!.ticksLeft)
   }))
 
+  /** Renders a composed figure at 960 × 640; returns the bar fill box and the boxes of the matched axis labels. */
+  const fillAndLabels = (page: import('playwright-core').Page, figure: { data: unknown[]; layout: Record<string, unknown> }, labels: string) =>
+    page.evaluate(async ({ f, labels }) => {
+      const gd = document.getElementById('chart') as any
+      gd.style.width = '960px'; gd.style.height = '640px'
+      await (window as any).Plotly.newPlot(gd, f.data, { ...f.layout, width: 960, height: 640 })
+      const svg = gd.querySelector('.main-svg').getBoundingClientRect()
+      const box = (el: Element) => { const r = el.getBoundingClientRect(); return { x0: r.left - svg.left, x1: r.right - svg.left, y0: r.top - svg.top, y1: r.bottom - svg.top } }
+      const bar = gd.querySelector('.infolayer g.colorbar')
+      return { fill: box(bar.querySelector('.cbfills') ?? bar), labels: Array.from(gd.querySelectorAll(labels)).map(el => box(el as Element)) }
+    }, { f: figure as any, labels }) as Promise<{ fill: Box; labels: Box[] }>
+
+  it('puts a horizontal bar below its panel x-axis labels and title (M1 gate)', () => open(async page => {
+    const trace = PLOTS.p3_bar.data[0]!
+    const fig: Figure = { data: [{ ...trace, marker: { ...(trace.marker as object), colorbar: { title: { text: 'mpg' }, orientation: 'h' } } }], layout: PLOTS.p3_bar.layout }
+    const m = await fillAndLabels(page, compose([plot(fig)], { width: 960, height: 640 }), '.xaxislayer-above .xtick text, .infolayer .g-xtitle')
+    expect(m.labels.length).toBeGreaterThan(1)
+    expect(m.fill.y0).toBeGreaterThan(Math.max(...m.labels.map(l => l.y1)))
+  }))
+
+  it('puts a vertical bar right of a right-side y axis labels and title (M1 gate)', () => open(async page => {
+    const fig: Figure = {
+      data: [{ ...PLOTS.p1.data[0]! }, { ...PLOTS.p3_bar.data[0]!, yaxis: 'y2' }],
+      layout: { ...PLOTS.p1.layout, yaxis2: { side: 'right', overlaying: 'y', title: { text: 'wt' } } },
+    }
+    const m = await fillAndLabels(page, compose([plot(fig)], { width: 960, height: 640 }), 'g.y2tick text, .infolayer .g-y2title')
+    expect(m.labels.length).toBeGreaterThan(1)
+    expect(m.fill.x0).toBeGreaterThan(Math.max(...m.labels.map(l => l.x1)))
+  }))
+
   it.each([['first', 0], ['second', 1]] as const)('places the ggplotly bar inside its own panel cell (fixture %s)', (_, at) => open(async page => {
     const kids = at === 0 ? [plot(GGPLOTLY), plot(PLOTS.p1)] : [plot(PLOTS.p1), plot(GGPLOTLY)]
     const m = await measure(page, compose(row(...kids), { width: 960, height: 640 }))

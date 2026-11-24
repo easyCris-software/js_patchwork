@@ -1,6 +1,6 @@
 // Guides plan, M1 gate fixes (reviewers A and B, 2026-11-24): each test reproduces a finding first.
 import { describe, expect, it } from 'vitest'
-import { barIdentity } from '../src/guides'
+import { axisRoom, barIdentity } from '../src/guides'
 import { column, compose, plot, row, wrap, type Figure } from '../src/index'
 
 describe('M1 gate: bars that look different never merge', () => {
@@ -50,6 +50,25 @@ describe('M1 gate: nested groups keep the strip their parent granted', () => {
     const crowded = out.warnings.filter(w => w.code === 'guides-crowded')
     expect(crowded.length).toBeGreaterThan(0)
     for (const w of crowded) expect(w.panels?.length, w.message).toBeGreaterThan(0)
+  })
+})
+
+describe('M1 gate: bars stand clear of their panel axis labels', () => {
+  it('estimates the room of a panel bottom x-axis labels and a right-side y axis', () => {
+    const fig = (layout: Record<string, unknown>): Figure => ({ data: [{ type: 'scatter', x: [1], y: [1] }], layout })
+    expect(axisRoom(fig({}))).toEqual({ right: 0, bottom: 5 + 1.5 * 12 + 6 })
+    expect(axisRoom(fig({ xaxis: { title: { text: 'hp' } } })).bottom).toBeCloseTo(5 + 18 + 1.4 * 14 + 4 + 6, 9)
+    expect(axisRoom(fig({ yaxis2: { side: 'right', overlaying: 'y', title: { text: 'wt' } } })).right).toBeCloseTo(5 + 0.6 * 12 * 4 + 1.4 * 14 + 4 + 6, 9)
+    expect(axisRoom(fig({ xaxis: { side: 'top' } })).bottom).toBe(0)
+    expect(axisRoom({ data: [{ type: 'pie', values: [1] }] })).toEqual({ right: 0, bottom: 0 })
+  })
+  it('puts a horizontal bar below the x-axis labels and sizes its strip for both', () => {
+    const fig: Figure = { data: [{ type: 'heatmap', z: [[1, 2]], colorbar: { orientation: 'h' } }], layout: { xaxis: { title: { text: 'hp' } } } }
+    const out = compose([plot(fig)], { width: 960, height: 640 })
+    const panel = (out.layout.meta as { compose: { panels: Array<{ rect: { y0: number }; cell: { y0: number } }> } }).compose.panels[0]!
+    const plotHeight = 640 - 40 - 50, room = 5 + 18 + 1.4 * 14 + 4 + 6, barStrip = 30 + 20 + 1.5 * 12
+    expect(panel.rect.y0 - panel.cell.y0).toBeCloseTo((room + barStrip) / plotHeight, 9)
+    expect((out.data[0]!.colorbar as { y: number }).y).toBeCloseTo(panel.rect.y0 - room / plotHeight, 9)
   })
 })
 
