@@ -61,9 +61,47 @@ A runnable page is in [`examples/browser`](examples/browser/index.html).
 - `onModeConflict`: `'refuse'` (default) or `'first'`
 
 **Results:**
-- `layout.meta.compose.panels` lists each panel's `id`, cell `rect`, axis ids and shape offset (`shapeStart`, `shapeCount`), so an app can map edits back to the source figure.
+- `layout.meta.compose.panels` lists each panel's `id`, cell `rect`, axis ids, `axisMap` (source axis id to output axis id) and shape offset (`shapeStart`, `shapeCount`), so an app can map edits back to the source figure.
+- `layout.meta.compose.traces` and `.annotations` say which panel (and which source item) owns each trace and annotation; `.slots` lists every cell, including empty ones.
+- `panelOrder` (an option) fixes the order panels' contents enter the figure, so moving a panel does not change automatic colours.
 - A dropped-panel warning includes the ids of the omitted panels.
 - Problems that would misrepresent a chart throw a `ComposeError` with a `code` and the `panels` involved.
+
+## Recipes
+
+A recipe is a small JSON document that describes a composition and the edits made to it: which source figure goes in which panel, titles, axis labels, zoom ranges, notes and linked axes. Your figures stay as they are; the recipe refers to them by key.
+
+```js
+import { addNote, composeRecipe, createRecipe, parseRecipe, setAxisTitle, swapNodes } from 'js-patchwork'
+
+const sources = { growth, decline, counts }
+let recipe = createRecipe(['growth', 'decline', 'counts'])   // panels p2, p3 and p4
+recipe = setAxisTitle(recipe, 'p2', 'y', 'Height (cm)')
+recipe = addNote(recipe, 'p4', { text: 'n = 12', x: 0.9, y: 0.95 }).recipe
+recipe = swapNodes(recipe, 'p2', 'p3')
+
+const { data, layout, warnings } = composeRecipe(recipe, sources)
+Plotly.newPlot('chart', data, layout)
+
+const saved = JSON.stringify(recipe)
+const reopened = parseRecipe(JSON.parse(saved))
+```
+
+| Operation | What it does |
+|---|---|
+| `createRecipe(keys, layout?)`, `toRecipe(tree, sources)` | Start a recipe from source keys, or from a `compose()` tree |
+| `swapNodes`, `addPanel`, `removePanel`, `replaceSource`, `setTrackSizes` | Rearrange panels and resize tracks |
+| `setPanelTitle`, `setAxisTitle`, `setFigureText`, `setSourceAnnotation` | Titles, axis labels, figure text, source annotations |
+| `addNote`, `updateNote`, `removeNote` | Text boxes on a panel or on the page |
+| `setAxisRange`, `copyRange`, `linkAxes`, `unlinkAxes` | Zoom, copy a zoom, zoom axes together |
+| `setTraceVisibility`, `setShapeVisibility`, `setSliceVisibility`, `setFigureSize` | Legend clicks and export size |
+| `setAxisStyle`, `matchAppearance`, `equalSizes` | Style broadcast, make panels look alike, even out sizes |
+
+- **Ids.** Every node, note and link has an id such as `p2` or `n5`, drawn from one counter (`nextId`). Ids are never reused, even after a removal. `toRecipe` always allocates fresh ids and ignores `plot()` ids.
+- **Operations are pure.** Each returns a new recipe and never changes its input. Bad input throws a `RecipeError` with a `code` and the `path` of the offending field; `parseRecipe` does the same for a hand-edited file.
+- **Refreshing data.** A source can be a bare figure, or `{ figure, revision, axisFacts }`. Give a new `revision` whenever the data, its order or an axis's meaning changes. `axisFacts` (each axis's `type` and `categories`) let a saved zoom be dropped, with a `stale-override` warning, only when the axis really changed.
+- **Make edits survive a refresh.** Edits to a source annotation or shape are keyed by its `name`, and legend clicks on a trace by its `uid`, when that is unique. Without one they are tied to the revision and position, and are skipped after a refresh.
+- **Missing sources** render as empty panels with a `missing-source` warning.
 
 ## Differences from patchwork
 
