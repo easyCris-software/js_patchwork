@@ -1,52 +1,20 @@
-import type { Page } from 'playwright-core'
 import { describe, expect, it } from 'vitest'
 import { composeRecipe } from '../src/index'
+import { EDITOR_CHECKS } from './checks'
+import { addTextAt, cardBox, clickLegend, countInSvg, dragZoom, exportSvg, modebar, recipeJson, saveAndReopen, typeInto } from './checks/helpers'
 import { afterRender, clickText, dragHandle, useBrowser, withEditor } from './serve'
 
 useBrowser()
 
-const cardBox = async (page: Page, id: string) => (await page.locator(`.jsp-card[data-slot-id="${id}"]`).boundingBox())!
-const recipeJson = (page: Page) => page.evaluate(() => JSON.stringify(__editor.recipe))
-/** Clicks the legend entry whose text is `label` (Plotly waits out its double-click delay); waits for the render. */
-async function clickLegend(page: Page, label: string) {
-  // Plotly's tip toast ("Double-click on legend to isolate one trace") covers the legend for a few seconds.
-  await page.waitForFunction(() => !document.querySelector('.notifier-note'), undefined, { timeout: 15000 })
-  const at = await page.evaluate(l => {
-    const t = Array.from(document.querySelectorAll('.jsp-plot .legend text.legendtext')).find(e => e.textContent === l)!
-    const r = t.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-  }, label)
-  await afterRender(page, () => page.mouse.click(at.x, at.y))
-}
-const modebar = (page: Page, title: string) => page.locator(`.jsp-plot .modebar-btn[data-title="${title}"]`).click({ force: true })
-async function addTextAt(page: Page, x: number, y: number) {
-  await page.evaluate(() => __editor.startText())
-  await afterRender(page, () => page.mouse.click(x, y))
-}
-async function typeInto(page: Page, text: string) {
-  await afterRender(page, async () => { await page.keyboard.press('Control+A'); await page.keyboard.type(text); await page.keyboard.press('Enter') })
-}
-async function dragZoom(page: Page, panel: string, from: [number, number], to: [number, number]) {
-  const c = await cardBox(page, panel)
-  await afterRender(page, async () => {
-    await page.mouse.move(c.x + c.width * from[0], c.y + c.height * from[1]); await page.mouse.down()
-    await page.mouse.move(c.x + c.width * to[0], c.y + c.height * to[1], { steps: 8 }); await page.mouse.up()
-  })
-}
-/** Saves, destroys and reopens the editor in the same element; returns the saved JSON. */
-async function saveAndReopen(page: Page) {
-  return afterRender(page, () => page.evaluate(() => {
-    const saved = JSON.stringify(__editor.recipe)
-    __editor.destroy()
-    ;(window as any).__open(__api.parseRecipe(JSON.parse(saved)), __sources)
-    return saved
-  }))
-}
-/** Counts elements matching `selector` in an exported SVG, parsed in the page. */
-const countInSvg = (page: Page, svg: string, selector: string) =>
-  page.evaluate(({ svg, selector }) => new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll(selector).length, { svg, selector })
-const exportSvg = (page: Page) => page.evaluate(async () => decodeURIComponent((await __editor.exportImage({ format: 'svg' })).replace(/^data:image\/svg\+xml,/, '')))
+const IDS = [
+  'editor-legend-collected', 'editor-legend-slices', 'editor-legend-shape-trace', 'editor-undo-redo', 'editor-save-reopen', 'editor-export',
+  'editor-export-empty', 'editor-source-refresh', 'editor-missing-source', 'editor-view-state', 'editor-selection-isolation',
+]
 
 describe.each(['plotly2', 'plotly4'])('editor acceptance with %s', bundle => {
+  for (const id of IDS) it(id, () => withEditor(bundle, EDITOR_CHECKS[id]!.run, EDITOR_CHECKS[id]!.opts))
+
+  // The spec §11 flow in one document: each step builds on the one before. The headed suite walks each step's feature on its own.
   it('runs the acceptance flow of spec §11, steps 1–10, with real input', () => withEditor(bundle, async page => {
     // 1. Drag B onto A.
     const colors = await page.evaluate(() => __renderedTraceColorsByUid())
@@ -114,114 +82,5 @@ describe.each(['plotly2', 'plotly4'])('editor acceptance with %s', bundle => {
     await dragZoom(page, 'p2', [0.2, 0.3], [0.6, 0.7])
     expect(Array.isArray(await page.evaluate(() => __api.findPanel(__editor.recipe, 'p2').axes?.x?.range))).toBe(true)
     expect(await page.evaluate(() => JSON.stringify(__editor.figure.layout.meta.compose.slots))).toBe(slots)
-  }))
-
-  it('hides two collected identical bars with one click, keeps it through save and reopen, and undoes the whole gesture', () => withEditor(bundle, async page => {
-    const legendItems = () => page.evaluate(() => Array.from(document.querySelectorAll('.jsp-plot .legend text.legendtext')).map(t => t.textContent))
-    expect(await legendItems()).toEqual(['Ctl'])
-    await clickLegend(page, 'Ctl')
-    const hidden = await page.evaluate(() => ({ traces: __api.allPanels(__editor.recipe).map((p: any) => p.traces), live: (document.querySelector('.jsp-plot') as any)._fullData.map((t: any) => t.visible) }))
-    expect(hidden.live).toEqual(['legendonly', 'legendonly'])
-    expect(hidden.traces).toEqual([{ 'index:["k",0]': { visible: 'legendonly' } }, { 'index:["m",0]': { visible: 'legendonly' } }])
-    await afterRender(page, () => page.evaluate(() => __editor.undo()))
-    expect(await page.evaluate(() => ({ canUndo: __editor.canUndo, traces: __api.allPanels(__editor.recipe).map((p: any) => p.traces ?? null) }))).toEqual({ canUndo: false, traces: [null, null] })
-    await afterRender(page, () => page.evaluate(() => __editor.redo()))
-    await saveAndReopen(page)
-    expect(await page.evaluate(() => (document.querySelector('.jsp-plot') as any)._fullData.map((t: any) => t.visible))).toEqual(['legendonly', 'legendonly'])
-    expect(await legendItems()).toEqual(['Ctl'])
-    await clickLegend(page, 'Ctl')
-    expect(await page.evaluate(() => (document.querySelector('.jsp-plot') as any)._fullData.map((t: any) => t.visible))).toEqual([true, true])
-    expect(await page.evaluate(() => __api.allPanels(__editor.recipe).map((p: any) => p.traces ?? null))).toEqual([null, null])
-  }, { recipe: 'collected' }))
-
-  it('keeps a shared pie label hidden through reopen and SVG, and undoes a grouped shape and trace toggle together', () => withEditor(bundle, async page => {
-    await clickLegend(page, 'Control')
-    expect(await page.evaluate(() => __editor.recipe.sliceVisibility)).toEqual({ Control: false })
-    await saveAndReopen(page)
-    expect(await page.evaluate(() => (document.querySelector('.jsp-plot') as any).layout.hiddenlabels)).toEqual(['Control'])
-    const svg = await exportSvg(page)
-    // With Control hidden, each pie's only slice (Dose) reads 100%; with it shown they would read 33.3% and 66.7%.
-    const sliceTexts = await page.evaluate(svg => Array.from(new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll('.pielayer .slicetext')).map(t => t.textContent), svg)
-    expect(sliceTexts.length).toBeGreaterThanOrEqual(2); expect(new Set(sliceTexts)).toEqual(new Set(['100%']))
-    await clickLegend(page, 'Points')
-    const grouped = await page.evaluate(() => {
-      const f = __editor.figure, meta = f.layout.meta.compose
-      const g = meta.panels.find((p: any) => p.id === 'p4')
-      return { trace: f.data[meta.traces.findIndex((t: any) => t.panel === 'p4')].visible, shape: f.layout.shapes[g.shapeStart].visible, canUndo: __editor.canUndo }
-    })
-    expect(grouped).toEqual({ trace: 'legendonly', shape: 'legendonly', canUndo: true })
-    await afterRender(page, () => page.evaluate(() => __editor.undo()))
-    const back = await page.evaluate(() => {
-      const f = __editor.figure, meta = f.layout.meta.compose, g = meta.panels.find((p: any) => p.id === 'p4')
-      return { trace: f.data[meta.traces.findIndex((t: any) => t.panel === 'p4')].visible, shape: f.layout.shapes[g.shapeStart].visible, canUndo: __editor.canUndo }
-    })
-    expect(back).toEqual({ trace: undefined, shape: undefined, canUndo: false })
-  }, { recipe: 'pies' }))
-
-  it('exports canonical styling while a point selection is active, and leaves sources, recipe and figure untouched', () => withEditor(bundle, async page => {
-    const snapshot = () => page.evaluate(() => JSON.stringify([__sources, __editor.recipe, __editor.figure]))
-    const before = await snapshot()
-    await modebar(page, 'Box Select')
-    const a = await cardBox(page, 'p2')
-    await page.mouse.move(a.x + a.width * 0.05, a.y + a.height * 0.05); await page.mouse.down()
-    await page.mouse.move(a.x + a.width * 0.5, a.y + a.height * 0.95, { steps: 8 }); await page.mouse.up()
-    await page.waitForTimeout(500)
-    expect(await page.evaluate(() => (document.querySelector('.jsp-plot') as any).data[0].selectedpoints?.length ?? 0)).toBeGreaterThan(0)
-    const svg = await exportSvg(page)
-    expect(svg).not.toMatch(/opacity: ?0\.2/) // Plotly's unselected-point styling stays on screen only
-    expect(await snapshot()).toBe(before)
-  }))
-
-  it('keeps a selection and zoom with their panel through a swap, and never hands them to another panel', () => withEditor(bundle, async page => {
-    await dragZoom(page, 'p2', [0.1, 0.1], [0.9, 0.9])
-    const zoomed = await page.evaluate(() => __api.findPanel(__editor.recipe, 'p2').axes.x.range)
-    await modebar(page, 'Box Select')
-    const a = await cardBox(page, 'p2')
-    await page.mouse.move(a.x + a.width * 0.02, a.y + a.height * 0.02); await page.mouse.down()
-    await page.mouse.move(a.x + a.width * 0.98, a.y + a.height * 0.98, { steps: 8 }); await page.mouse.up()
-    await page.waitForTimeout(500)
-    const selectedOf = (uidPart: string) => page.evaluate(u => {
-      const gd = document.querySelector('.jsp-plot') as any
-      return gd.data.find((t: any) => String(t.uid).startsWith(u))?.selectedpoints ?? null
-    }, uidPart)
-    const selected = await selectedOf('p2_')
-    expect(selected?.length).toBeGreaterThan(0)
-    await dragHandle(page, 'p2', 'p3')
-    expect(await selectedOf('p2_')).toEqual(selected)
-    expect(await page.evaluate(() => __api.findPanel(__editor.recipe, 'p2').axes.x.range)).toEqual(zoomed)
-    await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.removePanel(r, 'p2'), 'remove')))
-    const b = await page.evaluate(() => {
-      const gd = document.querySelector('.jsp-plot') as any, meta = __editor.figure.layout.meta.compose
-      const out = meta.panels.find((p: any) => p.id === 'p3').axisMap.x
-      return { selected: gd.data.filter((t: any) => String(t.uid).startsWith('p3_')).map((t: any) => t.selectedpoints ?? null), range: gd.layout[out === 'x' ? 'xaxis' : `xaxis${out.slice(1)}`].range, out }
-    })
-    expect(b.out).toBe('x')
-    expect(b.selected.every((s: unknown) => s === null)).toBe(true)
-    expect(b.range).not.toEqual(zoomed)
-  }))
-
-  it('keeps a saved zoom through a refresh with the same categories and skips it, with a warning, when they change', () => withEditor(bundle, async page => {
-    await dragZoom(page, 'p3', [0.2, 0.3], [0.7, 0.7])
-    const saved = await page.evaluate(() => __api.findPanel(__editor.recipe, 'p3').axes.x)
-    expect(saved.rangeFacts).toEqual({ type: 'category', categories: ['lo', 'mid', 'hi'] })
-    const live = () => page.evaluate(() => [...(document.querySelector('.jsp-plot') as any).layout.xaxis2.range])
-    await afterRender(page, () => page.evaluate(() => __editor.setSources({ ...__sources, b: { figure: __sources.b, revision: 'r2', axisFacts: { x: { type: 'category', categories: ['lo', 'mid', 'hi'] } } } })))
-    expect(await live()).toEqual(saved.range)
-    await page.evaluate(() => { (window as any).__warnings = []; __editor.on('warning', (w: any) => (window as any).__warnings.push(w.code)) })
-    await afterRender(page, () => page.evaluate(() => __editor.setSources({ ...__sources, b: { figure: __sources.b, revision: 'r3', axisFacts: { x: { type: 'category', categories: ['hi', 'lo'] } } } })))
-    expect(await page.evaluate(() => (window as any).__warnings)).toContain('stale-override')
-    expect(await page.evaluate(() => __api.findPanel(__editor.recipe, 'p3').axes.x.range)).toEqual(saved.range)
-    expect(await live()).not.toEqual(saved.range)
-  }))
-
-  it('reports empty-figure when exporting an editor with no panels, while saving still works', () => withEditor(bundle, async page => {
-    const result = await page.evaluate(async () => {
-      __editor.setRecipe(__api.createRecipe([]))
-      let code = ''
-      try { await __editor.exportImage({ format: 'svg' }) } catch (e) { code = (e as { code?: string }).code ?? String(e) }
-      const reparsed = __api.parseRecipe(JSON.parse(JSON.stringify(__editor.recipe)))
-      return { code, panels: reparsed.root.children.length }
-    })
-    expect(result).toEqual({ code: 'empty-figure', panels: 0 })
   }))
 })

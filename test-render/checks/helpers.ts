@@ -1,0 +1,100 @@
+import type { Page } from 'playwright-core'
+import { expect } from 'vitest'
+import { afterRender } from '../serve'
+
+/** A check walks through one editor feature on a page opened by `withEditor` (headless) or `feature` (headed). */
+export type Check = (page: Page) => Promise<void>
+
+export const handle = (id: string) => `.jsp-card[data-slot-id="${id}"] .jsp-handle`
+export const rootIds = () => window.__editor.recipe.root.children.map((c: { id: string }) => c.id) as string[]
+export const cardBox = async (page: Page, id: string) => (await page.locator(`.jsp-card[data-slot-id="${id}"]`).boundingBox())!
+export const editorBox = async (page: Page) => (await page.locator('#editor').boundingBox())!
+export const recipeJson = (page: Page) => page.evaluate(() => JSON.stringify(__editor.recipe))
+
+/** Reloads the demo page and waits for the editor's first render. */
+export async function freshEditor(page: Page) {
+  await page.reload()
+  await page.waitForFunction(() => window.__ready || window.__editorError, undefined, { timeout: 20000 })
+  expect(await page.evaluate(() => window.__editorError ?? null)).toBeNull()
+}
+
+/** Starts add-text mode and clicks at page coordinates; waits for the render. */
+export async function addTextAt(page: Page, x: number, y: number) {
+  await page.evaluate(() => window.__editor.startText())
+  expect(await page.locator('.jsp-overlay.jsp-text-mode').count()).toBe(1)
+  await afterRender(page, () => page.mouse.click(x, y))
+  expect(await page.locator('.jsp-overlay.jsp-text-mode').count()).toBe(0)
+}
+
+/** Selects the editing text, types `text` (empty clears it) and commits with Enter; waits for the render. */
+export async function typeInto(page: Page, text: string) {
+  await afterRender(page, async () => {
+    await page.keyboard.press('Control+A')
+    if (text === '') await page.keyboard.press('Backspace')
+    else await page.keyboard.type(text)
+    await page.keyboard.press('Enter')
+  })
+}
+
+/** Clicks the legend entry whose text is `label` (Plotly waits out its double-click delay); waits for the render. */
+export async function clickLegend(page: Page, label: string) {
+  // Plotly's tip toast ("Double-click on legend to isolate one trace") covers the legend for a few seconds.
+  await page.waitForFunction(() => !document.querySelector('.notifier-note'), undefined, { timeout: 15000 })
+  const at = await page.evaluate(l => {
+    const t = Array.from(document.querySelectorAll('.jsp-plot .legend text.legendtext')).find(e => e.textContent === l)!
+    const r = t.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  }, label)
+  await afterRender(page, () => page.mouse.click(at.x, at.y))
+}
+
+export const modebar = (page: Page, title: string) => page.locator(`.jsp-plot .modebar-btn[data-title="${title}"]`).click({ force: true })
+
+/** A real drag-zoom inside a panel's plotting area, from and to fractions of its card; waits for the render. */
+export async function dragZoom(page: Page, panel: string, from: [number, number], to: [number, number]) {
+  const c = await cardBox(page, panel)
+  await afterRender(page, async () => {
+    await page.mouse.move(c.x + c.width * from[0], c.y + c.height * from[1]); await page.mouse.down()
+    await page.mouse.move(c.x + c.width * to[0], c.y + c.height * to[1], { steps: 8 }); await page.mouse.up()
+  })
+}
+
+/** Saves, destroys and reopens the editor in the same element; returns the saved JSON. */
+export async function saveAndReopen(page: Page) {
+  return afterRender(page, () => page.evaluate(() => {
+    const saved = JSON.stringify(__editor.recipe)
+    __editor.destroy()
+    ;(window as any).__open(__api.parseRecipe(JSON.parse(saved)), __sources)
+    return saved
+  }))
+}
+
+/** Counts elements matching `selector` in an exported SVG, parsed in the page. */
+export const countInSvg = (page: Page, svg: string, selector: string) =>
+  page.evaluate(({ svg, selector }) => new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll(selector).length, { svg, selector })
+export const exportSvg = (page: Page) => page.evaluate(async () => decodeURIComponent((await __editor.exportImage({ format: 'svg' })).replace(/^data:image\/svg\+xml,/, '')))
+
+/** Applies an operation through the editor and waits for its render. */
+export const applyOp = (page: Page, op: string, ...args: unknown[]) =>
+  afterRender(page, () => page.evaluate(({ op, args }) => __editor.apply((r: any) => __api[op](r, ...args), op), { op, args }))
+
+/** Runs an editor command with a selection; waits for the render when it changed something. */
+export async function command(page: Page, selection: string[], name: string, ...args: unknown[]) {
+  const renders = await page.evaluate(() => window.__renderCount)
+  const result = await page.evaluate(({ selection, name, args }) => { __editor.select(selection); return __editor[name](...args) }, { selection, name, args })
+  if (result.ok) await page.waitForFunction(n => window.__renderCount > n, renders, { timeout: 10000 }).catch(() => undefined)
+  return result as { ok: boolean; code?: string; reason?: string; warnings?: Array<{ code: string; message: string }> }
+}
+
+export const xRange = (page: Page, panel: string) => page.evaluate(p => __api.findPanel(__editor.recipe, p).axes?.x?.range, panel)
+
+/** Records every `warning` code the editor emits from now on in `window.__warnings`. */
+export const recordWarnings = (page: Page) =>
+  page.evaluate(() => { (window as any).__warnings = []; __editor.on('warning', (w: any) => (window as any).__warnings.push(w.code)) })
+export const warnings = (page: Page) => page.evaluate(() => (window as any).__warnings as string[])
+
+/** The centre of the first drawn SVG text reading `text`. */
+export const textCentre = (page: Page, text: string) => page.evaluate(text => {
+  const t = Array.from(document.querySelectorAll('.jsp-plot svg text')).find(e => e.textContent === text)
+  if (!t) return null
+  const r = t.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+}, text)

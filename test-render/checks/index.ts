@@ -1,0 +1,51 @@
+import type { DemoRecipe } from '../serve'
+import * as cards from './cards'
+import * as commands from './commands'
+import * as document from './document'
+import type { Check } from './helpers'
+import * as legend from './legend'
+import * as text from './text'
+
+export type { Check } from './helpers'
+export const checks = { ...cards, ...text, ...commands, ...legend, ...document }
+
+/**
+ * Every editor feature id's check and the demo it opens. The headless render tests and the headed
+ * walkthrough (e2e/02-editor.e2e.ts) both run these, so the two cannot drift apart.
+ */
+export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoRecipe; delay?: boolean } }> = {
+  'editor-select': { run: checks.editorSelect },
+  'editor-swap-drag': { run: checks.editorSwapDrag },
+  'editor-swap-keyboard': { run: checks.editorSwapKeyboard },
+  'editor-add-action': { run: checks.editorAddAction },
+  'editor-add-remove-replace': { run: checks.editorAddRemoveReplace },
+  'editor-cards-follow-resize': { run: checks.editorCardsFollowResize },
+  'editor-zoom-inside-plot': { run: checks.editorZoomInsidePlot },
+  'editor-axis-title': { run: checks.editorAxisTitle },
+  'editor-panel-note': { run: checks.editorPanelNote },
+  'editor-page-note': { run: checks.editorPageNote },
+  'editor-note-follows-panel': { run: checks.editorNoteFollowsPanel },
+  'editor-note-clear-removes': { run: checks.editorNoteClearRemoves },
+  'editor-panel-title-edit': { run: checks.editorPanelTitleEdit },
+  'editor-figure-text-edit': { run: checks.editorFigureTextEdit },
+  'editor-layout-text-snaps-back': { run: checks.editorLayoutTextSnapsBack },
+  'editor-tag-reverts': { run: checks.editorTagReverts },
+  'editor-match-appearance': { run: checks.editorMatchAppearance },
+  'editor-equal-sizes': { run: checks.editorEqualSizes },
+  'editor-make-uniform': { run: checks.editorMakeUniform },
+  'editor-copy-range': { run: checks.editorCopyRange },
+  'editor-copy-range-refused': { run: checks.editorCopyRangeRefused },
+  'editor-link-axes': { run: checks.editorLinkAxes },
+  'editor-link-suspended': { run: checks.editorLinkSuspended },
+  'editor-legend-collected': { run: checks.editorLegendCollected, opts: { recipe: 'collected' } },
+  'editor-legend-slices': { run: checks.editorLegendSlices, opts: { recipe: 'pies' } },
+  'editor-legend-shape-trace': { run: checks.editorLegendShapeTrace, opts: { recipe: 'pies' } },
+  'editor-undo-redo': { run: checks.editorUndoRedo },
+  'editor-save-reopen': { run: checks.editorSaveReopen },
+  'editor-export': { run: checks.editorExport },
+  'editor-export-empty': { run: checks.editorExportEmpty },
+  'editor-source-refresh': { run: checks.editorSourceRefresh },
+  'editor-missing-source': { run: checks.editorMissingSource },
+  'editor-view-state': { run: checks.editorViewState },
+  'editor-selection-isolation': { run: checks.editorSelectionIsolation, opts: { delay: true } },
+}

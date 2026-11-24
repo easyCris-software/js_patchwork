@@ -11,46 +11,8 @@ describe.each(['plotly2', 'plotly4'])('the editor shell with %s', bundle => {
       expect(figure).toEqual(JSON.parse(JSON.stringify(composeRecipe(recipe, sources, { width: size[0], height: size[1] }))))
     }))
 
-  it('records an edit, undoes and redoes it, and emits change events', () =>
-    withEditor(bundle, async page => {
-      const result = await page.evaluate(async () => {
-        const causes: string[] = []
-        __editor.on('change', (e: { cause: string }) => causes.push(e.cause))
-        const title = () => __api.findPanel(__editor.recipe, 'p2').title
-        __editor.apply((r: any) => __api.setPanelTitle(r, 'p2', 'Edited'), 'title')
-        const afterApply = [title(), __editor.canUndo, __editor.canRedo]
-        __editor.undo()
-        const afterUndo = [title(), __editor.canUndo, __editor.canRedo]
-        __editor.redo()
-        const afterRedo = [title(), __editor.canUndo, __editor.canRedo]
-        let thrown = ''
-        try { __editor.apply(() => { throw new Error('boom') }) } catch (e) { thrown = (e as Error).message }
-        return { causes, afterApply, afterUndo, afterRedo, thrown, stillRedoable: __editor.canUndo }
-      })
-      expect(result.afterApply).toEqual(['Edited', true, false])
-      expect(result.afterUndo).toEqual([undefined, false, true])
-      expect(result.afterRedo).toEqual(['Edited', true, false])
-      expect(result.causes).toEqual(['title', 'undo', 'redo'])
-      expect(result.thrown).toBe('boom'); expect(result.stillRedoable).toBe(true)
-    }))
-
-  it('ignores an old completion and a late event after document replacement', () =>
-    withEditor(bundle, async page => {
-      const actual = await page.evaluate(async () => {
-        const { started, release, oldRelayout } = __armNextRender()
-        __editor.apply((r: any) => __api.setPanelTitle(r, 'p2', 'Old'))
-        await started
-        const confirmed = __nextConfirmedRenderFor('c')
-        __editor.setRecipe(__api.createRecipe(['c']))
-        release(); await confirmed
-        oldRelayout({ 'xaxis.title.text': 'Stale edit' })
-        return __currentViewSnapshot()
-      })
-      expect(actual.sourceKeys).toEqual(['c'])
-      expect(actual.canonicalNames).toEqual(['L1', 'L2']); expect(actual.liveNames).toEqual(['L1', 'L2'])
-      expect(actual.xOwnerSource).toBe('c'); expect(actual.liveTitle).not.toBe('Stale edit')
-      expect(actual.savedAxisTitle).toBeUndefined(); expect(actual.canUndo).toBe(false)
-    }, { delay: true }))
+  // Undo/redo events and late completions after a document change are the shared checks editor-undo-redo and
+  // editor-selection-isolation (test-render/checks/document.ts).
 
   it('owns the axis range during real Plotly edits', () =>
     withEditor(bundle, async page => {
