@@ -170,7 +170,11 @@ function FigureEditor({ recipe, sources, onSave }) {
 
 - **Functions instead of operators.** JavaScript has no operator overloading, so `p1 | (p2 / p3)` is `row(p1, column(p2, p3))`.
 - **Plotly domains instead of ggplot alignment.** Panels are placed by axis domains. Gaps are fixed fractions of the figure rather than measured from label text, so very long axis labels can need a larger `gap`.
-- **One legend.** `guides: 'collect'` merges identical entries: same name, type and explicit colour and style. Per-panel legends are on the roadmap.
+- **Legends and colour bars stand beside their own plot.**
+  - A plot shows a legend exactly when Plotly would show one for it alone; a single-trace plot shows none. Its legend and its colour bars take a strip beside it, outside its plotting area, so plots with and without guides keep equal plotting areas.
+  - `guides: 'collect'` pools a group's legends into one, and merges identical entries: same name, type and explicit colour and style. A legend with `groupclick: 'toggleitem'` keeps one entry per plot, so each click hides what its entry shows.
+  - A collected group shows identical colour bars once: same colour scale, range, ticks, title and every other bar setting. A bar stands on its own when its range cannot be known in advance (a `histogram2d` without `zmin` and `zmax`), or when a legend click could hide its trace while a trace sharing the bar stays drawn.
+  - Guides take at most 35% of a group's width or height. Past that, their strips are narrowed, and a `guides-crowded` warning names the plots.
 - **Conflicting chart modes are refused.** A stacked-bar panel next to a grouped-bar panel throws `mode-conflict` instead of silently changing one of them. Pass `onModeConflict: 'first'` to keep the first and get a warning.
 - Histogram bin groups and pie, funnel-area and violin scaling groups are kept within each source panel. Trace and shape legend groups preserve their relationships within that panel.
 - **Automatic colours continue across panels.**
@@ -179,7 +183,6 @@ function FigureEditor({ recipe, sources, onSave }) {
 - **Current v0.2 limits:**
   - polar, ternary, geo, map, 3D, carpet and splom panels
   - nonempty templates and shared colour axes
-  - visible colour bars (set `showscale: false`)
   - visible range sliders, including the default on candlestick and OHLC (set `xaxis.rangeslider: { visible: false }`)
   - secondary legends, animation frames, transforms, update menus and sliders
   - container-referenced decorations
@@ -205,7 +208,8 @@ The latter is the closer comparison for a figure you intend to publish.
 - **Next:**
   - named design areas, insert-style reordering and notes anchored to data points
   - drag-to-resize cards
-  - per-panel legends and `guideArea()`
+  - dragging legends and colour bars, with their positions saved in the recipe
+  - `guideArea()` and shared colour scales
   - axis and axis-title collection
   - insets
   - polar, ternary, geo, map and 3D panels
