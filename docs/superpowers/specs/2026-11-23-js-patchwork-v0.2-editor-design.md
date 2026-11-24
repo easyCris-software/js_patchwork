@@ -50,7 +50,8 @@ Then they export exactly what they arranged.
 - Writing edits back into the host's source plots.
 - The old v0.2 roadmap items: per-panel legends and `guideArea()`, axis and axis-title collection, insets, and named design areas. They move to v0.3 (§13).
   - **Amended 2026-11-24:** per-panel continuous colour bars (§6, "Colour bars"), and dragging the legend and colour bars (§9), are now in v0.2 (plan `2026-11-24-js-patchwork-guides.md`).
-  - Per-panel discrete legends, shared colour scales (`coloraxis`) and `guideArea()` stay in v0.3.
+  - **Amended 2026-11-24, after the guides plan's M1:** per-panel discrete legends are in v0.2 too (§6, "Legends").
+  - Shared colour scales (`coloraxis`) and `guideArea()` stay in v0.3.
   - Style broadcast is kept as `setAxisStyle` / Match appearance.
   - Axis sharing is kept as Link axes.
 
@@ -113,8 +114,10 @@ interface Recipe {
   sliceVisibility?: Record<string, boolean> // label → visible; Plotly pie legend clicks affect this label figure-wide
   links?: AxisLink[]
   options?: { gap?: { x?: number; y?: number }; margin?: { t?: number; r?: number; b?: number; l?: number }; width?: number; height?: number }
-  legend?: { x: number; y: number }  // a dragged legend's position, in paper fractions (amended 2026-11-24)
 }
+// Amended 2026-11-24 (guides plan, M2): there is no figure-wide legend. A dragged legend's position is stored on its
+// owner: `RecipePanel.legend` for a plot's own legend, `RecipeComposition.legend` for a collect scope's legend.
+interface GuidePosition { x: number; y: number; xanchor: 'left' | 'center' | 'right'; yanchor: 'top' | 'middle' | 'bottom' } // paper fractions
 type RecipeNode = RecipePanel | RecipeSpacer | RecipeComposition
 interface RecipeComposition { kind: 'composition'; id: string; layout: LayoutSpec; children: RecipeNode[] }
 interface RecipeSpacer { kind: 'spacer'; id: string }
@@ -241,6 +244,15 @@ The full design, its truth table and its measurements are in `docs/superpowers/p
 
 **Dragged bars.** A dragged bar floats at its stored page position and gives up its strip.
 
+### Legends (amended 2026-11-24, guides plan M2)
+
+The rules, the Plotly measurements and R's measurements are in the guides plan, M2. In short:
+- **Each plot keeps its own legend beside it,** as R patchwork does by default, and a `collect` scope pools its plots' legends into one. Each is one Plotly legend (`legend`, `legend2`, …, in creation order), and `meta.compose.legends` records each legend's owner.
+- **Whether a plot shows a legend** is Plotly's own decision for that source drawn alone, with Plotly's counting ported exactly. A single-trace plot shows none, as it would alone. A collect scope shows its legend when any of its plots lists an entry.
+- **Pies keep their own legends.** Each legend's pie-like traces get a legend group of their own. A slice click stays figure-wide (`sliceVisibility`).
+- **Placement and room follow the colour bars.** A legend stands in its plot's guide strip, centred on the plot, or above the plot's colour bars when it has some. A horizontal legend goes under its plot. A scope's legend stands in the scope's strip. The strip is sized from an estimate fitted to Plotly's drawn legend boxes, and counts toward the 35% cap.
+- A source's own secondary legends (`legend2`…) stay refused. Compose assigns the ids.
+
 ## 7. Operations
 
 Operations are pure. By default `(recipe, …) → Recipe`. `equalSizes` returns `{ recipe, warnings }` so script callers can inspect a partially achieved geometric result. The ones that create something return `{ recipe, id }`. They throw `RecipeError('unknown-id' | 'bad-value' | …)` for bad input.
@@ -295,9 +307,9 @@ Operations are pure. By default `(recipe, …) → Recipe`. `equalSizes` returns
    - If panels still differ after the change because of nesting, they get warning `sizes-not-equal`. Example: two panels whose holders share a row, but one is inside a column of two.
 
 **Guide positions** (amended 2026-11-24)
-- `setLegendPosition(r, { x, y } | undefined)` stores or clears the dragged legend position.
-- `setColourBarPosition(r, panel, traceKey, { x, y } | undefined)` stores or clears one dragged colour bar, keyed by the trace's owner key.
-- Both use paper fractions. `composeRecipe` clamps a stored position to the figure's container.
+- `setLegendPosition(r, owner, position | undefined)` stores or clears a dragged legend's position. `owner` is the id of the panel that owns the legend, or of the composition that starts its collect scope.
+- `setColourBarPosition(r, panel, traceKey, position | undefined)` stores or clears one dragged colour bar, keyed by the trace's owner key.
+- Both take a `GuidePosition`: paper fractions plus the anchors the guide had when it was dropped, because Plotly reports a drag against them. `composeRecipe` clamps a stored position to the figure's container.
 
 ## 8. Safety checks for ranges and links
 
@@ -399,10 +411,10 @@ const editor = createEditor(element, {
 | Panel title | its panel | yes | snaps back: placed by layout |
 | Subtitle, caption, figure title | the page | yes | snaps back |
 | Tag | position | no: text snaps back, with warning `tags-follow-order` | snaps back |
-| Legend (amended 2026-11-24) | the page; stays where dropped | no | yes, through Plotly's own legend drag; stored as `legend` in paper coordinates and clamped to the figure |
+| Legend (amended 2026-11-24) | its plot, or its collect scope; stays where dropped | no | yes, through Plotly's own legend drag. A drag of `legend<N>` maps through `meta.legends` to its owner, and is stored as that owner's `legend` in paper coordinates, with its anchors, clamped to the figure. The dragged legend floats and its owner takes back its strip. |
 | Colour bar (amended 2026-11-24) | its trace's panel; stays where dropped | no | yes, through Plotly's own colour-bar drag; stored in the panel's `colorbars` by trace owner key, in paper coordinates. The dragged bar floats and its panel takes back its strip. |
 
-`resetGuides()` returns the legend and every colour bar to their automatic positions in one undo step.
+`resetGuides()` returns every legend and colour bar to its automatic position in one undo step.
 
 **Adding and editing text**
 - `startText()` puts the editor in add-text mode. The next click inside a panel's plotting area creates a panel note there, reading "Text". A click anywhere else creates a page note. Then the mode ends.
@@ -568,7 +580,7 @@ The automated tests above prove each rule. The headed suite proves the whole pro
 The head-to-head with R patchwork is now part of v0.2 (§11).
 
 **v0.3 candidates** (ordered by what the parity results show):
-- per-panel discrete legends, shared colour scales (`coloraxis`) and `guideArea()`. Per-panel colour bars and dragging guides moved into v0.2 on 2026-11-24;
+- shared colour scales (`coloraxis`) and `guideArea()`. Per-panel colour bars, per-panel legends and dragging guides moved into v0.2 on 2026-11-24;
 - axis and axis-title collection;
 - insets;
 - named design areas;
