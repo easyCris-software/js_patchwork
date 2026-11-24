@@ -126,3 +126,12 @@ it('M2 fix: refuses an animated source like compose() does, instead of dropping 
   const animated = { data: [{ x: [1], y: [1] }], frames: [{ data: [{ x: [2], y: [2] }] }] }
   expect(() => composeRecipe(createRecipe(['f']), { f: animated as Figure })).toThrow(expect.objectContaining({ code: 'unsupported-feature' }))
 })
+
+it('M4 fix: centres notes on their point unless a note sets its own anchor, so a moved panel never shifts its note', () => {
+  let r = createRecipe(['a', 'b'])
+  r = addNote(r, 'p3', { text: 'here', x: 0.5, y: 0.5 }).recipe
+  r = addNote(r, 'page', { text: 'page', x: 0.1, y: 0.2, xanchor: 'left' }).recipe
+  const notes = (composeRecipe(r, sources()).layout.annotations as any[]).slice(-2)
+  expect(notes[0]).toMatchObject({ xanchor: 'center', yanchor: 'middle' })
+  expect(notes[1]).toMatchObject({ xanchor: 'left', yanchor: 'middle' })
+})

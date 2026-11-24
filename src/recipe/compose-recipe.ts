@@ -24,9 +24,10 @@ function mergeOptions(host: ComposeOptions, own: Recipe['options']): ComposeOpti
 }
 
 /** A note as a paper-space annotation. */
+/** A note is centred on its point unless it sets its own anchor, so moving its panel never shifts it by its own width. */
 function noteAnnotation(note: Note, x: number, y: number): Layout {
   const { id: _, text, x: _x, y: _y, ...style } = note
-  return { ...style, text, x, y, xref: 'paper', yref: 'paper', showarrow: false }
+  return { xanchor: 'center', yanchor: 'middle', ...style, text, x, y, xref: 'paper', yref: 'paper', showarrow: false }
 }
 
 /**

@@ -163,15 +163,25 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { u
     else window.removeEventListener('keydown', onTextEscape, true)
   }
   const onTextEscape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setTextMode(false) } }
+  // Capture phase, so a pointer click on a handle or an add button places text instead of selecting, dragging or
+  // adding. A keyboard activation (a click with no pointer, `detail === 0`) has no point to place text at: the
+  // control acts and the mode ends.
+  const onTextPointerDown = (e: PointerEvent) => {
+    if (!textMode) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
   const onTextClick = (e: MouseEvent) => {
     if (!textMode) return
+    if (e.detail === 0) { setTextMode(false); return }
     e.preventDefault()
     e.stopPropagation()
     const p = local(e)
     setTextMode(false)
     handlers.text(p.x, p.y)
   }
-  root.addEventListener('click', onTextClick)
+  root.addEventListener('pointerdown', onTextPointerDown, true)
+  root.addEventListener('click', onTextClick, true)
 
   // Reveal a card's handle while the pointer is over the card (cards themselves ignore the pointer).
   const host = root.parentElement
@@ -237,7 +247,8 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { u
     destroy() {
       endDrag()
       setTextMode(false)
-      root.removeEventListener('click', onTextClick)
+      root.removeEventListener('pointerdown', onTextPointerDown, true)
+      root.removeEventListener('click', onTextClick, true)
       host?.removeEventListener('mousemove', onHover)
       host?.removeEventListener('mouseleave', onLeave)
       style.remove()

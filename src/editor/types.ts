@@ -19,7 +19,10 @@ export interface EditorOptions {
   composeOptions?: ComposeOptions
   /** Merged with the `edits` flags the editor needs. */
   plotlyConfig?: Record<string, unknown>
-  /** Plotly's faint "Click to enter … axis title" placeholders (never exported). Default true. */
+  /**
+   * Plotly's faint "Click to enter … axis title" placeholders (never exported). Default true. `false` also turns
+   * off axis-title editing: Plotly offers nothing to click on an untitled axis without its placeholder.
+   */
   axisTitlePlaceholders?: boolean
   /** Undo steps kept. Default 100. */
   historyLimit?: number

@@ -215,11 +215,17 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     return allPanels(recipe).map(p => `${p.id}=${p.source}@${resolveSource(src, p.source)?.revision ?? ''}`).sort().join('|')
   }
 
-  /** Runs a command against the confirmed view; a success is committed as one undo step. */
+  /**
+   * Runs a command against the confirmed view; a success is committed as one undo step. Commands read live axis
+   * facts from the plot, so they wait (`not-ready`) until the plot shows the current recipe and sources.
+   */
   const run = (cause: string, fn: (ctx: CommandContext) => CommandOutcome): CommandResult => {
     check()
     const view = renderer.current
     if (!view) return { ok: false, code: 'not-ready', reason: 'The editor has not rendered yet.' }
+    if (renderer.transitioning || view.recipe !== history.current || view.sources !== sources) {
+      return { ok: false, code: 'not-ready', reason: 'The editor is still drawing the latest change; try again after the next render.' }
+    }
     const outcome = fn({ recipe: history.current, sources, figure: view.figure, selection, gd: plotDiv })
     if (outcome.result.ok && outcome.next) api.apply(() => outcome.next!, cause)
     return outcome.result
