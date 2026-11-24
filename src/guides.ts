@@ -152,6 +152,14 @@ function extent(value: unknown): [number, number] | undefined {
   return visit(value) && min <= max ? [min, max] : undefined
 }
 const TICK_KEYS = ['tickmode', 'tickvals', 'ticktext', 'tickformat', 'tickprefix', 'ticksuffix', 'nticks', 'dtick', 'tick0', 'exponentformat', 'showticklabels', 'tickangle']
+/** A bar's own styling that changes how it looks (M1 gate, reviewer A8). */
+const STYLE_KEYS = ['tickfont', 'ticklen', 'tickwidth', 'tickcolor', 'ticks', 'ticklabelposition', 'xpad', 'ypad', 'outlinewidth', 'outlinecolor', 'bgcolor', 'bordercolor', 'borderwidth']
+/** How a bar is drawn: contour bars are banded by their levels and lines; the others are gradients (M1 gate, reviewer A3). */
+function drawing(trace: Trace, host: BarHost): unknown {
+  const type = typeof trace.type === 'string' ? trace.type : 'scatter'
+  if (host !== '' || !CONTOURS.has(type)) return 'gradient'
+  return ['contour', trace.contours ?? null, trace.ncontours ?? null, trace.autocontour ?? null, trace.line ?? null]
+}
 
 /**
  * What a bar draws, as a comparable key, or undefined when that cannot be established (then the bar is unique
@@ -175,9 +183,9 @@ export function barIdentity(trace: Trace, host: BarHost): string | undefined {
   const type = typeof trace.type === 'string' ? trace.type : 'scatter'
   const title = isObj(bar.title) ? bar.title : {}
   return JSON.stringify([
-    bar.orientation ?? 'v', bar.len ?? 1, bar.lenmode ?? 'fraction', bar.thickness ?? 30, bar.thicknessmode ?? 'pixels',
+    drawing(trace, host), bar.orientation ?? 'v', bar.len ?? 1, bar.lenmode ?? 'fraction', bar.thickness ?? 30, bar.thicknessmode ?? 'pixels',
     container.colorscale ?? `default:${type}:${host}`, container.reversescale === true, container.autocolorscale ?? null, range,
-    TICK_KEYS.map(k => bar[k] ?? null), title.text ?? null, title.font ?? null, title.side ?? null,
+    TICK_KEYS.map(k => bar[k] ?? null), STYLE_KEYS.map(k => bar[k] ?? null), title.text ?? null, title.font ?? null, title.side ?? null,
   ])
 }
 
