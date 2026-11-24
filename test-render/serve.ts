@@ -120,3 +120,78 @@ export function exerciseIndexedRelayout(page: Page, { initial, next }: { initial
     return { ...read, afterUndo: copy(gd.layout.xaxis.range) }
   }, { initial, next }) as Promise<{ originalSourceRange: Range; previousCanonicalRange: Range; previousRecipeRange: Range; savedRange: Range; liveRange: Range; afterUndo: Range }>
 }
+
+// ---- Card helpers (Task 14).
+
+declare global {
+  var __renderCount: number
+  var __lastAdd: { into: string; at: number } | undefined
+}
+
+/** Presses on `from`'s handle, moves in `steps` real pointer moves to the centre of `to`'s card, and releases; waits for the swap's render. */
+export async function dragHandle(page: Page, from: string, to: string, opts: { steps?: number; assertBetweenSteps?: () => Promise<void> } = {}) {
+  const handle = await page.locator(`.jsp-card[data-slot-id="${from}"] .jsp-handle`).boundingBox()
+  const target = await page.locator(`.jsp-card[data-slot-id="${to}"]`).boundingBox()
+  if (!handle || !target) throw new Error(`no handle for ${from} or card for ${to}`)
+  const renders = await page.evaluate(() => window.__renderCount)
+  const [sx, sy] = [handle.x + handle.width / 2, handle.y + handle.height / 2]
+  const [tx, ty] = [target.x + target.width / 2, target.y + target.height / 2]
+  const steps = opts.steps ?? 8
+  await page.mouse.move(sx, sy)
+  await page.mouse.down()
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(sx + ((tx - sx) * i) / steps, sy + ((ty - sy) * i) / steps)
+    await opts.assertBetweenSteps?.()
+  }
+  await page.mouse.up()
+  await page.waitForFunction(n => window.__renderCount > n, renders, { timeout: 10000 })
+}
+
+export type VacancyFixture = 'empty-root' | 'vacant-B' | 'empty-nested-group'
+
+/** Loads a recipe with a blank destination, adds a source `new`, and lets every `add` event fill its address. */
+export function showVacancyFixture(page: Page, which: VacancyFixture) {
+  return page.evaluate(async which => {
+    const api = window.__api, editor = window.__editor
+    const recipes = {
+      'empty-root': () => api.createRecipe([]),
+      'vacant-B': () => api.createRecipe(['a'], { design: 'AB' }),
+      'empty-nested-group': () => api.parseRecipe({ format: 'js-patchwork.recipe', version: 1, nextId: 4, root: { kind: 'composition', id: 'g1', layout: {}, children: [
+        { kind: 'panel', id: 'p2', source: 'a' }, { kind: 'composition', id: 'g3', layout: {}, children: [] }] } }),
+    }
+    const expected = { 'empty-root': { into: 'g1', at: 0 }, 'vacant-B': { into: 'g1', at: 1 }, 'empty-nested-group': { into: 'g3', at: 0 } }
+    const rendered = new Promise<void>(done => { const off = editor.on('render', () => { off(); done() }) })
+    editor.setRecipe(recipes[which]())
+    editor.setSources({ ...window.__sources, new: JSON.parse(JSON.stringify(window.__sources.a)) })
+    editor.on('add', (e: { into: string; at: number }) => { window.__lastAdd = e; editor.apply((r: any) => api.addPanel(r, 'new', e).recipe, 'add') })
+    await rendered
+    return { ...expected[which], panelIdsBefore: api.allPanels(editor.recipe).map((p: any) => p.id) as string[] }
+  }, which)
+}
+
+/** Uses the fixture's "Add a plot here" button by pointer, or by focusing it and pressing Enter; waits for the render. */
+export async function activateAddButton(page: Page, which: VacancyFixture, via: 'pointer' | 'keyboard') {
+  const address = { 'empty-root': ['g1', 0], 'vacant-B': ['g1', 1], 'empty-nested-group': ['g3', 0] }[which]
+  const button = page.locator(`.jsp-add[data-into="${address[0]}"][data-at="${address[1]}"]`)
+  const renders = await page.evaluate(() => window.__renderCount)
+  if (via === 'pointer') await button.click()
+  else { await button.focus(); await page.keyboard.press('Enter') }
+  await page.waitForFunction(n => window.__renderCount > n, renders, { timeout: 10000 })
+}
+
+export const readLastAddEvent = (page: Page) => page.evaluate(() => window.__lastAdd)
+
+/** The source of child `at` of composition `into` in the current recipe. */
+export const readChildSource = (page: Page, into: string, at: number) => page.evaluate(({ into, at }) => {
+  const find = (node: any): any => {
+    if (node.id === into) return node
+    for (const child of node.children ?? []) {
+      const found = child.kind === 'composition' ? find(child) : undefined
+      if (found) return found
+    }
+    return undefined
+  }
+  return find(window.__editor.recipe.root)?.children[at]?.source as string | undefined
+}, { into, at })
+
+export const existingPanelIds = (page: Page) => page.evaluate(() => window.__api.allPanels(window.__editor.recipe).map((p: any) => p.id) as string[])

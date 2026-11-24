@@ -117,7 +117,9 @@
       }
       window.__renderedTraceColorsByUid = () => Object.fromEntries(plot()._fullData.map(t => [t.uid, t.marker?.color ?? t.line?.color]))
 
+      window.__renderCount = 0
       editor.on('render', () => {
+        window.__renderCount++
         window.__lastRender = { width: editor.figure.layout.width }
         window.__ready = true
       })

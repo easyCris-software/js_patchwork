@@ -2,12 +2,14 @@ import { keyFromAxisId } from '../axes'
 import { composeRecipe } from '../recipe/compose-recipe'
 import { parseRecipe } from '../recipe/parse'
 import { resolveSource } from '../recipe/sources'
+import { swapNodes } from '../recipe/structure'
 import { allPanels } from '../recipe/tree'
 import type { Recipe, SourceMap } from '../recipe/types'
-import type { ComposeResult } from '../types'
+import type { ComposeMeta, ComposeResult, Layout } from '../types'
 import { History } from './history'
+import { createOverlay } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
-import { liveAxisFacts } from './plotly-facts'
+import { liveAxisFacts, plotArea } from './plotly-facts'
 import { renderCopy } from './render-copy'
 import { Renderer, type View } from './renderer'
 import { EditorError, type Editor, type EditorEvents, type EditorOptions } from './types'
@@ -55,6 +57,29 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   element.append(plotDiv, overlay)
 
   const renderer = new Renderer(plotly, plotDiv)
+  const overlayApi = createOverlay(overlay, {
+    swap: (a, b) => api.apply(r => swapNodes(r, a, b), 'swap'),
+    select: (id, add) => api.select([id], { add }),
+    add: (into, at) => emit('add', { into, at }),
+  })
+  /** Redraws the cards for the confirmed view: positions, handle labels, selection. */
+  const refreshOverlay = () => {
+    const view = renderer.current
+    if (!view || disposed) return
+    const meta = (view.figure.layout.meta as { compose: ComposeMeta }).compose
+    const annotations = (view.figure.layout.annotations as Layout[] | undefined) ?? []
+    const tags: Record<string, string> = {}, titles: Record<string, string> = {}
+    meta.annotations.forEach((owner, i) => {
+      if (owner.kind === 'tag') tags[owner.panel] = String(annotations[i]?.text ?? '')
+      if (owner.kind === 'panel-title') titles[owner.panel] = String(annotations[i]?.text ?? '')
+    })
+    const labels = Object.fromEntries(meta.panels.map(p => [p.id, `Panel ${tags[p.id] || p.id}${titles[p.id] ? `, ${titles[p.id]}` : ''}: select or move`]))
+    selection = selection.filter(id => meta.panels.some(p => p.id === id))
+    overlayApi.update({
+      area: plotArea(plotDiv), slots: meta.slots, labels, selection,
+      ...(view.recipe.root.children.length === 0 && { emptyRoot: view.recipe.root.id }),
+    })
+  }
   const userConfig = options.plotlyConfig ?? {}
   const config = {
     ...userConfig,
@@ -124,6 +149,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       if (disposed || view.generation === emittedGeneration) return
       emittedGeneration = view.generation
       install(view)
+      refreshOverlay()
       emit('render', { generation: view.generation, ms: performance.now() - started })
     }).catch(error => {
       if (disposed) return
@@ -140,7 +166,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   /** Each panel's source key and revision, to tell when a refresh invalidates point selections. */
   const revisions = (src: SourceMap) => allPanels(history.current).map(p => `${p.id}=${p.source}@${resolveSource(src, p.source)?.revision ?? ''}`).join('|')
 
-  return {
+  const api: Editor = {
     get recipe() { return history.current },
     get figure() { return renderer.current?.figure ?? compose(history.current, sources) },
     get selection() { return [...selection] },
@@ -153,6 +179,20 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       history.push(next, cause)
       emit('change', { recipe: history.current, cause })
       render()
+    },
+    select(ids, opts = {}) {
+      check()
+      const panels = new Set(allPanels(history.current).map(p => p.id))
+      const valid = ids.filter(id => panels.has(id))
+      if (opts.add) {
+        const next = [...selection]
+        for (const id of valid) { const i = next.indexOf(id); if (i >= 0) next.splice(i, 1); else next.push(id) }
+        selection = next
+      } else {
+        selection = [...new Set(valid)]
+      }
+      emit('selection', { ids: [...selection] })
+      refreshOverlay()
     },
     setRecipe(recipe) {
       check()
@@ -194,9 +234,11 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       for (const [name, fn] of installed) plotDiv.removeListener?.(name, fn)
       installed = []
       for (const set of Object.values(listeners)) set.clear()
+      overlayApi.destroy()
       plotly.purge(plotDiv)
       plotDiv.remove()
       overlay.remove()
     },
   }
+  return api
 }

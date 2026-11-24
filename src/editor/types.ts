@@ -60,6 +60,8 @@ export interface Editor {
   readonly canRedo: boolean
   /** Applies an operation as one undo step. Rethrows what `fn` throws, leaving the history unchanged. */
   apply(fn: (r: Recipe) => Recipe, cause?: string): void
+  /** Selects panels; with `add`, toggles each in or out of the selection. Emits `selection`. */
+  select(ids: string[], opts?: { add?: boolean }): void
   /** Opens another document: resets history, selection and transient view state. */
   setRecipe(recipe: Recipe): void
   /** Refreshes the sources without an undo step. */
