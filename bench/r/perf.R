@@ -45,9 +45,11 @@ for (dataset in names(builders)) {
     # Validate outside the timer: 960 x 640 px is 720 x 480 pt; graphic content present.
     stopifnot(nchar(svg) > 1000, grepl("viewBox='0 0 720.00 480.00'", svg, fixed = TRUE), grepl("<circle", svg, fixed = TRUE))
     kind <- if (grepl("<image", svg, fixed = TRUE)) "mixed" else "vector"
+    pdf(NULL) # patchworkGrob measures text on the current device; never let R open Rplots.pdf
     t1 <- Sys.time()
     invisible(patchworkGrob(build()))
     grobs[i] <- ms(t1)
+    invisible(dev.off())
     rm(svg)
   }
   rows[[length(rows) + 1]] <- list(
