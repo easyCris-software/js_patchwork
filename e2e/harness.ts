@@ -1,0 +1,90 @@
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { chromium, type Browser, type Page } from 'playwright-core'
+import { afterAll, beforeAll, expect } from 'vitest'
+import { startServer } from '../test-render/serve'
+import { FEATURES } from './features'
+
+const ROOT = resolve(import.meta.dirname, '..')
+export const ARTIFACTS = resolve(ROOT, 'e2e/artifacts')
+/** Passing walkthroughs of this invocation; global setup empties it once per run. */
+export const COVERED = resolve(ARTIFACTS, 'covered.json')
+/** Headed unless E2E_HEADLESS=1. */
+export const headed = process.env.E2E_HEADLESS !== '1'
+const VIEWPORT = { width: 1000, height: 800 }
+
+/** A Chromium for the walkthroughs: headed unless `E2E_HEADLESS === '1'`. */
+export function launch(): Promise<Browser> {
+  return chromium.launch({ headless: !headed })
+}
+
+const state = { base: '', browser: undefined as Browser | undefined, close: undefined as (() => Promise<void>) | undefined }
+
+/** Starts the static server and the browser for this file's walkthroughs. */
+export function useHarness(): void {
+  beforeAll(async () => {
+    const server = await startServer()
+    state.base = server.base
+    state.close = server.close
+    state.browser = await launch()
+  })
+  afterAll(async () => {
+    await state.browser?.close()
+    await state.close?.()
+  })
+}
+
+/** Pauses so a person watching a headed run can see the result; free when headless. */
+export const pause = (page: Page, ms = 400) => (headed ? page.waitForTimeout(ms) : Promise.resolve())
+
+async function record(entry: { id: string; bundle: string }) {
+  let covered: Array<{ id: string; bundle: string }> = []
+  try { covered = JSON.parse(await readFile(COVERED, 'utf8')) } catch { /* first entry */ }
+  if (!covered.some(c => c.id === entry.id && c.bundle === entry.bundle)) covered.push(entry)
+  await writeFile(COVERED, JSON.stringify(covered, null, 1))
+}
+
+/**
+ * Walks through one registered feature in a fresh browser context, recording video to
+ * `e2e/artifacts/<bundle>/<id>/` and a `final.png`. The walkthrough fails on any page error,
+ * console error or failed request, and is recorded as covered only after it passes.
+ */
+export async function feature(
+  id: string,
+  bundle: 'plotly2' | 'plotly4',
+  page: 'compose' | 'editor',
+  run: (page: Page) => Promise<void>,
+  opts: { recipe?: 'default' | 'collected' | 'pies' | 'ranged'; delay?: boolean } = {},
+): Promise<void> {
+  if (!FEATURES.some(f => f.id === id)) throw new Error(`"${id}" is not a registered feature`)
+  if (!state.browser) throw new Error('call useHarness() in this file first')
+  const dir = resolve(ARTIFACTS, bundle, id)
+  await rm(dir, { recursive: true, force: true })
+  await mkdir(dir, { recursive: true })
+  const context = await state.browser.newContext({ viewport: VIEWPORT, recordVideo: { dir, size: VIEWPORT } })
+  const tab = await context.newPage()
+  const errors: string[] = []
+  tab.on('pageerror', error => errors.push(`pageerror: ${error.message}`))
+  tab.on('console', message => { if (message.type() === 'error') errors.push(`console: ${message.text()} (${message.location().url})`) })
+  tab.on('requestfailed', request => errors.push(`requestfailed: ${request.url()}`))
+  tab.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()}: ${response.url()}`) })
+  try {
+    if (page === 'compose') {
+      await tab.goto(`${state.base}/examples/browser/index.html?plotly=${bundle}`)
+      await tab.waitForFunction(() => (window as any).__composeReady || (window as any).__composeError, undefined, { timeout: 20000 })
+      expect(await tab.evaluate(() => (window as any).__composeError ?? null)).toBeNull()
+    } else {
+      const query = `plotly=${bundle}&recipe=${opts.recipe ?? 'default'}${opts.delay ? '&delay=1' : ''}`
+      await tab.goto(`${state.base}/examples/editor/index.html?${query}`)
+      await tab.waitForFunction(() => window.__ready || window.__editorError, undefined, { timeout: 20000 })
+      expect(await tab.evaluate(() => window.__editorError ?? null)).toBeNull()
+    }
+    await run(tab)
+    await pause(tab)
+    await tab.screenshot({ path: resolve(dir, 'final.png') })
+    expect(errors).toEqual([])
+  } finally {
+    await context.close() // finishes the video
+  }
+  await record({ id, bundle })
+}

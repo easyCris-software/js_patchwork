@@ -11,5 +11,5 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["src", "test", "test-render"]
+  "include": ["src", "test", "test-render", "e2e", "bench"]
 }

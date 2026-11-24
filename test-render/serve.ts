@@ -32,29 +32,39 @@ const SERVED = ['examples/', 'dist/', 'node_modules/plotly2/', 'node_modules/plo
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8' }
 
 export const served = { base: '', browser: undefined as Browser | undefined }
-let server: Server | undefined
+
+/** Serves the examples, the build and the two Plotly bundles on a free local port. */
+export async function startServer(): Promise<{ base: string; close(): Promise<void> }> {
+  const server: Server = createServer(async (req, res) => {
+    const file = resolve(ROOT, '.' + decodeURIComponent(new URL(req.url ?? '/', 'http://local').pathname))
+    const path = relative(ROOT, file).replaceAll('\\', '/')
+    if (path.startsWith('..') || !SERVED.some(prefix => path.startsWith(prefix))) { res.writeHead(404).end(); return }
+    try {
+      const body = await readFile(file)
+      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' }).end(body)
+    } catch {
+      res.writeHead(404).end()
+    }
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  return {
+    base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => new Promise<void>(done => server.close(() => done())),
+  }
+}
 
 /** Starts the static server and a headless browser for this test file. */
 export function useBrowser(): void {
+  let stop: (() => Promise<void>) | undefined
   beforeAll(async () => {
-    server = createServer(async (req, res) => {
-      const file = resolve(ROOT, '.' + decodeURIComponent(new URL(req.url ?? '/', 'http://local').pathname))
-      const path = relative(ROOT, file).replaceAll('\\', '/')
-      if (path.startsWith('..') || !SERVED.some(prefix => path.startsWith(prefix))) { res.writeHead(404).end(); return }
-      try {
-        const body = await readFile(file)
-        res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' }).end(body)
-      } catch {
-        res.writeHead(404).end()
-      }
-    })
-    await new Promise<void>(done => server!.listen(0, '127.0.0.1', done))
-    served.base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const server = await startServer()
+    served.base = server.base
+    stop = server.close
     served.browser = await chromium.launch({ headless: true })
   })
   afterAll(async () => {
     await served.browser?.close()
-    await new Promise<void>(done => (server ? server.close(() => done()) : done()))
+    await stop?.()
   })
 }
 

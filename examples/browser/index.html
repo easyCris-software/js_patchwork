@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
   <title>js-patchwork example</title>
   <style>
     body { margin: 0; font-family: system-ui, sans-serif; background: #fff; }
@@ -26,6 +27,7 @@
 <body>
   <div id="chart"></div>
   <script type="module">
+    import * as api from '../../dist/index.js'
     import { annotate, column, compose, row, wrap } from '../../dist/index.js'
 
     try {
@@ -62,6 +64,7 @@
 
       window.__composeResult = result
       window.jsPatchwork = { annotate, column, compose, row, wrap }
+      window.__api = api // the whole core module, for the headed walkthroughs
       window.__composeReady = true
     } catch (error) {
       window.__composeError = String((error && error.stack) || error)
