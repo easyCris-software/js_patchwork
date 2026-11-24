@@ -262,3 +262,24 @@ describe.each(['plotly2', 'plotly4'])('legend room with %s', bundle => {
     ])
   }))
 })
+
+// ---- M2 gate (reviewer A, I2): a grouped legend draws taller by Plotly's group gaps; its bars stay below it.
+
+describe.each(['plotly2', 'plotly4'])('grouped legends with %s', bundle => {
+  const open = (check: (page: import('playwright-core').Page) => Promise<void>) =>
+    openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, check)
+
+  it('keeps a collected legend above its bar when its entries are grouped', () => open(async page => {
+    const colours = ['#111', '#222', '#333']
+    const plot = (bar: boolean) => ({
+      data: [
+        ...['a', 'b', 'c'].map((name, k) => ({ type: 'scatter', mode: 'markers', name, x: [1, 2], y: [k, k], marker: { color: colours[k] } })),
+        ...(bar ? [{ type: 'scatter', mode: 'markers', name: 'd', x: [1, 2], y: [3, 3], marker: { color: [1, 2], colorbar: {} } }] : []),
+      ],
+    })
+    const m = await measure(page, draw(wrap([plot(true), plot(false)], { guides: 'collect' })))
+    expect(m.legends.map(l => l.entries)).toEqual([['a', 'b', 'c', 'd']])
+    expect(m.fills).toHaveLength(1)
+    expect(m.legends[0]!.box.y1).toBeLessThanOrEqual(m.fills[0]!.y0)
+  }))
+})

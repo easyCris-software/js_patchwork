@@ -105,8 +105,12 @@ describe('compose() setup and bookkeeping', () => {
     expect((layout.shapes as Layout[])[dragged]).toMatchObject({ name: 'sig_bracket_0', xref: 'x2' })
   })
   it('hides only the legend entries of a panel whose layout hides its legend', () => {
-    const { data } = compose([fig({ name: 'A' }, { showlegend: false }), fig({ name: 'B' })])
-    expect(data.map(t => t.showlegend)).toEqual([false, undefined])
+    // Both plots have two traces, so each alone would show a legend; only A's layout hides it (guides plan, M2 gate B-I3).
+    const pair = (p: string, layout?: Layout) => ({ data: [1, 2].map(k => ({ type: 'scatter', x: [1, 2], y: [k, 3], name: `${p}${k}` })), ...(layout && { layout }) })
+    const { data, layout } = compose([pair('A', { showlegend: false }), pair('B')])
+    expect(data.map(t => t.showlegend)).toEqual([false, false, undefined, undefined])
+    expect(layout.showlegend).toBe(true)
+    expect((layout.meta as { compose: { legends: unknown } }).compose.legends).toEqual([{ id: 'legend', owner: { kind: 'panel', panel: 'panel-2' } }])
   })
   it('switches the legend on when collection leaves one visible entry', () => {
     const treated = () => fig({ type: 'bar', name: 'Treated', marker: { color: 'red' } })

@@ -101,18 +101,24 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     }
     return style
   }
-  /** A legend's plan; its texts merge pie labels, and in a scope also collected entries, as they will draw. */
+  /**
+   * A legend's plan. Its texts merge pie labels, and in a scope also collected entries, as they will draw; each
+   * text's group is the one it will have in the composed figure (M2 gate, reviewer A I2): a source group (per
+   * plot), the legend's pie group, or a collected group linking duplicates. Groups make Plotly draw it grouped.
+   */
   const legendPlan = (nodes: readonly PanelNode[], scope: boolean): LegendPlan => {
-    const style = legendStyleOf(nodes, scope), seen = new Set<string>(), texts: string[] = []
-    for (const node of scope ? nodes.filter(contributes) : nodes) {
-      const entries = legendEntries(node.figure, visibleIn(node))
-      entries.texts.forEach((text, k) => {
-        const key = entries.keys[k]
-        if (key != null && (scope || key.startsWith('pie:'))) { if (seen.has(key)) return; seen.add(key) }
-        texts.push(text)
-      })
-    }
-    return { style, size: legendSize(texts, style, plotPx.width), horizontal: style.orientation === 'h' }
+    const style = legendStyleOf(nodes, scope), members = scope ? nodes.filter(contributes) : nodes
+    const lists = members.map(node => legendEntries(node.figure, visibleIn(node)))
+    const uses = new Map<string, number>()
+    for (const entries of lists) for (const key of entries.keys) if (key != null) uses.set(key, (uses.get(key) ?? 0) + 1)
+    const seen = new Set<string>(), texts: string[] = [], groups: Array<string | null> = []
+    lists.forEach((entries, m) => entries.texts.forEach((text, k) => {
+      const key = entries.keys[k] ?? null, source = entries.groups[k] ?? null, pie = key?.startsWith('pie:') === true
+      if (key !== null && (scope || pie)) { if (seen.has(key)) return; seen.add(key) }
+      texts.push(text)
+      groups.push(source !== null ? `source:${m}:${source}` : pie ? 'pie' : scope && key !== null && uses.get(key)! > 1 ? `collected:${key}` : null)
+    }))
+    return { style, size: legendSize(texts, style, plotPx.width, groups), horizontal: style.orientation === 'h' }
   }
   const ownLegends = new Map<PanelNode, LegendPlan | null>()
   /** A plot's own legend outside every collect scope: when Plotly would show one for it alone. */
@@ -445,6 +451,14 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   // without a legend list nothing; this runs before collection, so a hidden plot never swallows a collected entry.
   for (const i of order) {
     const id = legendIds.get(ownerOf(i)), r = remapped[i]!
+    // A collected plot whose source hides its legend (`legend.visible: false`) lists nothing in the scope's legend
+    // (M2 gate, reviewers A I1 and B I2); `layout.showlegend: false` is already applied by remapPanel.
+    const sourceLegend = placed[i]!.node.figure.layout?.legend
+    if (id !== undefined && placed[i]!.mode === 'collect' && isObj(sourceLegend) && sourceLegend.visible === false) {
+      r.traces = r.traces.map(t => (t.showlegend === false ? t : { ...t, showlegend: false }))
+      r.shapes = r.shapes.map(s => (s.showlegend === true ? { ...s, showlegend: false } : s))
+      continue
+    }
     if (id !== undefined) {
       if (id !== 'legend') {
         r.traces = r.traces.map(t => ({ ...t, legend: id }))

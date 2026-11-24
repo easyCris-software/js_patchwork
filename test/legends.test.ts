@@ -1,6 +1,6 @@
 // Guides plan, M2 Task 9: which plots show a legend, and one Plotly legend per plot or collect scope.
 import { describe, expect, it } from 'vitest'
-import { legendEntries, legendSize, showsLegend } from '../src/guides'
+import { legendEntries, legendSize, placeLegend, showsLegend } from '../src/guides'
 import { compose, plot, row, wrap } from '../src/index'
 import type { ComposeMeta, Figure, Layout, Trace } from '../src/types'
 import { LEGEND_TABLE } from './legends.cases'
@@ -183,5 +183,80 @@ describe('legend placement', () => {
     const crowded = warnings.find(w => w.code === 'guides-crowded')
     expect(crowded?.message).toMatch(/^Legends and colour bars need more room than 35%/)
     expect(crowded?.panels).toEqual(['panel-1'])
+  })
+})
+
+// ---- M2 gate fixes (reviewers A and B), each written failing first.
+
+describe('M2 gate', () => {
+  const W = 960, H = 640, plotW = W - 60 - 20, plotH = H - 40 - 50
+  it('lists nothing from a collected plot whose source hides its legend (A-I1, B-I2)', () => {
+    const hidden: Figure = {
+      ...two('h', { legend: { visible: false }, shapes: [{ type: 'line', name: 'Limit', showlegend: true, xref: 'x', yref: 'y', x0: 1, x1: 2, y0: 1, y1: 1 }] }),
+    }
+    const { data, layout } = compose(wrap([two('a'), hidden], { guides: 'collect' }))
+    expect(data.map(t => [t.name, t.showlegend])).toEqual([['a1', undefined], ['a2', undefined], ['h1', false], ['h2', false]])
+    expect((layout.shapes as Layout[])[0]!.showlegend).toBe(false)
+  })
+
+  it("adds Plotly's group gaps to a grouped legend's size (A-I2, measured)", () => {
+    // Measured on both bundles: three 1-letter entries are 67 tall; one in a group beside two plain ones, 87;
+    // two in one group and one plain, 77; all three in one group, 67. Horizontal: each group is a column.
+    const t = ['a', 'b', 'c'], entry = 46 + 0.6 * 12
+    expect(legendSize(t, {}, 1000, ['g1', null, null]).height).toBe(87)
+    expect(legendSize(t, {}, 1000, ['g1', 'g2', 'g3']).height).toBe(87)
+    expect(legendSize(t, {}, 1000, ['g1', 'g1', null]).height).toBe(77)
+    expect(legendSize(t, {}, 1000, ['g1', 'g1', 'g1']).height).toBe(67)
+    expect(legendSize(t, {}, 1000, [null, null, null]).height).toBe(67)
+    expect(legendSize(t, { tracegroupgap: 20 }, 1000, ['g1', null, null]).height).toBe(10 + 3 * 19 + 2 * 20) // three blocks, two gaps
+    expect(legendSize(t, { orientation: 'h' }, 1000, ['g1', 'g1', null])).toEqual({ width: 2 * entry, height: 48 })
+    expect(legendSize(t, { orientation: 'h' }, 1000, ['g1', 'g1', 'g1'])).toEqual({ width: entry, height: 67 })
+    expect(legendSize(t, { orientation: 'h' }, 1000, ['g1', null, null])).toEqual({ width: 3 * entry, height: 29 })
+  })
+
+  it("keeps a grouped legend's bars below the legend as Plotly draws it (A-I2)", () => {
+    // a in a source group, b plain, c plain with the colour bar: three groups, so 10 + 3 x 19 + 2 x 10 = 87 px.
+    const grouped: Figure = {
+      data: [
+        { type: 'scatter', mode: 'markers', name: 'a', legendgroup: 'g1', x: [1, 2], y: [1, 2] },
+        { type: 'scatter', mode: 'markers', name: 'b', x: [1, 2], y: [2, 1] },
+        { type: 'scatter', mode: 'markers', name: 'c', x: [1, 2], y: [1, 1], marker: { color: [1, 2], colorbar: {} } },
+      ],
+    }
+    const { data, layout } = compose([grouped], { width: W, height: H })
+    const rect = metaOf(layout).panels[0]!.rect, bar = (data[2]!.marker as { colorbar: Layout }).colorbar
+    expect((bar.y as number) + (bar.len as number) / 2).toBeLessThanOrEqual(rect.y1 - (87 + 10) / plotH + 1e-9)
+  })
+
+  it('counts collected duplicates and pies as legend groups when sizing a legend (A-I2)', () => {
+    // Collected: each of a, b, c is linked to its duplicate by a group, so a scope legend of a, b, c and the bar's
+    // trace d has four groups: 10 + 4 x 19 + 3 x 10 = 116 px.
+    const colours = ['#111', '#222', '#333']
+    const plot = (bar: boolean): Figure => ({
+      data: [
+        ...['a', 'b', 'c'].map((name, k) => ({ type: 'scatter', mode: 'markers', name, x: [1, 2], y: [k, k], marker: { color: colours[k] } })),
+        ...(bar ? [{ type: 'scatter', mode: 'markers', name: 'd', x: [1, 2], y: [3, 3], marker: { color: [1, 2], colorbar: {} } }] : []),
+      ],
+    })
+    const { data, layout } = compose(wrap([plot(true), plot(false)], { guides: 'collect' }), { width: W, height: H })
+    const rect = metaOf(layout).panels[0]!.rect, bar = (data[3]!.marker as { colorbar: Layout }).colorbar
+    expect((bar.y as number) + (bar.len as number) / 2).toBeLessThanOrEqual(rect.y1 - (116 + 10) / plotH + 1e-9)
+  })
+
+  it('keeps the bars a quarter of the panel when a legend leaves them less, and warns (B-I1)', () => {
+    const frame = { panel: { x0: 0, x1: 0.8, y0: 0, y1: 1 }, right: { x0: 0.8, x1: 1, y0: 0, y1: 1 }, bottom: { x0: 0, x1: 0.8, y0: 0, y1: 0 } }
+    const placed = placeLegend({ width: 100, height: 500 }, frame, { width: plotW, height: plotH }, false, true)
+    expect(placed.crowded).toBe(true)
+    expect(placed.legend).toMatchObject({ yanchor: 'top', y: 1 })
+    expect(placed.bars.right.y1).toBeCloseTo(0.25, 12)
+    const roomy = placeLegend({ width: 100, height: 100 }, frame, { width: plotW, height: plotH }, false, true)
+    expect(roomy.crowded).toBe(false)
+    expect(roomy.bars.right.y1).toBeCloseTo(1 - 110 / plotH, 12)
+  })
+
+  it('names the tall-legend warning (B-I1)', () => {
+    const many: Figure = { data: Array.from({ length: 30 }, (_, k) => ({ type: 'scatter', x: [1], y: [k], name: `t${k}` })) }
+    const crowded = compose([many], { width: 700, height: 300 }).warnings.find(w => w.code === 'guides-crowded')
+    expect(crowded?.message).toBe("A legend needs more height than its plot leaves it; it is anchored at the plot's top and may overlap what is below.")
   })
 })

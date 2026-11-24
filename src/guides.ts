@@ -1,4 +1,4 @@
-import { legendKey } from './legend'
+import { groupId, legendKey } from './legend'
 import type { Rect, Trace } from './types'
 
 type Obj = Record<string, unknown>
@@ -130,6 +130,8 @@ export interface LegendEntries {
   listed: boolean
   /** Per text, what makes it the same entry as another (collected entries and pie labels merge), or null. */
   keys: Array<string | null>
+  /** Per text, the source's legend group, or null. */
+  groups: Array<string | null>
 }
 
 /**
@@ -140,7 +142,7 @@ export interface LegendEntries {
  * (a recipe's legend clicks); `legendonly` counts.
  */
 export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, visible?: (index: number, trace: Trace) => unknown): LegendEntries {
-  const texts: string[] = [], keys: Array<string | null> = []
+  const texts: string[] = [], keys: Array<string | null> = [], groups: Array<string | null> = []
   let counted = 0, listed = false
   figure.data.forEach((trace, index) => {
     if ((visible ? visible(index, trace) : trace.visible) === false) return
@@ -153,10 +155,11 @@ export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, 
     if (!PIE_LIKE.has(type)) {
       texts.push(typeof trace.name === 'string' || typeof trace.name === 'number' ? String(trace.name) : `trace ${index}`)
       keys.push(legendKey(trace))
+      groups.push(groupId(trace.legendgroup) ?? null)
       return
     }
     const labels = Array.isArray(trace.labels) ? trace.labels : Array.isArray(trace.values) ? trace.values.map((_, k) => k) : []
-    for (const label of new Set(labels.map(String))) { texts.push(label); keys.push(`pie:${label}`) }
+    for (const label of new Set(labels.map(String))) { texts.push(label); keys.push(`pie:${label}`); groups.push(groupId(trace.legendgroup) ?? null) }
   })
   const shapes = Array.isArray(figure.layout?.shapes) ? figure.layout.shapes : []
   for (const shape of shapes) {
@@ -165,8 +168,9 @@ export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, 
     listed = true
     texts.push(typeof shape.name === 'string' ? shape.name : 'shape')
     keys.push(null)
+    groups.push(groupId(shape.legendgroup) ?? null)
   }
-  return { texts, counted, listed, keys }
+  return { texts, counted, listed, keys, groups }
 }
 
 /**
@@ -190,8 +194,13 @@ export const LEGEND_GAP = 10
  * its rows, plus one row for a title. An entry is `46 + 0.6 × font × its length` wide, a title `12 + 0.6 × its
  * font × its length`; 0.6 em is an average letter, so a label in capitals can be wider. A horizontal legend
  * (`orientation: 'h'`) lays its entries side by side, after a title, in rows no wider than `maxWidth`.
+ *
+ * `groups` (aligned with `texts`) gives each entry's legend group in the drawn figure, or null. When any entry
+ * has one, Plotly draws the legend grouped (M2 gate, measured on both bundles): every group, and every entry
+ * without one, is a block; a vertical legend adds `tracegroupgap` (10 px by default) between blocks, and a
+ * horizontal one lays the blocks side by side, each block's entries stacked.
  */
-export function legendSize(texts: readonly string[], style: Obj, maxWidth: number): { width: number; height: number } {
+export function legendSize(texts: readonly string[], style: Obj, maxWidth: number, groups: ReadonlyArray<string | null> = []): { width: number; height: number } {
   const font = fontSize(style.font, 12)
   const title = isObj(style.title) ? style.title : typeof style.title === 'string' ? { text: style.title } : {}
   const titleText = typeof title.text === 'string' ? title.text : ''
@@ -199,6 +208,28 @@ export function legendSize(texts: readonly string[], style: Obj, maxWidth: numbe
   const row = Math.max(19, 1.5 * font)
   const titleWidth = titleText === '' ? 0 : 12 + 0.6 * titleSize * titleText.length
   const entry = (text: string) => 46 + 0.6 * font * text.length
+  const titleRow = titleText === '' ? 0 : Math.max(19, 1.5 * titleSize)
+  if (groups.some(g => g !== null && g !== undefined)) {
+    const blocks: string[][] = [], byGroup = new Map<string, string[]>()
+    texts.forEach((text, k) => {
+      const group = groups[k]
+      if (group === null || group === undefined) { blocks.push([text]); return }
+      const block = byGroup.get(group)
+      if (block) block.push(text); else { const fresh = [text]; byGroup.set(group, fresh); blocks.push(fresh) }
+    })
+    if (style.orientation !== 'h') {
+      const gap = finite(style.tracegroupgap, 10)
+      const widest = texts.reduce((most, text) => Math.max(most, entry(text)), 46)
+      return { width: Math.max(widest, titleWidth), height: 10 + texts.length * row + gap * (blocks.length - 1) + titleRow }
+    }
+    let height = 0, lineWidth = titleWidth, lineRows = 0, widest = 0
+    for (const block of blocks) {
+      const w = block.reduce((most, text) => Math.max(most, entry(text)), 0)
+      if (lineWidth > 0 && lineWidth + w > maxWidth) { widest = Math.max(widest, lineWidth); height += lineRows * row; lineWidth = 0; lineRows = 0 }
+      lineWidth += w; lineRows = Math.max(lineRows, block.length)
+    }
+    return { width: Math.max(widest, lineWidth), height: 10 + height + Math.max(lineRows * row, titleRow) }
+  }
   if (style.orientation === 'h') {
     let rows = 1, line = titleWidth, widest = 0
     for (const text of texts) {
