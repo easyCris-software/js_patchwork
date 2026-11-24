@@ -77,6 +77,9 @@
       const element = document.getElementById('editor')
       const editor = createEditor(element, { plotly, recipe, sources: frozen })
       window.__editor = editor
+      const toolbar = document.getElementById('toolbar')
+      const button = (label, action) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click', action); toolbar.append(b); return b }
+      button('Add text', () => editor.startText())
       const plot = () => element.querySelector('.jsp-plot')
 
       if (params.get('delay') === '1') {

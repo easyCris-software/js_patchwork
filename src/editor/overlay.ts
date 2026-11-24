@@ -15,6 +15,8 @@ export interface OverlayHandlers {
   swap(a: string, b: string): void
   select(id: string, add: boolean): void
   add(into: string, at: number): void
+  /** Add-text mode: a click at overlay pixel (x, y). */
+  text(x: number, y: number): void
 }
 
 const DRAG_START_PX = 4
@@ -30,6 +32,7 @@ const CSS = `
 .jsp-overlay .jsp-add { position: absolute; inset: 6px; pointer-events: auto; border: 2px dashed #b0b0b0; border-radius: 6px; background: rgba(255, 255, 255, 0.7);
   color: #555; font: 14px system-ui, sans-serif; cursor: pointer; }
 .jsp-overlay .jsp-add:hover, .jsp-overlay .jsp-add:focus-visible { border-color: #1a73e8; color: #1a73e8; }
+.jsp-overlay.jsp-text-mode { cursor: crosshair; }
 .jsp-overlay .jsp-preview { position: absolute; pointer-events: none; border: 2px solid #1a73e8; border-radius: 4px; background: rgba(26, 115, 232, 0.15); }
 `
 
@@ -44,7 +47,7 @@ const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft
  * underneath keeps its zoom, pan and hover. Nothing calls Plotly while a
  * card is dragged; a drop asks the editor for one swap.
  */
-export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { update(view: OverlayView): void; destroy(): void } {
+export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { update(view: OverlayView): void; setTextMode(on: boolean): void; destroy(): void } {
   const style = document.createElement('style')
   style.textContent = CSS
   root.append(style)
@@ -149,6 +152,27 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { u
     return button
   }
 
+  // Add-text mode: the overlay takes the next click anywhere over the plot; Esc leaves the mode.
+  let textMode = false
+  const setTextMode = (on: boolean) => {
+    if (on === textMode) return
+    textMode = on
+    root.classList.toggle('jsp-text-mode', on)
+    root.style.pointerEvents = on ? 'auto' : 'none'
+    if (on) window.addEventListener('keydown', onTextEscape, true)
+    else window.removeEventListener('keydown', onTextEscape, true)
+  }
+  const onTextEscape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setTextMode(false) } }
+  const onTextClick = (e: MouseEvent) => {
+    if (!textMode) return
+    e.preventDefault()
+    e.stopPropagation()
+    const p = local(e)
+    setTextMode(false)
+    handlers.text(p.x, p.y)
+  }
+  root.addEventListener('click', onTextClick)
+
   // Reveal a card's handle while the pointer is over the card (cards themselves ignore the pointer).
   const host = root.parentElement
   const onHover = (e: MouseEvent) => {
@@ -209,8 +233,11 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { u
       }
       refocus?.focus({ preventScroll: true })
     },
+    setTextMode,
     destroy() {
       endDrag()
+      setTextMode(false)
+      root.removeEventListener('click', onTextClick)
       host?.removeEventListener('mousemove', onHover)
       host?.removeEventListener('mouseleave', onLeave)
       style.remove()

@@ -55,3 +55,14 @@ it('M3 fix: keeps Date values as Dates in owned copies', () => {
   expect((copy.shapes[0]!.x0 as Date).getTime()).toBe(when.getTime())
   expect((copy.xaxis.range[1] as Date).getTime()).toBe(when.getTime())
 })
+
+it("hides Plotly's subtitle placeholder in the render copy only, when the recipe has a subtitle", () => {
+  const s = sources(), r = { ...createRecipe(['a']), annotation: { title: 'Fig', subtitle: 'Sub' } }
+  const canonical = composeRecipe(r, s)
+  const copy = renderCopy(canonical, r, s, { document: 'd', selectionEpoch: 0, generation: 1 })
+  expect(copy.layout.title).toMatchObject({ text: 'Fig', subtitle: { text: '​' } })
+  expect(canonical.layout.title).not.toHaveProperty('subtitle')
+  expect(exportCopy(canonical).layout.title).not.toHaveProperty('subtitle')
+  const plain = createRecipe(['a'])
+  expect(renderCopy(composeRecipe(plain, s), plain, s, { document: 'd', selectionEpoch: 0, generation: 1 }).layout).not.toHaveProperty('title')
+})

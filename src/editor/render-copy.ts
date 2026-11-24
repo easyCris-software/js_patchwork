@@ -73,6 +73,13 @@ export function renderCopy(figure: ComposeResult, recipe: Recipe, sources: Sourc
       }
     }
   }
+  // The figure subtitle is an annotation. Give Plotly's own subtitle an invisible zero-width space (Plotly treats
+  // whitespace as empty) so its "Click to enter Plot subtitle" placeholder does not duplicate it.
+  if (meta.annotations.some(o => o.kind === 'subtitle')) {
+    const title = layout.title
+    const own = typeof title === 'object' && title !== null ? (title as Record<string, unknown>) : typeof title === 'string' ? { text: title } : {}
+    layout.title = { ...own, subtitle: { text: '​' } }
+  }
   layout.uirevision = state.document
   layout.selectionrevision = `${state.document}|${state.selectionEpoch}`
   layout.editrevision = state.generation

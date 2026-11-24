@@ -196,3 +196,41 @@ export const readChildSource = (page: Page, into: string, at: number) => page.ev
 }, { into, at })
 
 export const existingPanelIds = (page: Page) => page.evaluate(() => window.__api.allPanels(window.__editor.recipe).map((p: any) => p.id) as string[])
+
+// ---- Text helper (Task 15).
+
+/**
+ * Clicks the centre of an SVG text whose content is `text`. With `panel`, an axis title of that panel's own
+ * axes wins (rightmost or leftmost by `side`); otherwise the match nearest the panel's card edge or centre.
+ */
+export async function clickText(page: Page, text: string, opts: { panel?: string; side?: 'left' | 'right' } = {}) {
+  const point = await page.evaluate(({ text, panel, side }) => {
+    const matches = Array.from(document.querySelectorAll('.jsp-plot svg text')).filter(t => t.textContent === text).map(t => {
+      const b = t.getBoundingClientRect()
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+    })
+    if (matches.length === 0) return null
+    if (!panel) return matches[0]!
+    // Axis titles: prefer the panel's own axes (Plotly classes them `<axisId>title`), leftmost or rightmost by side.
+    const meta = window.__editor.figure.layout.meta.compose.panels.find((p: { id: string }) => p.id === panel)
+    const own = Array.from(document.querySelectorAll('.jsp-plot svg text')).filter(t => t.textContent === text
+      && Object.values(meta?.axisMap ?? {}).some(out => t.classList.contains(`${out}title`))).map(t => {
+      const b = t.getBoundingClientRect()
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+    })
+    if (own.length > 0) return own.sort((a, b) => (side === 'left' ? a.x - b.x : b.x - a.x))[0]!
+    const card = document.querySelector(`.jsp-card[data-slot-id="${panel}"]`)!.getBoundingClientRect()
+    const target = { x: side === 'right' ? card.right : side === 'left' ? card.left : card.x + card.width / 2, y: card.y + card.height / 2 }
+    return matches.sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y))[0]!
+  }, { text, panel: opts.panel, side: opts.side })
+  if (!point) throw new Error(`no SVG text "${text}"`)
+  await page.mouse.click(point.x, point.y)
+  await page.waitForTimeout(150)
+}
+
+/** Waits for the editor's next render after `action`. */
+export async function afterRender(page: Page, action: () => Promise<unknown>) {
+  const renders = await page.evaluate(() => window.__renderCount)
+  await action()
+  await page.waitForFunction(n => window.__renderCount > n, renders, { timeout: 10000 })
+}

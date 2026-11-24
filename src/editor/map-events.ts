@@ -78,6 +78,11 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     if (a) { const i = Number(a[1]); annotationEdits.set(i, { ...(annotationEdits.get(i) ?? {}), [a[2]!]: value }); continue }
     const x = AXIS.exec(key)
     if (x) { const edits = axisEdits.get(x[1]!) ?? {}; edits[x[3] !== undefined ? `range[${x[3]}]` : x[2]!] = value; axisEdits.set(x[1]!, edits); continue }
+    if (key === 'title.subtitle.text') {
+      note('figure-title')
+      ops.push(r => setFigureText(r, { subtitle: typeof value === 'string' && value.trim() !== '' ? value : null }))
+      continue
+    }
     if (key === 'title.text' || (key === 'title' && typeof value === 'string')) {
       note('figure-title')
       ops.push(r => setFigureText(r, { title: typeof value === 'string' && value !== '' ? value : null }))

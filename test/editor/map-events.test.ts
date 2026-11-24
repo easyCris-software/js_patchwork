@@ -99,3 +99,9 @@ it('diffs hiddenlabels into slice visibility and maps shape and trace toggles fr
   const again = findPanel(back.apply!(shown.recipe), 'p2')
   expect(again.traces).toBeUndefined(); expect(again.shapes).toBeUndefined()
 })
+
+it("maps Plotly's own subtitle placeholder to the recipe's subtitle", () => {
+  const ctx = context(createRecipe(['a']))
+  const out = mapEvent(relayout({ 'title.subtitle.text': 'New sub' }), ctx)
+  expect(out.cause).toBe('figure-title'); expect(out.apply!(ctx.recipe).annotation).toEqual({ subtitle: 'New sub' })
+})

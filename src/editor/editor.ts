@@ -2,6 +2,7 @@ import { keyFromAxisId } from '../axes'
 import { composeRecipe } from '../recipe/compose-recipe'
 import { parseRecipe } from '../recipe/parse'
 import { resolveSource } from '../recipe/sources'
+import { addNote } from '../recipe/edits'
 import { swapNodes } from '../recipe/structure'
 import { allPanels } from '../recipe/tree'
 import type { Recipe, SourceMap } from '../recipe/types'
@@ -70,7 +71,25 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     swap: (a, b) => api.apply(r => swapNodes(r, a, b), 'swap'),
     select: (id, add) => api.select([id], { add }),
     add: (into, at) => emit('add', { into, at }),
+    text: (px, py) => addTextAt(px, py),
   })
+  /**
+   * Adds a note reading "Text" where add-text mode was clicked: a panel note in panel-local coordinates when
+   * the click is inside a panel's plotting area, else a page note in paper coordinates.
+   */
+  const addTextAt = (px: number, py: number) => {
+    const view = renderer.current
+    if (!view || disposed) return
+    const { l, t, w, h } = plotArea(plotDiv)
+    if (w <= 0 || h <= 0) return
+    const x = (px - l) / w, y = 1 - (py - t) / h
+    const meta = (view.figure.layout.meta as { compose: ComposeMeta }).compose
+    const panel = meta.panels.find(p => x >= p.rect.x0 && x <= p.rect.x1 && y >= p.rect.y0 && y <= p.rect.y1 && p.rect.x1 > p.rect.x0 && p.rect.y1 > p.rect.y0)
+    const note = panel
+      ? { text: 'Text', x: (x - panel.rect.x0) / (panel.rect.x1 - panel.rect.x0), y: (y - panel.rect.y0) / (panel.rect.y1 - panel.rect.y0) }
+      : { text: 'Text', x, y }
+    api.apply(r => addNote(r, panel ? panel.id : 'page', note).recipe, 'add-text')
+  }
   /** Drops selected panels the recipe no longer has, and announces the change. */
   const pruneSelection = () => {
     const panels = new Set(allPanels(history.current).map(p => p.id))
@@ -104,6 +123,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       annotationPosition: true,
       annotationText: true,
       axisTitleText: options.axisTitlePlaceholders ?? true,
+      titleText: true,
     },
     doubleClick: 'autosize',
     modeBarButtonsToRemove: [...((userConfig.modeBarButtonsToRemove as string[] | undefined) ?? []), 'resetScale2d'],
@@ -217,6 +237,14 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       }
       emit('selection', { ids: [...selection] })
       refreshOverlay()
+    },
+    startText() {
+      check()
+      overlayApi.setTextMode(true)
+    },
+    cancelText() {
+      check()
+      overlayApi.setTextMode(false)
     },
     setRecipe(recipe) {
       check()

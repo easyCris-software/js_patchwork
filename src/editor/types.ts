@@ -62,6 +62,10 @@ export interface Editor {
   apply(fn: (r: Recipe) => Recipe, cause?: string): void
   /** Selects panels; with `add`, toggles each in or out of the selection. Emits `selection`. */
   select(ids: string[], opts?: { add?: boolean }): void
+  /** Add-text mode: the next click adds a note reading "Text" (a panel note inside a plotting area, else a page note). */
+  startText(): void
+  /** Leaves add-text mode. */
+  cancelText(): void
   /** Opens another document: resets history, selection and transient view state. */
   setRecipe(recipe: Recipe): void
   /** Refreshes the sources without an undo step. */
