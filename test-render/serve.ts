@@ -229,8 +229,9 @@ export async function clickText(page: Page, text: string, opts: { panel?: string
 }
 
 /** Waits for the editor's next render after `action`. */
-export async function afterRender(page: Page, action: () => Promise<unknown>) {
+export async function afterRender<T>(page: Page, action: () => Promise<T>): Promise<T> {
   const renders = await page.evaluate(() => window.__renderCount)
-  await action()
+  const result = await action()
   await page.waitForFunction(n => window.__renderCount > n, renders, { timeout: 10000 })
+  return result
 }

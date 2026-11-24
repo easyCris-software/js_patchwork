@@ -74,6 +74,11 @@ export interface Editor {
   linkAxes(letter: 'x' | 'y'): CommandResult
   /** Removes the selected panels' first `letter` axes from their links. */
   unlinkAxes(letter: 'x' | 'y'): CommandResult
+  /**
+   * Exports the canonical figure (no editor chrome, placeholders or transient selections) at its size, through
+   * the host's `toImage`. Waits for a pending render; rejects with `EditorError('empty-figure')` when there are no panels.
+   */
+  exportImage(opts: { format: 'png' | 'svg' | 'jpeg' | 'webp'; scale?: number }): Promise<string>
   /** Add-text mode: the next click adds a note reading "Text" (a panel note inside a plotting area, else a page note). */
   startText(): void
   /** Leaves add-text mode. */

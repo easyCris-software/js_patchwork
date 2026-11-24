@@ -12,7 +12,7 @@ import { History } from './history'
 import { createOverlay } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
 import { liveAxisFacts, plotArea } from './plotly-facts'
-import { renderCopy } from './render-copy'
+import { exportCopy, renderCopy } from './render-copy'
 import { Renderer, type View } from './renderer'
 import { EditorError, type CommandResult, type Editor, type EditorEvents, type EditorOptions } from './types'
 
@@ -177,11 +177,14 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   let emittedGeneration = 0
   let announced = new Set<string>() // compose warnings already emitted for this document
   let renderedSize = ''
+  let renderedOwners: string | undefined
   const render = () => {
     if (disposed) return
     const started = performance.now()
     renderer.request(() => {
       const recipe = history.current, src = sources
+      const owners = revisions(recipe, src)
+      if (owners !== renderedOwners) { if (renderedOwners !== undefined) selectionEpoch++; renderedOwners = owners }
       const figure = compose(recipe, src)
       const copy = renderCopy(figure, recipe, src, { document: documentId, selectionEpoch, generation: ++renders })
       renderedSize = JSON.stringify(size())
@@ -207,8 +210,10 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   resize?.observe(plotDiv)
   render()
 
-  /** Each panel's source key and revision, to tell when a refresh invalidates point selections. */
-  const revisions = (src: SourceMap) => allPanels(history.current).map(p => `${p.id}=${p.source}@${resolveSource(src, p.source)?.revision ?? ''}`).join('|')
+  /** Each panel's source key and revision, sorted: a change invalidates point selections; a pure swap does not. */
+  function revisions(recipe: Recipe, src: SourceMap) {
+    return allPanels(recipe).map(p => `${p.id}=${p.source}@${resolveSource(src, p.source)?.revision ?? ''}`).sort().join('|')
+  }
 
   /** Runs a command against the confirmed view; a success is committed as one undo step. */
   const run = (cause: string, fn: (ctx: CommandContext) => CommandOutcome): CommandResult => {
@@ -255,6 +260,16 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       emit('selection', { ids: [...selection] })
       refreshOverlay()
     },
+    async exportImage({ format, scale }) {
+      check()
+      await renderer.settled()
+      check()
+      const figure = api.figure
+      const meta = (figure.layout.meta as { compose: ComposeMeta }).compose
+      if (meta.panels.length === 0) throw new EditorError('empty-figure', 'There are no panels to export.')
+      const { width, height } = figure.layout as { width?: number; height?: number }
+      return plotly.toImage(exportCopy(figure), { format, ...(width !== undefined && { width }), ...(height !== undefined && { height }), ...(scale !== undefined && { scale }) })
+    },
     startText() {
       check()
       overlayApi.setTextMode(true)
@@ -276,7 +291,6 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     },
     setSources(next) {
       check()
-      if (revisions(next) !== revisions(sources)) selectionEpoch++
       sources = next
       render()
     },

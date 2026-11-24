@@ -24,6 +24,7 @@ export class Renderer {
   private waiters: Array<{ resolve(view: View): void; reject(error: unknown): void }> = []
   private running = false
   private disposed = false
+  private idle: Array<() => void> = []
 
   constructor(private readonly plotly: PlotlyLike, private readonly gd: HTMLElement) {}
 
@@ -67,11 +68,18 @@ export class Renderer {
       waiters = []
     }
     this.running = false
+    for (const done of this.idle.splice(0)) done()
+  }
+
+  /** Resolves once no render is running or waiting. */
+  settled(): Promise<void> {
+    return this.running ? new Promise(done => this.idle.push(done)) : Promise.resolve()
   }
 
   dispose() {
     this.disposed = true
     this.latest = undefined
     this.waiters = []
+    for (const done of this.idle.splice(0)) done()
   }
 }

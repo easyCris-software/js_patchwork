@@ -75,19 +75,47 @@
       }
 
       const element = document.getElementById('editor')
-      const editor = createEditor(element, { plotly, recipe, sources: frozen })
-      window.__editor = editor
+      const ed = () => window.__editor
+      const plot = () => element.querySelector('.jsp-plot')
+      window.__renderCount = 0
+      /** Opens an editor on #editor and wires the demo's render hooks to it. */
+      window.__open = (recipe, sourceMap) => {
+        const editor = createEditor(element, { plotly, recipe, sources: sourceMap })
+        window.__editor = editor
+        editor.on('render', () => {
+          window.__renderCount++
+          window.__lastRender = { width: editor.figure.layout.width }
+          window.__ready = true
+        })
+        return editor
+      }
+      window.__open(recipe, frozen)
+
       const toolbar = document.getElementById('toolbar')
       const button = (label, action) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click', action); toolbar.append(b); return b }
-      button('Add text', () => editor.startText())
       const report = result => { if (!result.ok) console.warn(result.reason) }
-      button('Match appearance', () => report(editor.matchAppearance()))
-      button('Equal widths', () => report(editor.equalSizes('width')))
-      button('Make uniform', () => report(editor.makeUniform()))
-      button('Copy x range', () => report(editor.copyRange('x')))
-      button('Link x', () => report(editor.linkAxes('x')))
-      button('Unlink x', () => report(editor.unlinkAxes('x')))
-      const plot = () => element.querySelector('.jsp-plot')
+      button('Undo', () => ed().undo())
+      button('Redo', () => ed().redo())
+      button('Add text', () => ed().startText())
+      button('Match appearance', () => report(ed().matchAppearance()))
+      button('Equal widths', () => report(ed().equalSizes('width')))
+      button('Make uniform', () => report(ed().makeUniform()))
+      button('Copy x range', () => report(ed().copyRange('x')))
+      button('Link x', () => report(ed().linkAxes('x')))
+      button('Unlink x', () => report(ed().unlinkAxes('x')))
+      button('Save', () => { window.__saved = JSON.stringify(ed().recipe) })
+      button('Reopen', () => {
+        if (!window.__saved) return
+        ed().destroy()
+        window.__open(api.parseRecipe(JSON.parse(window.__saved)), frozen)
+      })
+      button('Export SVG', async () => {
+        const url = await ed().exportImage({ format: 'svg' })
+        const link = document.createElement('a')
+        link.href = url
+        link.download = 'figure.svg'
+        link.click()
+      })
 
       if (params.get('delay') === '1') {
         window.__armNextRender = () => {
@@ -100,40 +128,33 @@
         }
       }
       window.__tagOwner = text => {
-        const figure = editor.figure
+        const figure = ed().figure
         const owners = figure.layout.meta.compose.annotations
         const i = owners.findIndex((o, k) => o.kind === 'tag' && figure.layout.annotations[k].text === text)
         return i < 0 ? undefined : owners[i].panel
       }
       window.__nextConfirmedRenderFor = source => new Promise(resolve => {
-        const off = editor.on('render', () => {
-          const panels = editor.figure.layout.meta.compose.panels
-          const byId = new Map(api.allPanels(editor.recipe).map(p => [p.id, p.source]))
+        const off = ed().on('render', () => {
+          const panels = ed().figure.layout.meta.compose.panels
+          const byId = new Map(api.allPanels(ed().recipe).map(p => [p.id, p.source]))
           if (panels.length > 0 && panels.every(p => byId.get(p.id) === source)) { off(); resolve() }
         })
       })
       window.__currentViewSnapshot = () => {
-        const figure = editor.figure, gd = plot()
+        const figure = ed().figure, gd = plot()
         const owner = figure.layout.meta.compose.panels.find(p => Object.values(p.axisMap).includes('x'))
-        const first = api.allPanels(editor.recipe)[0]
+        const first = api.allPanels(ed().recipe)[0]
         return {
-          sourceKeys: api.allPanels(editor.recipe).map(p => p.source),
+          sourceKeys: api.allPanels(ed().recipe).map(p => p.source),
           canonicalNames: figure.data.map(t => t.name),
           liveNames: gd.data.map(t => t.name),
-          xOwnerSource: owner ? api.findPanel(editor.recipe, owner.id).source : '',
+          xOwnerSource: owner ? api.findPanel(ed().recipe, owner.id).source : '',
           liveTitle: gd._fullLayout.xaxis?.title?.text ?? '',
           savedAxisTitle: first?.axes?.x?.title,
-          canUndo: editor.canUndo,
+          canUndo: ed().canUndo,
         }
       }
       window.__renderedTraceColorsByUid = () => Object.fromEntries(plot()._fullData.map(t => [t.uid, t.marker?.color ?? t.line?.color]))
-
-      window.__renderCount = 0
-      editor.on('render', () => {
-        window.__renderCount++
-        window.__lastRender = { width: editor.figure.layout.width }
-        window.__ready = true
-      })
     } catch (error) {
       window.__editorError = String(error?.stack || error)
     }
