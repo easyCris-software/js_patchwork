@@ -144,10 +144,11 @@ describe('unsupported trace types and features', () => {
     refuses(fig({}, { updatemenus: [{ buttons: [] }] }), 'unsupported-feature')
     refuses(fig({}, { sliders: [{ steps: [] }] }), 'unsupported-feature')
   })
-  it('refuses a default heatmap colour bar and allows it hidden', () => {
-    refuses({ data: [{ type: 'heatmap', z: [[1]] }] }, 'unsupported-feature')
-    refuses(fig({ marker: { showscale: true } }), 'unsupported-feature')
+  it('composes visible colour bars (guides plan, Task 3) and refuses container-referenced ones', () => {
+    expect(() => remapPanel({ data: [{ type: 'heatmap', z: [[1]] }] }, cell, used(), 'p2')).not.toThrow()
+    expect(() => remapPanel(fig({ marker: { showscale: true } }), cell, used(), 'p2')).not.toThrow()
     expect(() => remapPanel({ data: [{ type: 'heatmap', z: [[1]], showscale: false }] }, cell, used(), 'p2')).not.toThrow()
+    refuses({ data: [{ type: 'heatmap', z: [[1]], colorbar: { xref: 'container' } }] }, 'unsupported-feature')
   })
   it('refuses paper-referenced paths and pixel-sized shapes anchored in paper space', () => {
     refuses(fig({}, { shapes: [{ type: 'path', xref: 'paper', yref: 'y', path: 'M 0 0 L 1 1' }] }), 'unsupported-feature')

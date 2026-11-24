@@ -1,5 +1,6 @@
 import { AxisAllocator, axisIdFromKey, keyFromAxisId, parseAxisRef } from './axes'
 import { ComposeError, type ComposeErrorCode } from './errors'
+import { barOf, visibleColourBars } from './guides'
 import { groupId } from './legend'
 import type { AnnotationOwner, ComposeWarning, Figure, Layout, Rect, Trace } from './types'
 
@@ -12,8 +13,6 @@ export const CARTESIAN_TRACE_TYPES: readonly string[] = [
 export const DOMAIN_TRACE_TYPES: readonly string[] = [
   'pie', 'sunburst', 'treemap', 'icicle', 'funnelarea', 'sankey', 'parcoords', 'parcats', 'table', 'indicator',
 ]
-/** Types whose colour bar is visible unless `showscale: false`. */
-const COLOUR_BAR_BY_DEFAULT = new Set(['heatmap', 'contour', 'histogram2d', 'histogram2dcontour'])
 
 export interface RemappedPanel {
   id: string
@@ -340,9 +339,11 @@ function validate(
       fail('unsupported-feature', `data[${i}].legend`, 'secondary legends are not supported')
     }
     if (nonEmpty(trace.transforms)) fail('unsupported-feature', `data[${i}].transforms`, 'transforms are not supported')
-    const showscale = trace.showscale ?? COLOUR_BAR_BY_DEFAULT.has(type)
-    if (showscale === true || marker.showscale === true || line.showscale === true) {
-      fail('unsupported-feature', `data[${i}].showscale`, 'visible colour bars are not supported; set showscale: false')
+    for (const host of visibleColourBars(trace)) {
+      const bar = barOf(trace, host)
+      if (bar?.xref === 'container' || bar?.yref === 'container') {
+        fail('unsupported-feature', `data[${i}].${host === '' ? '' : `${host}.`}colorbar`, 'colour bars positioned against the container are not supported')
+      }
     }
   })
   // A range slider is sized from the whole figure and drawn under its panel, over the next row.

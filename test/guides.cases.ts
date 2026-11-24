@@ -1,0 +1,58 @@
+// The colour-bar truth table (guides plan, Design): which traces Plotly actually draws a colour bar for, and
+// from which container. Measured by rendering on plotly.js 2.35.2 and 4.3.0 (2026-11-24); test-render/guides
+// re-checks every row against the drawn `g.colorbar` count on both bundles.
+import type { BarHost } from '../src/guides'
+import type { Trace } from '../src/types'
+
+const n = [1, 2, 3, 4]
+const z = [[1, 2], [3, 4]]
+const tree = { labels: ['r', 'a', 'b', 'c'], parents: ['', 'r', 'r', 'r'], values: [0, 1, 2, 3] }
+const points = (count: number) => Array.from({ length: count }, (_, i) => i)
+const noMode = (count: number): Trace => ({ type: 'scatter', x: points(count), y: points(count), marker: { color: points(count), colorbar: {} } })
+
+/**
+ * `plotlyLogs`: Plotly itself logs `<rect> attribute height: Expected length, "NaN"` while drawing this
+ * degenerate bar (measured 2026-11-24: the scalar-colour case on both bundles, the histogram case on 2.35.2).
+ * The bar is still drawn; the render test tolerates console errors from these cases only.
+ */
+export const TRUTH_TABLE: ReadonlyArray<{ name: string; trace: Trace; hosts: BarHost[]; plotlyLogs?: true }> = [
+  { name: 'heatmap default', trace: { type: 'heatmap', z }, hosts: [''] },
+  { name: 'heatmap legendonly', trace: { type: 'heatmap', z, visible: 'legendonly' }, hosts: [] },
+  { name: 'heatmap visible:false', trace: { type: 'heatmap', z, visible: false }, hosts: [] },
+  { name: 'heatmap showscale:false', trace: { type: 'heatmap', z, showscale: false }, hosts: [] },
+  { name: 'contour default', trace: { type: 'contour', z }, hosts: [''] },
+  { name: 'contour coloring:none', trace: { type: 'contour', z, contours: { coloring: 'none' } }, hosts: [] },
+  { name: 'contour coloring:lines', trace: { type: 'contour', z, contours: { coloring: 'lines' } }, hosts: [''] },
+  { name: 'histogram2d default', trace: { type: 'histogram2d', x: n, y: n }, hosts: [''] },
+  { name: 'histogram2dcontour default', trace: { type: 'histogram2dcontour', x: n, y: n }, hosts: [''] },
+  { name: 'histogram2dcontour coloring:none', trace: { type: 'histogram2dcontour', x: n, y: n, contours: { coloring: 'none' } }, hosts: [] },
+  { name: 'scatter markers + colorbar{}', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { color: n, colorbar: {} } }, hosts: ['marker'] },
+  { name: 'scatter lines + marker colorbar{}', trace: { type: 'scatter', mode: 'lines', x: n, y: n, marker: { color: n, colorbar: {} } }, hosts: [] },
+  { name: 'scatter lines+markers + colorbar{}', trace: { type: 'scatter', mode: 'lines+markers', x: n, y: n, marker: { color: n, colorbar: {} } }, hosts: ['marker'] },
+  { name: 'scatter text + colorbar{}', trace: { type: 'scatter', mode: 'text', text: 'a', x: n, y: n, marker: { color: n, colorbar: {} } }, hosts: [] },
+  { name: 'scatter none + colorbar{}', trace: { type: 'scatter', mode: 'none', x: n, y: n, marker: { color: n, colorbar: {} } }, hosts: [] },
+  { name: 'scatter no mode, 19 points', trace: noMode(19), hosts: ['marker'] },
+  { name: 'scatter no mode, 20 points', trace: noMode(20), hosts: [] },
+  { name: 'scatter no mode, 50 points', trace: noMode(50), hosts: [] },
+  { name: 'scatter markers showscale:true', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { color: n, showscale: true } }, hosts: ['marker'] },
+  { name: 'scatter markers showscale:true, no colours', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { showscale: true } }, hosts: ['marker'] },
+  { name: 'scatter markers numeric only', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { color: n } }, hosts: [] },
+  { name: 'scatter markers color:red + colorbar{}', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { color: 'red', colorbar: {} } }, hosts: ['marker'], plotlyLogs: true },
+  { name: 'scatter markers colorbar{} + showscale:false', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { color: n, colorbar: {}, showscale: false } }, hosts: [] },
+  { name: 'scatter legendonly + colorbar{}', trace: { type: 'scatter', mode: 'markers', x: n, y: n, visible: 'legendonly', marker: { color: n, colorbar: {} } }, hosts: [] },
+  { name: 'scatter opacity:0 helper (ggplotly)', trace: { type: 'scatter', mode: 'markers', x: [1], y: [1], opacity: 0, marker: { color: [0, 1], colorscale: 'Viridis', colorbar: {} } }, hosts: ['marker'] },
+  { name: 'scattergl markers + colorbar{}', trace: { type: 'scattergl', mode: 'markers', x: n, y: n, marker: { color: n, colorbar: {} } }, hosts: ['marker'] },
+  { name: 'bar marker + colorbar{}', trace: { type: 'bar', x: n, y: n, marker: { color: n, colorbar: {} } }, hosts: ['marker'] },
+  { name: 'histogram marker + colorbar{}', trace: { type: 'histogram', x: n, marker: { color: n, colorbar: {} } }, hosts: ['marker'], plotlyLogs: true },
+  { name: 'funnel marker + colorbar{}', trace: { type: 'funnel', x: n, y: ['a', 'b', 'c', 'd'], marker: { color: n, colorbar: {} } }, hosts: [] },
+  { name: 'treemap colors + colorscale', trace: { type: 'treemap', ...tree, marker: { colors: n, colorscale: 'Viridis' } }, hosts: [] },
+  { name: 'treemap colors + colorbar{}', trace: { type: 'treemap', ...tree, marker: { colors: n, colorbar: {} } }, hosts: ['marker'] },
+  { name: 'treemap colors + showscale:true', trace: { type: 'treemap', ...tree, marker: { colors: n, showscale: true } }, hosts: ['marker'] },
+  { name: 'sunburst colors + colorbar{}', trace: { type: 'sunburst', ...tree, marker: { colors: n, colorbar: {} } }, hosts: ['marker'] },
+  { name: 'icicle colors + showscale:true', trace: { type: 'icicle', ...tree, marker: { colors: n, showscale: true } }, hosts: ['marker'] },
+  { name: 'parcoords line showscale:true', trace: { type: 'parcoords', dimensions: [{ values: n }, { values: n }], line: { color: n, showscale: true } }, hosts: ['line'] },
+  { name: 'parcoords line colorbar{}', trace: { type: 'parcoords', dimensions: [{ values: n }, { values: n }], line: { color: n, colorbar: {} } }, hosts: ['line'] },
+  { name: 'parcats line showscale:true', trace: { type: 'parcats', dimensions: [{ values: ['a', 'b', 'a', 'b'] }, { values: ['c', 'd', 'd', 'c'] }], line: { color: n, showscale: true } }, hosts: ['line'] },
+  { name: 'box', trace: { type: 'box', y: n }, hosts: [] },
+  { name: 'pie', trace: { type: 'pie', values: n }, hosts: [] },
+]
