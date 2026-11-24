@@ -55,7 +55,7 @@ window.__e2e = {
 
 async function install(page: Page) {
   await page.addScriptTag({ content: HELPERS })
-  await page.evaluate(wait => { (window as any).__e2e.wait = wait }, headed ? 250 : 0)
+  await page.evaluate(wait => { (window as any).__e2e.wait = wait }, headed ? 400 : 0)
 }
 const near = (a: number, b: number, tolerance = 1) => expect(Math.abs(a - b), `${a} vs ${b}`).toBeLessThanOrEqual(tolerance)
 const right = (b: Box) => b.left + b.width

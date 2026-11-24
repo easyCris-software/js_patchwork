@@ -13,9 +13,14 @@ export const COVERED = resolve(ARTIFACTS, 'covered.json')
 export const headed = process.env.E2E_HEADLESS !== '1'
 const VIEWPORT = { width: 1000, height: 800 }
 
-/** A Chromium for the walkthroughs: headed unless `E2E_HEADLESS === '1'`. */
-export function launch(): Promise<Browser> {
-  return chromium.launch({ headless: !headed })
+/** Headed runs use slowMo 100 ms so the recorded walkthroughs can be followed; `slowMo: 0` is for timed trials. */
+export function launchOptions(opts: { headed: boolean; slowMo?: number }): { headless: boolean; slowMo: number } {
+  return { headless: !opts.headed, slowMo: opts.slowMo ?? (opts.headed ? 100 : 0) }
+}
+
+/** A Chromium for the walkthroughs: headed with slowMo 100 ms unless `E2E_HEADLESS === '1'`. Timed trials pass `{ slowMo: 0 }`. */
+export function launch(opts: { slowMo?: number } = {}): Promise<Browser> {
+  return chromium.launch(launchOptions({ headed, ...opts }))
 }
 
 const state = { base: '', browser: undefined as Browser | undefined, close: undefined as (() => Promise<void>) | undefined }
