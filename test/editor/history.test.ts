@@ -22,3 +22,12 @@ it('clears redo on a new edit, merges range edits within 1 s, and keeps at most 
   let steps = 0; while (h.undo()) steps++; expect(steps).toBe(3)
 })
 
+it('M6 fix: hands out one stable recipe after undoing past an allocated id, so reads compare equal by identity', () => {
+  const h = new History(createRecipe(['a', 'b']))
+  h.push(addPanel(h.current, 'c').recipe, 'add')
+  h.undo()
+  expect(h.current).toBe(h.current)
+  expect(h.current.nextId).toBe(5)
+  h.redo(); h.undo()
+  expect(h.current).toBe(h.current)
+})

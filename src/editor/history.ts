@@ -20,11 +20,16 @@ export class History {
     this.highWater = initial.nextId
   }
 
-  private out(recipe: Recipe): Recipe {
-    return recipe.nextId >= this.highWater ? recipe : { ...recipe, nextId: this.highWater }
+  /**
+   * Raises the current entry's `nextId` to the high-water mark once, in place, so `current` is one stable
+   * object until the next edit, undo or redo (the editor compares the rendered recipe by identity).
+   */
+  private settle(): void {
+    const entry = this.entries[this.index]!
+    if (entry.recipe.nextId < this.highWater) this.entries[this.index] = { ...entry, recipe: { ...entry.recipe, nextId: this.highWater } }
   }
 
-  get current(): Recipe { return this.out(this.entries[this.index]!.recipe) }
+  get current(): Recipe { return this.entries[this.index]!.recipe }
   get canUndo(): boolean { return this.index > 0 }
   get canRedo(): boolean { return this.index < this.entries.length - 1 }
 
@@ -42,6 +47,7 @@ export class History {
       const excess = this.entries.length - 1 - this.limit
       if (excess > 0) { this.entries.splice(0, excess); this.index -= excess }
     }
+    this.settle()
     return this.current
   }
 
@@ -49,6 +55,7 @@ export class History {
     if (!this.canUndo) return undefined
     this.index--
     this.forgetCoalescing()
+    this.settle()
     return this.current
   }
 
@@ -56,6 +63,7 @@ export class History {
     if (!this.canRedo) return undefined
     this.index++
     this.forgetCoalescing()
+    this.settle()
     return this.current
   }
 
