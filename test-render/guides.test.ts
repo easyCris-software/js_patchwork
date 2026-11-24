@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { visibleColourBars } from '../src/guides'
-import { compose, plot, type Figure } from '../src/index'
+import { makePlots } from '../bench/plots'
+import { compose, plot, row, type Figure } from '../src/index'
 import { TRUTH_TABLE } from '../test/guides.cases'
 import { openPage, served, useBrowser } from './serve'
 
@@ -61,3 +62,74 @@ describe.each(['plotly2', 'plotly4'])('colour bars with %s', bundle => {
 
 /** R plotly 4.12.1's ggplotly(p3_bar), written by bench/r/ggplotly-fixture.R. */
 const GGPLOTLY = JSON.parse(readFileSync(resolve(import.meta.dirname, '../test/fixtures/ggplotly-p3-bar.json'), 'utf8')) as Figure
+
+// ---- Task 5: room for bars, rendered.
+
+type Box = { x0: number; x1: number; y0: number; y1: number }
+const MTCARS = {
+  mpg: [21, 22.8, 21.4, 18.7, 18.1, 14.3, 24.4, 22.8, 19.2, 17.8], cyl: [6, 4, 6, 8, 6, 8, 4, 4, 6, 6],
+  disp: [160, 108, 258, 360, 225, 360, 146.7, 140.8, 167.6, 167.6], hp: [110, 93, 110, 175, 105, 245, 62, 95, 123, 123],
+  wt: [2.62, 2.32, 3.215, 3.44, 3.46, 3.57, 3.19, 3.15, 3.44, 3.44], gear: [4, 4, 3, 3, 3, 3, 4, 4, 4, 4],
+}
+const PLOTS = makePlots(MTCARS)
+/** p1 with a two-entry legend at Plotly's default place, which widens the right margin. */
+const P1_LEGEND: Figure = {
+  data: [{ ...PLOTS.p1.data[0]!, name: 'first entry', showlegend: true }, { ...PLOTS.p1.data[0]!, name: 'second entry', showlegend: true }],
+  layout: { ...PLOTS.p1.layout, showlegend: true },
+}
+
+/** Renders a composed figure at 960 × 640 and measures, in px, each panel's plotting area and cell, its y tick labels and every drawn bar. */
+async function measure(page: import('playwright-core').Page, figure: { data: unknown[]; layout: Record<string, unknown> }) {
+  return page.evaluate(async f => {
+    const gd = document.getElementById('chart') as any
+    gd.style.width = '960px'; gd.style.height = '640px'
+    await (window as any).Plotly.newPlot(gd, f.data, { ...f.layout, width: 960, height: 640 })
+    const fl = gd._fullLayout, size = fl._size, svg = gd.querySelector('.main-svg').getBoundingClientRect()
+    const box = (r: DOMRect) => ({ x0: r.left - svg.left, x1: r.right - svg.left, y0: r.top - svg.top, y1: r.bottom - svg.top })
+    const px = (c: { x0: number; x1: number; y0: number; y1: number }) => ({ x0: size.l + c.x0 * size.w, x1: size.l + c.x1 * size.w, y0: size.t + (1 - c.y1) * size.h, y1: size.t + (1 - c.y0) * size.h })
+    const panels = (f.layout.meta as any).compose.panels.map((p: any) => {
+      const xa = fl[p.axes.x[0].replace(/^x/, 'xaxis')], ya = fl[p.axes.y[0].replace(/^y/, 'yaxis')]
+      const ticks = Array.from(gd.querySelectorAll(`.yaxislayer-above .${ya._id}tick text`)).map(t => box((t as Element).getBoundingClientRect()))
+      return { id: p.id, plot: { x0: xa._offset, x1: xa._offset + xa._length, y0: ya._offset, y1: ya._offset + ya._length }, cell: px(p.cell ?? p.rect), ticksLeft: Math.min(...ticks.map(t => t.x0)) }
+    })
+    const groups = Array.from(gd.querySelectorAll('.infolayer g.colorbar')) as Element[]
+    const bars = groups.map(g => box(g.getBoundingClientRect()))
+    const fills = groups.map(g => box((g.querySelector('.cbfills') ?? g).getBoundingClientRect()))
+    return { panels, bars, fills, marginR: size.r }
+  }, figure as any) as Promise<{ panels: Array<{ id: string; plot: Box; cell: Box; ticksLeft: number }>; bars: Box[]; fills: Box[]; marginR: number }>
+}
+
+describe.each(['plotly2', 'plotly4'])('bar room with %s', bundle => {
+  const open = (check: (page: import('playwright-core').Page) => Promise<void>) =>
+    openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, check)
+
+  it('keeps equal plotting areas when one panel has a bar, with the bar clear of the neighbour', () => open(async page => {
+    const m = await measure(page, compose(row(plot(PLOTS.p3_bar), plot(PLOTS.p1)), { width: 960, height: 640 }))
+    const [p3, p1] = m.panels
+    expect(Math.abs((p3!.plot.x1 - p3!.plot.x0) - (p1!.plot.x1 - p1!.plot.x0))).toBeLessThanOrEqual(2) // R: 392 and 393 px
+    expect(m.bars).toHaveLength(1)
+    expect(m.bars[0]!.x0).toBeGreaterThanOrEqual(p3!.cell.x0 - 1)
+    expect(m.bars[0]!.x1).toBeLessThanOrEqual(p3!.cell.x1 + 1)
+    expect(m.bars[0]!.x1).toBeLessThan(p1!.ticksLeft)
+    expect(m.marginR).toBe(20) // the bar sits inside the plot area: no auto-margin
+  }))
+
+  it('clears the neighbour tick labels with a visible legend at default margins', () => open(async page => {
+    const m = await measure(page, compose(row(plot(PLOTS.p3_bar), plot(P1_LEGEND))))
+    const [p3, p1] = m.panels
+    expect(m.marginR).toBeGreaterThan(20) // the legend widened the right margin
+    expect(m.bars[0]!.x1).toBeLessThanOrEqual(p3!.cell.x1 + 1)
+    expect(m.bars[0]!.x1).toBeLessThan(p1!.ticksLeft)
+  }))
+
+  it.each([['first', 0], ['second', 1]] as const)('places the ggplotly bar inside its own panel cell (fixture %s)', (_, at) => open(async page => {
+    const kids = at === 0 ? [plot(GGPLOTLY), plot(PLOTS.p1)] : [plot(PLOTS.p1), plot(GGPLOTLY)]
+    const m = await measure(page, compose(row(...kids), { width: 960, height: 640 }))
+    const own = m.panels[at]!, other = m.panels[1 - at]!
+    expect(m.bars).toHaveLength(1)
+    expect(m.bars[0]!.x0).toBeGreaterThanOrEqual(own.cell.x0 - 1)
+    expect(m.bars[0]!.x1).toBeLessThanOrEqual(own.cell.x1 + 1)
+    expect(m.fills[0]!.x0).toBeGreaterThan(own.plot.x1) // the bar itself starts after the plotting area
+    if (at === 0) expect(m.bars[0]!.x1).toBeLessThan(other.ticksLeft)
+  }))
+})

@@ -28,32 +28,56 @@ export function resolveGap(
   }
 }
 
+/** Fixed guide space per track, in paper units: after each column's plotting areas (`cols`), under each row's (`rows`). */
+export interface TrackStrips { cols: readonly number[]; rows: readonly number[] }
+
 /** The paper-space rectangle of `area` inside `container`; `gap` is in paper units. */
 export function areaRect(
   area: Area,
   tracks: { widths: number[]; heights: number[] },
   container: Rect,
   gap: { x: number; y: number },
+  strips?: TrackStrips,
 ): Rect {
-  const [x0, x1] = span(tracks.widths, area.l, area.r, container.x1 - container.x0, gap.x)
-  const [top, bottom] = span(tracks.heights, area.t, area.b, container.y1 - container.y0, gap.y)
-  return { x0: container.x0 + x0, x1: container.x0 + x1, y0: container.y1 - bottom, y1: container.y1 - top }
+  return areaRects(area, tracks, container, gap, strips).rect
 }
 
-/** Offsets [start, end] of tracks first..last (1-based) along one axis. */
-function span(weights: number[], first: number, last: number, size: number, gap: number): [number, number] {
-  const usable = size - gap * (weights.length - 1)
+/**
+ * The plotting area of `area` (`rect`) and its cell (`cell`: the plotting area plus the strips of its last column
+ * and last row). Strips are fixed space taken before the weights are shared out, as patchwork sets guide space
+ * aside, so the weights keep sizing the plotting areas. Without strips, `cell` equals `rect`.
+ */
+export function areaRects(
+  area: Area,
+  tracks: { widths: number[]; heights: number[] },
+  container: Rect,
+  gap: { x: number; y: number },
+  strips?: TrackStrips,
+): { rect: Rect; cell: Rect } {
+  const [x0, x1, cx1] = span(tracks.widths, area.l, area.r, container.x1 - container.x0, gap.x, strips?.cols)
+  const [top, bottom, cellBottom] = span(tracks.heights, area.t, area.b, container.y1 - container.y0, gap.y, strips?.rows)
+  const rect = { x0: container.x0 + x0, x1: container.x0 + x1, y0: container.y1 - bottom, y1: container.y1 - top }
+  return { rect, cell: { x0: rect.x0, x1: container.x0 + cx1, y0: container.y1 - cellBottom, y1: rect.y1 } }
+}
+
+/** Offsets [start, plotting end, cell end] of tracks first..last (1-based) along one axis. */
+function span(weights: number[], first: number, last: number, size: number, gap: number, strips?: readonly number[]): [number, number, number] {
+  const strip = (k: number) => strips?.[k] ?? 0
+  const sum = (values: number[]) => values.reduce((total, v) => total + v, 0)
+  const usable = size - gap * (weights.length - 1) - sum(weights.map((_, k) => strip(k)))
   if (usable <= 0) {
     throw new ComposeError('invalid-size', `Gaps of ${gap} leave no room for ${weights.length} tracks.`)
   }
-  const total = weights.reduce((sum, w) => sum + w, 0)
+  const total = sum(weights)
   if (total === Infinity) {
     // Ratios survive a common scaling even when the original total overflows.
     const max = weights.reduce((largest, w) => Math.max(largest, w), 0)
-    return span(weights.map(w => w / max), first, last, size, gap)
+    return span(weights.map(w => w / max), first, last, size, gap, strips)
   }
-  const before = weights.slice(0, first - 1).reduce((sum, w) => sum + w, 0)
-  const inside = weights.slice(first - 1, last).reduce((sum, w) => sum + w, 0)
-  const start = (before / total) * usable + gap * (first - 1)
-  return [start, start + (inside / total) * usable + gap * (last - first)]
+  const share = (k: number) => (weights[k]! / total) * usable
+  let start = gap * (first - 1)
+  for (let k = 0; k < first - 1; k++) start += share(k) + strip(k)
+  let end = start + gap * (last - first)
+  for (let k = first - 1; k < last; k++) end += share(k) + (k < last - 1 ? strip(k) : 0)
+  return [start, end, end + strip(last - 1)]
 }

@@ -1,6 +1,7 @@
 import { AxisAllocator } from './axes'
 import { ComposeError } from './errors'
-import { areaRect, FULL_RECT, resolveGap } from './geometry'
+import { areaRects, FULL_RECT, resolveGap } from './geometry'
+import { barOf, guideStrip, isSourcePositioned, legendAllowance, visibleColourBars, type GuideFrame } from './guides'
 import { collectLegends, effectiveGuides, isCollectedGroup, namespaceLegendGroup } from './legend'
 import { mergeFigureSettings } from './merge'
 import { declaredAreas, placeChildren, trackSizes, type Placement } from './placement'
@@ -18,7 +19,8 @@ const TITLE_BAND = 30, SUBTITLE_BAND = 20, CAPTION_BAND = 30
 /** Plotly's default annotation font size, and the subtitle's lift above the plot area. */
 const DEFAULT_TITLE_SIZE = 12, SUBTITLE_SHIFT = 24
 
-interface Placed { node: PanelNode; occurrence: number; rect: Rect; mode: GuidesMode; scope: number | undefined }
+/** A placed panel: its plotting area (`rect`), its cell (`rect` plus its strips) and the frame its bars use. */
+interface Placed { node: PanelNode; occurrence: number; rect: Rect; cell: Rect; frame: GuideFrame; mode: GuidesMode; scope: number | undefined }
 /** A slot as the walk finds it; a panel slot's id is filled in once every panel id is known. */
 type PendingSlot = SlotMeta & { placed?: number }
 
@@ -39,6 +41,37 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const warnings: ComposeWarning[] = []
   const requestedGap = { x: options.gap?.x ?? DEFAULT_GAP.x, y: options.gap?.y ?? DEFAULT_GAP.y }
   const explicitGap = { x: options.gap?.x !== undefined, y: options.gap?.y !== undefined }
+
+  // Colour-bar strips (guides plan, Task 5): pixels become paper units of the plot area, which is what paper
+  // coordinates measure. A legend at Plotly's default place takes its width from the plot area, so it is
+  // allowed for first. The top margin's panel-title room is not known yet and is left out of the estimate.
+  const margin0 = (side: 't' | 'r' | 'b' | 'l') => {
+    const value = options.margin?.[side]
+    return value !== undefined && Number.isFinite(value) && value >= 0 ? value : DEFAULT_MARGIN[side]
+  }
+  const note0 = top.annotation ?? {}
+  const figuresIn = (node: CompositionNode): Figure[] =>
+    node.children.flatMap(raw => { const c = toNode(raw); return c.kind === 'panel' ? [c.figure] : c.kind === 'composition' ? figuresIn(c) : [] })
+  const plotPx = {
+    width: Math.max(1, (options.width ?? 700) - margin0('l') - margin0('r') - legendAllowance(figuresIn(top))),
+    height: Math.max(1, (options.height ?? 450) - margin0('t') - margin0('b')
+      - (note0.title !== undefined ? TITLE_BAND : 0) - (note0.subtitle !== undefined ? SUBTITLE_BAND : 0) - (note0.caption !== undefined ? CAPTION_BAND : 0)),
+  }
+  const strips = new Map<Figure, { r: number; b: number }>()
+  /** A panel's strips in paper units: right for its vertical bars, bottom for horizontal ones. Floating bars take none. */
+  const stripOf = (figure: Figure) => {
+    let s = strips.get(figure)
+    if (s === undefined) {
+      const bars = figure.data.flatMap(t => visibleColourBars(t).map(host => barOf(t, host) ?? {})).filter(bar => !isSourcePositioned(bar))
+      s = {
+        r: guideStrip(bars.filter(b => b.orientation !== 'h'), 'v', plotPx) / plotPx.width,
+        b: guideStrip(bars.filter(b => b.orientation === 'h'), 'h', plotPx) / plotPx.height,
+      }
+      strips.set(figure, s)
+    }
+    return s
+  }
+  const crowded: Array<{ warning: ComposeWarning; placedIndexes: number[] }> = []
 
   // Lay out the tree: each placed panel occurrence gets a cell, a guides mode and a collection scope.
   const placed: Placed[] = []
@@ -64,6 +97,32 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     const warning: ComposeWarning = { code: 'dropped-panels', message: `${placement.dropped} child(ren) had no design area and were dropped.`, panels: [] }
     if (placement.dropped > 0) warnings.push(warning)
     const addTarget = (at: number) => (parent === null ? {} : { addTarget: { into: parent, at } })
+
+    // Track strips: a column takes the widest right strip among the direct panel children ending in it, a row the
+    // tallest bottom strip. Nested groups keep their strips inside their own tracks. Strips may take at most 35%.
+    const cols = new Array<number>(placement.ncol).fill(0), rows = new Array<number>(placement.nrow).fill(0)
+    const withBars = new Set<number>()
+    node.children.forEach((raw, i) => {
+      const child = toNode(raw), area = placement.areas[i]
+      if (area === undefined || child.kind !== 'panel') return
+      const s = stripOf(child.figure)
+      if (s.r > 0 || s.b > 0) withBars.add(i)
+      cols[area.r - 1] = Math.max(cols[area.r - 1]!, s.r)
+      rows[area.b - 1] = Math.max(rows[area.b - 1]!, s.b)
+    })
+    const cap = (values: number[], size: number) => {
+      const total = values.reduce((sum, v) => sum + v, 0)
+      if (total <= 0.35 * size) return false
+      values.forEach((v, k) => { values[k] = v * (0.35 * size) / total })
+      return true
+    }
+    const capX = cap(cols, container.x1 - container.x0), capY = cap(rows, container.y1 - container.y0)
+    const crowd = capX || capY
+      ? { warning: { code: 'guides-crowded' as const, message: 'Colour bars need more room than 35% of their composition; their strips were narrowed and may overlap.', panels: [] as string[] }, placedIndexes: [] as number[] }
+      : undefined
+    if (crowd) { warnings.push(crowd.warning); crowded.push(crowd) }
+    const trackStrips = { cols, rows }
+
     node.children.forEach((raw, i) => {
       const child = toNode(raw)
       const area = placement.areas[i]
@@ -72,12 +131,18 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
         for (const panel of skipped) dropped.push({ node: panel, occurrence: occurrence++, warning })
         return
       }
-      const rect = areaRect(area, tracks, container, gap)
+      const { rect, cell } = areaRects(area, tracks, container, gap, trackStrips)
       if (child.kind === 'panel') {
-        slots.push({ kind: 'panel', id: null, parent, index: i, rect, placed: placed.length })
-        placed.push({ node: child, occurrence: occurrence++, rect, mode, scope })
+        const frame: GuideFrame = {
+          panel: rect,
+          right: { x0: rect.x1, x1: cell.x1, y0: rect.y0, y1: rect.y1 },
+          bottom: { x0: rect.x0, x1: rect.x1, y0: cell.y0, y1: rect.y0 },
+        }
+        if (crowd && withBars.has(i)) crowd.placedIndexes.push(placed.length)
+        slots.push({ kind: 'panel', id: null, parent, index: i, rect: cell, placed: placed.length })
+        placed.push({ node: child, occurrence: occurrence++, rect, cell, frame, mode, scope })
       } else if (child.kind === 'spacer') {
-        slots.push({ kind: 'spacer', id: child.id ?? null, parent, index: i, rect, ...addTarget(i) })
+        slots.push({ kind: 'spacer', id: child.id ?? null, parent, index: i, rect: cell, ...addTarget(i) })
       } else {
         if (child.annotation !== undefined) {
           warnings.push({ code: 'nested-annotation-ignored', message: 'Only the root composition\'s annotation is used.' })
@@ -89,7 +154,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     })
     // Declared areas or fixed-grid cells no child occupies are add-only vacancies.
     declared?.areas.slice(count).forEach((area, k) => {
-      slots.push({ kind: 'vacancy', id: null, parent, index: count + k, rect: areaRect(area, tracks, container, gap), ...addTarget(count + k) })
+      slots.push({ kind: 'vacancy', id: null, parent, index: count + k, rect: areaRects(area, tracks, container, gap, trackStrips).cell, ...addTarget(count + k) })
     })
   }
   const rootMode = top.layout.guides ?? 'auto'
@@ -115,12 +180,13 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   }
   const ids = placed.map(panelId)
   for (const entry of dropped) entry.warning.panels!.push(panelId(entry))
+  for (const entry of crowded) entry.warning.panels!.push(...entry.placedIndexes.map(i => ids[i] as string))
 
   // Contents enter the figure in creation order (`panelOrder`); cells and tags follow the tree.
   const order = rankPanels(ids, options.panelOrder)
   const alloc = new AxisAllocator()
   const remapped: RemappedPanel[] = new Array(placed.length)
-  for (const i of order) remapped[i] = remapPanel(placed[i]!.node.figure, placed[i]!.rect, alloc, ids[i] as string)
+  for (const i of order) remapped[i] = remapPanel(placed[i]!.node.figure, placed[i]!.rect, alloc, ids[i] as string, placed[i]!.frame)
   for (const i of order) warnings.push(...remapped[i]!.warnings)
   const merged = mergeFigureSettings(
     order.map(i => ({
@@ -151,7 +217,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   })
   const panels: PanelMeta[] = placed.map((p, i) => {
     const r = remapped[i]!
-    return { id: ids[i] as string, rect: p.rect, axes: r.axes, axisMap: r.axisMap, shapeStart: shapeStart[i]!, shapeCount: r.shapes.length,
+    return { id: ids[i] as string, rect: p.rect, cell: p.cell, axes: r.axes, axisMap: r.axisMap, shapeStart: shapeStart[i]!, shapeCount: r.shapes.length,
       ...(r.shapeSourceIndices && { shapeSourceIndices: r.shapeSourceIndices }), meta: r.meta }
   })
   const corner = (rect: Rect) => ({ x: rect.x0, y: rect.y1, xref: 'paper', yref: 'paper', yanchor: 'bottom', showarrow: false })

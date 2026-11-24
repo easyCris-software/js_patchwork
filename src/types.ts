@@ -37,6 +37,7 @@ export type Node = PanelNode | SpacerNode | CompositionNode
 export type ComposeWarningCode =
   | 'dropped-panels' | 'figure-key-conflict' | 'nested-annotation-ignored'
   | 'missing-source' | 'stale-override' | 'link-skipped' | 'sizes-not-equal' | 'tags-follow-order' | 'titles-differ' | 'render-failed'
+  | 'guides-crowded'
 export interface ComposeWarning { code: ComposeWarningCode; message: string; panels?: string[] }
 export interface ComposeOptions {
   gap?: { x?: number; y?: number }
@@ -59,7 +60,10 @@ export type AnnotationOwner =
   | { kind: 'page-note'; note: string }
 export interface PanelMeta {
   id: string
+  /** The plotting area (the panel's axis domains). */
   rect: Rect
+  /** The plotting area plus the colour-bar strips of its track (guides plan, Task 5); the panel's card covers it. */
+  cell: Rect
   axes: { x: string[]; y: string[] }
   /** Source axis id to output axis id. */
   axisMap: Record<string, string>

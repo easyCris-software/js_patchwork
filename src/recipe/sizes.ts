@@ -8,7 +8,11 @@ import type { Recipe, RecipeComposition } from './types'
 
 type Dimension = 'width' | 'height'
 
-/** Every placed panel's paper rect, by the same walk `compose` uses. */
+/**
+ * Every placed panel's paper rect, by the same walk `compose` uses, without sources. Colour-bar strips (guides
+ * plan, Task 5) are extra space that compose takes before sharing out the weights, so equal weights still give
+ * equal plotting areas within a composition, and these source-free rects keep their relative sizes.
+ */
 function panelRects(r: Recipe): Map<string, Rect> {
   const gap = r.options?.gap ?? {}
   const requested = { x: gap.x ?? DEFAULT_GAP.x, y: gap.y ?? DEFAULT_GAP.y }

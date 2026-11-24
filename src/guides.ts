@@ -110,3 +110,48 @@ export function placeColourBars(bars: readonly Obj[], frame: GuideFrame): Obj[] 
     return { ...bar, ...refs, x: right.x0, xanchor: 'left', y: lerp(panel.y0, panel.y1, (nv - k - 0.5) / nv), yanchor: 'middle', ...length(bar, h, nv) }
   })
 }
+
+/**
+ * The width, in px, that Plotly's auto-margin takes from the plot area for a legend at its default place
+ * (outside the right edge): 40 px plus 0.6 em of a 12 px font per character of the longest entry. A legend
+ * shows when any source asks for one (`layout.showlegend: true`) or, by Plotly's default, when two or more
+ * traces would be listed. Zero otherwise.
+ */
+export function legendAllowance(figures: readonly { data: readonly Trace[]; layout?: Obj }[]): number {
+  let asked = false, entries = 0, longest = 0
+  for (const figure of figures) {
+    if (figure.layout?.showlegend === true) asked = true
+    if (figure.layout?.showlegend === false) continue
+    figure.data.forEach((trace, i) => {
+      if (trace.showlegend === false || trace.visible === false) return
+      entries++
+      longest = Math.max(longest, String(trace.name ?? `trace ${i}`).length)
+    })
+  }
+  return asked || entries >= 2 ? 40 + 0.6 * 12 * longest : 0
+}
+
+const fontSize = (font: unknown, fallback: number) => finite(isObj(font) ? font.size : undefined, fallback)
+const titleOf = (bar: Obj) => (isObj(bar.title) ? bar.title : {})
+
+/**
+ * The strip, in px, that a panel's bars of one orientation need beside its plotting area. A vertical bar
+ * takes its thickness (px, or a fraction of the plot-area width), its padding on both sides (`xpad`, 10 by
+ * default) and room for its labels: the widest of four tick characters, its title and its longest `ticktext`,
+ * at 0.6 em per character (tick font 12 px, title font 14 px by default). A horizontal bar takes its thickness,
+ * both `ypad`s, a tick-label line and, with a title, a title line. Bars in one strip need the widest of them.
+ */
+export function guideStrip(bars: readonly Obj[], orientation: 'v' | 'h', plot: { width: number; height: number }): number {
+  return bars.reduce((widest, raw) => {
+    const bar = normalizeBar(raw)
+    const tick = fontSize(bar.tickfont, 12), titleSize = fontSize(titleOf(bar).font, 14)
+    const text = titleOf(bar).text
+    const thickness = finite(bar.thickness, 30) * (bar.thicknessmode === 'fraction' ? (orientation === 'v' ? plot.width : plot.height) : 1)
+    if (orientation === 'h') {
+      return Math.max(widest, thickness + 2 * finite(bar.ypad, 10) + 1.5 * tick + (typeof text === 'string' && text !== '' ? 1.4 * titleSize : 0))
+    }
+    const longestTick = Array.isArray(bar.ticktext) ? Math.max(0, ...bar.ticktext.map(t => String(t).length)) : 0
+    const labels = Math.max(0.6 * tick * 4, 0.6 * titleSize * (typeof text === 'string' ? text.length : 0), 0.6 * tick * longestTick)
+    return Math.max(widest, thickness + 2 * finite(bar.xpad, 10) + labels)
+  }, 0)
+}
