@@ -1,0 +1,42 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { cpus, release, totalmem } from 'node:os'
+import { resolve } from 'node:path'
+import { expect, it } from 'vitest'
+import type { ParityRow } from '../bench/compare'
+import { perfProblems, type PerfFile } from '../bench/data'
+import { renderReport } from '../bench/report'
+import { feature, headed, useHarness } from './harness'
+
+useHarness()
+
+const ROOT = resolve(import.meta.dirname, '..')
+const OUT = resolve(ROOT, 'bench/out')
+const REPORT = resolve(ROOT, 'docs/benchmarks/v0.2-r-vs-js-patchwork.md')
+
+it('benchmark-report: writes the R vs js-patchwork report from this run', () =>
+  feature('benchmark-report', 'plotly2', 'compose', async page => {
+    const read = async <T>(file: string) => JSON.parse(await readFile(resolve(OUT, file), 'utf8')) as T
+    const parity = await read<ParityRow[]>('parity.json')
+    const rPerf = await read<PerfFile>('r-perf.json'), jsPerf = await read<PerfFile>('js-perf.json')
+    expect([...perfProblems(rPerf), ...perfProblems(jsPerf)]).toEqual([])
+    const environment = {
+      date: new Date().toISOString().slice(0, 10),
+      os: `${process.platform} ${release()}`,
+      cpu: `${cpus()[0]?.model.trim() ?? 'unknown'} (${cpus().length} threads)`,
+      memory: `${Math.round(totalmem() / 1024 ** 3)} GiB`,
+      'browser mode': headed ? 'headed (walkthroughs with slowMo 100 ms; timed trials without video or slowMo)' : 'headless',
+    }
+    const md = renderReport({ parity, rPerf, jsPerf, environment })
+    await mkdir(resolve(ROOT, 'docs/benchmarks'), { recursive: true })
+    await writeFile(REPORT, md)
+
+    expect(md.match(/^\| (arithmetic|collect|layout) \|/gm)).toHaveLength(41)
+    for (const dataset of ['mtcars-3', 'dense-9']) expect(md).toContain(`| ${dataset} | inputToSvgMs |`)
+    // Show the report in the recorded walkthrough.
+    await page.evaluate(md => {
+      const pre = document.createElement('pre')
+      pre.style.cssText = 'position: fixed; inset: 0; margin: 0; padding: 12px; overflow: auto; background: #fff; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap'
+      pre.textContent = md
+      document.body.append(pre)
+    }, md)
+  }))
