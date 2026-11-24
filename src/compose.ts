@@ -2,17 +2,17 @@ import { AxisAllocator } from './axes'
 import { ComposeError } from './errors'
 import { areaRects, FULL_RECT, resolveGap } from './geometry'
 import {
-  axisRoom, barIdentity, barOf, guideStrip, isSourcePositioned, legendAllowance, normalizeBar, placeColourBars, visibleColourBars,
+  axisRoom, barIdentity, barOf, guideStrip, isSourcePositioned, legendEntries, normalizeBar, PIE_LIKE, placeColourBars, showsLegend, visibleColourBars,
   type BarHost, type GuideFrame,
 } from './guides'
-import { collectLegends, effectiveGuides, isCollectedGroup, namespaceLegendGroup } from './legend'
+import { collectLegends, effectiveGuides, groupId, namespaceLegendGroup } from './legend'
 import { mergeFigureSettings } from './merge'
 import { declaredAreas, placeChildren, trackSizes, type Placement } from './placement'
 import { remapPanel, type RemappedPanel } from './remap'
 import { assignTags } from './tags'
 import { panelOccurrences, toNode, wrap } from './tree'
 import type {
-  AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, GuidesMode, Layout, Node,
+  AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, GuidesMode, Layout, LegendMeta, Node,
   PanelMeta, PanelNode, Rect, SlotMeta, Trace,
 } from './types'
 
@@ -51,18 +51,16 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const requestedGap = { x: options.gap?.x ?? DEFAULT_GAP.x, y: options.gap?.y ?? DEFAULT_GAP.y }
   const explicitGap = { x: options.gap?.x !== undefined, y: options.gap?.y !== undefined }
 
-  // Colour-bar strips (guides plan, Task 5): pixels become paper units of the plot area, which is what paper
-  // coordinates measure. A legend at Plotly's default place takes its width from the plot area, so it is
-  // allowed for first. The top margin's panel-title room is not known yet and is left out of the estimate.
+  // Guide strips (guides plan, Task 5): pixels become paper units of the plot area, which is what paper
+  // coordinates measure. Legends stand in strips inside the plot area (M2), so nothing is taken from it for them.
+  // The top margin's panel-title room is not known yet and is left out of the estimate.
   const margin0 = (side: 't' | 'r' | 'b' | 'l') => {
     const value = options.margin?.[side]
     return value !== undefined && Number.isFinite(value) && value >= 0 ? value : DEFAULT_MARGIN[side]
   }
   const note0 = top.annotation ?? {}
-  const figuresIn = (node: CompositionNode): Figure[] =>
-    node.children.flatMap(raw => { const c = toNode(raw); return c.kind === 'panel' ? [c.figure] : c.kind === 'composition' ? figuresIn(c) : [] })
   const plotPx = {
-    width: Math.max(1, (options.width ?? 700) - margin0('l') - margin0('r') - legendAllowance(figuresIn(top))),
+    width: Math.max(1, (options.width ?? 700) - margin0('l') - margin0('r')),
     height: Math.max(1, (options.height ?? 450) - margin0('t') - margin0('b')
       - (note0.title !== undefined ? TITLE_BAND : 0) - (note0.subtitle !== undefined ? SUBTITLE_BAND : 0) - (note0.caption !== undefined ? CAPTION_BAND : 0)),
   }
@@ -183,6 +181,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const dropped: { node: PanelNode; occurrence: number; warning: ComposeWarning }[] = []
   let occurrence = 0
   let scopes = 0
+  /** The id of the group that starts each collect scope (null when it has none). */
+  const scopeGroups = new Map<number, string | null>()
   const walk = (
     node: CompositionNode, outer: Rect, mode: GuidesMode, scope: number | undefined, at?: { parent: string | null; index: number },
     startsScope = false,
@@ -264,6 +264,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
         }
         const childMode = effectiveGuides(mode, child.layout.guides)
         const childScope = childMode !== 'collect' ? undefined : mode === 'collect' ? scope : ++scopes
+        if (childScope !== undefined && mode !== 'collect') scopeGroups.set(childScope, child.id ?? null)
         // A nested group fills its whole cell; its last strips line up with this track's strip.
         walk(child, cell, childMode, childScope, { parent, index: i }, childMode === 'collect' && mode !== 'collect', { r: cell.x1 - rect.x1, b: rect.y0 - cell.y0 }, crowds)
       }
@@ -274,6 +275,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     })
   }
   const rootMode = top.layout.guides ?? 'auto'
+  if (rootMode === 'collect') scopeGroups.set(scopes + 1, top.id ?? null)
   walk(top, FULL_RECT, rootMode, rootMode === 'collect' ? ++scopes : undefined, undefined, rootMode === 'collect')
 
   // Ids: explicit ids are reserved first; the rest are numbered by occurrence, skipping reserved ones.
@@ -335,6 +337,47 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     standing.forEach((e, k) => patchHost(e, { colorbar: bars[k] }))
   }
   for (const i of order) warnings.push(...remapped[i]!.warnings)
+
+  // Legends (guides plan, M2 Task 9). A plot outside every collect scope owns a legend when Plotly would show one
+  // for it alone; a collect scope owns one when any of its plots lists an entry. Ids follow creation order.
+  const visibleIn = (p: Placed) => (index: number, trace: Trace) => finalVisible(p.node.id, index, trace)
+  const legendStyle = (p: Placed) => p.node.figure.layout?.legend
+  const contributes = (p: Placed) => p.node.figure.layout?.showlegend !== false && !(isObj(legendStyle(p)) && (legendStyle(p) as Layout).visible === false)
+    && legendEntries(p.node.figure, visibleIn(p)).listed
+  const ownerOf = (i: number) => { const p = placed[i]!; return p.mode === 'collect' && p.scope !== undefined ? `scope:${p.scope}` : `panel:${i}` }
+  const drawn = new Map<string, boolean>()
+  for (const i of order) {
+    const p = placed[i]!, owner = ownerOf(i)
+    drawn.set(owner, owner.startsWith('panel:') ? showsLegend(p.node.figure, visibleIn(p)) : (drawn.get(owner) ?? false) || contributes(p))
+  }
+  const legendIds = new Map<string, string>()
+  const legends: LegendMeta[] = []
+  for (const i of order) {
+    const owner = ownerOf(i), p = placed[i]!
+    if (drawn.get(owner) !== true || legendIds.has(owner)) continue
+    const id = legends.length === 0 ? 'legend' : `legend${legends.length + 1}`
+    legendIds.set(owner, id)
+    legends.push({
+      id,
+      owner: owner.startsWith('scope:')
+        ? { kind: 'scope', composition: scopeGroups.get(p.scope!) ?? null, panels: order.filter(k => ownerOf(k) === owner).map(k => ids[k] as string) }
+        : { kind: 'panel', panel: ids[i] as string },
+    })
+  }
+  // Route each owner's traces and shapes to its legend (`legend` is Plotly's default and is not written). Plots
+  // without a legend list nothing; this runs before collection, so a hidden plot never swallows a collected entry.
+  for (const i of order) {
+    const id = legendIds.get(ownerOf(i)), r = remapped[i]!
+    if (id !== undefined) {
+      if (id !== 'legend') {
+        r.traces = r.traces.map(t => ({ ...t, legend: id }))
+        r.shapes = r.shapes.map(s => ({ ...s, legend: id }))
+      }
+    } else if (legends.length > 0) {
+      r.traces = r.traces.map(t => (t.showlegend === false ? t : { ...t, showlegend: false }))
+      r.shapes = r.shapes.map(s => (s.showlegend === true ? { ...s, showlegend: false } : s))
+    }
+  }
   const merged = mergeFigureSettings(
     order.map(i => ({
       id: ids[i] as string,
@@ -345,6 +388,15 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   )
   warnings.push(...merged.warnings)
   const traces = collectLegends(order.map(i => ({ traces: remapped[i]!.traces, mode: placed[i]!.mode, scope: placed[i]!.scope })))
+  // Plotly lists a pie label once across every legend of one legend group, so each legend's pies get a group of
+  // their own (measured on both bundles); a source's own group is already per panel. Slice clicks stay figure-wide.
+  order.forEach((i, rank) => {
+    const id = legendIds.get(ownerOf(i)), list = traces[rank]!
+    if (id === undefined) return
+    list.forEach((t, k) => {
+      if (PIE_LIKE.has(t.type ?? 'scatter') && groupId(t.legendgroup) === undefined) list[k] = { ...t, legendgroup: `js-patchwork:legend:${id}` }
+    })
+  })
 
   // Decorations: each panel's own, then panel titles, tags, subtitle and caption.
   const tags = assignTags(top, top.annotation)
@@ -421,7 +473,21 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   }
   if (options.width !== undefined) layout.width = options.width
   if (options.height !== undefined) layout.height = options.height
-  if (placed.some(p => p.node.figure.layout?.showlegend === true) || data.some(t => isCollectedGroup(t.legendgroup))) layout.showlegend = true
+  layout.showlegend = legends.length > 0
+  for (const legend of legends) {
+    // A legend's style is its owner's first source legend, without the place (compose places it) or `visible`
+    // (on plotly.js 2.35.2 a hidden secondary legend hides every legend). A scope keeps a title its plots agree on.
+    const members = legend.owner.kind === 'panel' ? [legend.owner.panel] : legend.owner.panels
+    const sources = members.map(id => placed[ids.indexOf(id)]!)
+    const base = sources.map(legendStyle).find(isObj)
+    const style: Layout = {}
+    if (base !== undefined) for (const [k, v] of Object.entries(base)) if (!LEGEND_PLACE_KEYS.includes(k)) style[k] = v
+    if (legend.owner.kind === 'scope' && style.title !== undefined) {
+      const titles = sources.filter(contributes).map(p => titleText(legendStyle(p)))
+      if (!titles.every(t => t !== undefined && t === titles[0])) delete style.title
+    }
+    layout[legend.id] = style
+  }
   const meta: ComposeMeta = {
     version: '0.2',
     panels,
@@ -429,9 +495,20 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     annotations: owners,
     slots: slots.map(({ placed: at, ...slot }) => (at === undefined ? slot : { ...slot, id: ids[at] as string })),
     activeLinkIds: [],
+    legends,
   }
   layout.meta = { compose: meta }
   return { data, layout, warnings }
+}
+
+const isObj = (v: unknown): v is Layout => typeof v === 'object' && v !== null && !Array.isArray(v)
+/** A source legend's keys that compose decides itself: its place, and `visible`. */
+const LEGEND_PLACE_KEYS = ['x', 'y', 'xref', 'yref', 'xanchor', 'yanchor', 'visible']
+/** A legend style's title text, whether written as `{ text }` or as a string. */
+const titleText = (style: unknown) => {
+  if (!isObj(style)) return undefined
+  const title = style.title
+  return isObj(title) ? (typeof title.text === 'string' ? title.text : undefined) : typeof title === 'string' ? title : undefined
 }
 
 /** Indices into the placed panels, in `panelOrder` (tree order without it). */

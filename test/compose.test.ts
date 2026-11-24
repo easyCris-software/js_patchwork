@@ -111,7 +111,8 @@ describe('compose() setup and bookkeeping', () => {
   it('switches the legend on when collection leaves one visible entry', () => {
     const treated = () => fig({ type: 'bar', name: 'Treated', marker: { color: 'red' } })
     expect(compose(wrap([treated(), treated()], { guides: 'collect' })).layout.showlegend).toBe(true)
-    expect(compose([fig(), fig()]).layout).not.toHaveProperty('showlegend')
+    // Two single-trace plots: each alone would show no legend, so none is drawn (guides plan, M2).
+    expect(compose([fig(), fig()]).layout.showlegend).toBe(false)
   })
   it('does not collect across sibling collecting compositions', () => {
     const treated = () => fig({ type: 'bar', name: 'Treated', marker: { color: 'red' } })

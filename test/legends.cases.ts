@@ -1,0 +1,65 @@
+// The legend truth table (guides plan, M2): whether Plotly draws a legend for a figure drawn alone, and what it
+// lists. Measured by rendering on plotly.js 2.35.2 and 4.3.0 (2026-11-24, identical on both); test-render/legends
+// re-checks every row against the drawn legend on both bundles.
+import type { Figure, Trace } from '../src/types'
+
+const x = [1, 2], y = [1, 2], z = [[1, 2], [3, 4]]
+const S = (extra: Partial<Trace> = {}): Trace => ({ type: 'scatter', x, y, ...extra })
+const heat = (extra: Partial<Trace> = {}): Trace => ({ type: 'heatmap', z, ...extra })
+const pie = (extra: Partial<Trace> = {}): Trace => ({ type: 'pie', labels: ['a', 'b'], values: [1, 2], ...extra })
+const tree = (type: string): Trace => ({ type, labels: ['r', 'a'], parents: ['', 'r'] })
+const box = (extra: Record<string, unknown> = {}) => ({ type: 'rect', x0: 1, x1: 2, y0: 1, y1: 2, name: 'box', showlegend: true, ...extra })
+const ohlc = (type: string, name: string): Trace => ({ type, x, open: [1, 2], high: [2, 3], low: [0, 1], close: [2, 1], name })
+
+/** `lists`: the entries Plotly draws when it draws a legend (pie labels in any order), else []. */
+export const LEGEND_TABLE: ReadonlyArray<{ name: string; figure: Figure; lists: string[] }> = [
+  { name: 'single scatter', figure: { data: [S({ name: 'one' })] }, lists: [] },
+  { name: 'two scatters', figure: { data: [S({ name: 'a' }), S({ name: 'b' })] }, lists: ['a', 'b'] },
+  { name: 'a hidden-entry trace still counts', figure: { data: [S({ name: 'h', showlegend: false }), S({ name: 's' })] }, lists: ['s'] },
+  { name: 'two showlegend:false', figure: { data: [S({ showlegend: false }), S({ showlegend: false })] }, lists: [] },
+  { name: 'scatter + shape showlegend:true', figure: { data: [S({ name: 'one' })], layout: { shapes: [box()] } }, lists: ['one', 'box'] },
+  { name: 'shape showlegend:true beside a heatmap', figure: { data: [heat()], layout: { shapes: [box()] } }, lists: ['box'] },
+  { name: 'scatter + shape without showlegend', figure: { data: [S({ name: 'one' })], layout: { shapes: [box({ showlegend: undefined })] } }, lists: [] },
+  { name: 'scatter + hidden shape', figure: { data: [S({ name: 'one' })], layout: { shapes: [box({ visible: false })] } }, lists: [] },
+  { name: 'scatter + legendonly shape', figure: { data: [S({ name: 'one' })], layout: { shapes: [box({ visible: 'legendonly' })] } }, lists: ['one', 'box'] },
+  { name: 'single scatter showlegend:true', figure: { data: [S({ name: 'one', showlegend: true })] }, lists: ['one'] },
+  { name: 'single legendonly scatter showlegend:true', figure: { data: [S({ name: 'one', showlegend: true, visible: 'legendonly' })] }, lists: ['one'] },
+  { name: 'heatmap alone', figure: { data: [heat()] }, lists: [] },
+  { name: 'heatmap + scatter', figure: { data: [heat(), S({ name: 's' })] }, lists: [] },
+  { name: 'two heatmaps', figure: { data: [heat(), heat()] }, lists: [] },
+  { name: 'heatmap showlegend:true alone', figure: { data: [heat({ name: 'hm', showlegend: true })] }, lists: ['hm'] },
+  { name: 'heatmap showlegend:true + scatter', figure: { data: [heat({ name: 'hm', showlegend: true }), S({ name: 's' })] }, lists: ['hm', 's'] },
+  { name: 'contour + scatter', figure: { data: [{ type: 'contour', z }, S({ name: 's' })] }, lists: [] },
+  { name: 'contour showlegend:true + scatter', figure: { data: [{ type: 'contour', z, name: 'c', showlegend: true }, S({ name: 's' })] }, lists: ['c', 's'] },
+  { name: 'histogram2d showlegend:true', figure: { data: [{ type: 'histogram2d', x, y, name: 'h2', showlegend: true }] }, lists: ['h2'] },
+  { name: 'histogram2dcontour showlegend:true', figure: { data: [{ type: 'histogram2dcontour', x: [1, 2, 2], y: [1, 2, 1], name: 'hc', showlegend: true }] }, lists: ['hc'] },
+  { name: 'pie alone', figure: { data: [pie()] }, lists: ['a', 'b'] },
+  { name: 'pie showlegend:false', figure: { data: [pie({ showlegend: false })] }, lists: [] },
+  { name: 'funnelarea alone', figure: { data: [{ type: 'funnelarea', labels: ['a', 'b'], values: [2, 1] }] }, lists: ['a', 'b'] },
+  { name: 'two treemaps', figure: { data: [tree('treemap'), tree('treemap')] }, lists: [] },
+  { name: 'treemap showlegend:true + scatter', figure: { data: [{ ...tree('treemap'), showlegend: true }, S({ name: 's' })] }, lists: [] },
+  { name: 'two sunbursts', figure: { data: [tree('sunburst'), tree('sunburst')] }, lists: [] },
+  { name: 'two icicles', figure: { data: [tree('icicle'), tree('icicle')] }, lists: [] },
+  { name: 'image showlegend:true + scatter', figure: { data: [{ type: 'image', z: [[[255, 0, 0]]], showlegend: true }, S({ name: 's' })] }, lists: [] },
+  { name: 'parcoords showlegend:true + scatter', figure: { data: [{ type: 'parcoords', dimensions: [{ values: [1, 2] }], showlegend: true }, S({ name: 's' })] }, lists: [] },
+  { name: 'table + scatter', figure: { data: [{ type: 'table', cells: { values: [[1]] } }, S({ name: 's' })] }, lists: [] },
+  { name: 'indicator + scatter', figure: { data: [{ type: 'indicator', value: 1 }, S({ name: 's' })] }, lists: [] },
+  { name: 'sankey + scatter', figure: { data: [{ type: 'sankey', node: { label: ['a', 'b'] }, link: { source: [0], target: [1], value: [1] } }, S({ name: 's' })] }, lists: [] },
+  { name: 'layout.showlegend:false', figure: { data: [S({ name: 'a' }), S({ name: 'b' })], layout: { showlegend: false } }, lists: [] },
+  { name: 'layout.showlegend:true single', figure: { data: [S({ name: 'one' })], layout: { showlegend: true } }, lists: ['one'] },
+  { name: 'layout.showlegend:true with nothing listable', figure: { data: [heat()], layout: { showlegend: true } }, lists: [] },
+  { name: 'legend.visible:false', figure: { data: [S({ name: 'a' }), S({ name: 'b' })], layout: { legend: { visible: false } } }, lists: [] },
+  { name: 'visible:false does not count', figure: { data: [S({ name: 'h', visible: false }), S({ name: 's' })] }, lists: [] },
+  { name: 'legendonly counts', figure: { data: [S({ name: 'h', visible: 'legendonly' }), S({ name: 's' })] }, lists: ['h', 's'] },
+  { name: 'two bars', figure: { data: [{ type: 'bar', x, y, name: 'a' }, { type: 'bar', x, y, name: 'b' }] }, lists: ['a', 'b'] },
+  { name: 'two boxes', figure: { data: [{ type: 'box', y, name: 'a' }, { type: 'box', y, name: 'b' }] }, lists: ['a', 'b'] },
+  { name: 'two violins', figure: { data: [{ type: 'violin', y, name: 'a' }, { type: 'violin', y, name: 'b' }] }, lists: ['a', 'b'] },
+  { name: 'two funnels', figure: { data: [{ type: 'funnel', x, y, name: 'a' }, { type: 'funnel', x, y, name: 'b' }] }, lists: ['a', 'b'] },
+  { name: 'two waterfalls', figure: { data: [{ type: 'waterfall', x, y, name: 'a' }, { type: 'waterfall', x, y, name: 'b' }] }, lists: ['a', 'b'] },
+  { name: 'two candlesticks', figure: { data: [ohlc('candlestick', 'c1'), ohlc('candlestick', 'c2')] }, lists: ['c1', 'c2'] },
+  { name: 'two ohlc', figure: { data: [ohlc('ohlc', 'o1'), ohlc('ohlc', 'o2')] }, lists: ['o1', 'o2'] },
+  { name: 'two histograms', figure: { data: [{ type: 'histogram', x, name: 'a' }, { type: 'histogram', x, name: 'b' }] }, lists: ['a', 'b'] },
+  { name: 'two scattergl', figure: { data: [{ type: 'scattergl', x, y, name: 'a' }, { type: 'scattergl', x, y, name: 'b' }] }, lists: ['a', 'b'] },
+  { name: 'one trace in a legend group', figure: { data: [S({ name: 'g', legendgroup: 'g' })] }, lists: [] },
+  { name: 'two traces in one legend group', figure: { data: [S({ name: 'a', legendgroup: 'g' }), S({ name: 'b', legendgroup: 'g' })] }, lists: ['a', 'b'] },
+]

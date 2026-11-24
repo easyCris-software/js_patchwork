@@ -1,6 +1,6 @@
 // Guides plan, M1 gate fixes (reviewers A and B, 2026-11-24): each test reproduces a finding first.
 import { describe, expect, it } from 'vitest'
-import { axisRoom, barIdentity, legendAllowance } from '../src/guides'
+import { axisRoom, barIdentity } from '../src/guides'
 import { column, compose, plot, row, wrap, type Figure } from '../src/index'
 
 describe('M1 gate: bars that look different never merge', () => {
@@ -69,18 +69,6 @@ describe('M1 gate: bars stand clear of their panel axis labels', () => {
     const plotHeight = 640 - 40 - 50, room = 5 + 18 + 1.4 * 14 + 4 + 6, barStrip = 30 + 20 + 1.5 * 12
     expect(panel.rect.y0 - panel.cell.y0).toBeCloseTo((room + barStrip) / plotHeight, 9)
     expect((out.data[0]!.colorbar as { y: number }).y).toBeCloseTo(panel.rect.y0 - room / plotHeight, 9)
-  })
-})
-
-describe('M1 gate: the legend allowance', () => {
-  const trace = (name?: string, extra: Record<string, unknown> = {}) => ({ type: 'scatter', x: [1], y: [1], ...(name && { name }), ...extra })
-  it('takes 40 px plus 0.6 em of a 12 px font per character of the longest entry, only when a legend shows', () => {
-    expect(legendAllowance([{ data: [trace('first entry'), trace('second entry')] }])).toBeCloseTo(40 + 0.6 * 12 * 12, 9)
-    expect(legendAllowance([{ data: [trace('a')], layout: { showlegend: true } }])).toBeCloseTo(40 + 0.6 * 12, 9)
-    expect(legendAllowance([{ data: [trace('only one')] }])).toBe(0)
-    expect(legendAllowance([{ data: [trace('a'), trace('b')], layout: { showlegend: false } }])).toBe(0)
-    expect(legendAllowance([{ data: [trace('a', { showlegend: false }), trace('b', { showlegend: false })] }])).toBe(0)
-    expect(legendAllowance([{ data: [trace(), trace()] }])).toBeCloseTo(40 + 0.6 * 12 * 7, 9) // "trace 0"
   })
 })
 

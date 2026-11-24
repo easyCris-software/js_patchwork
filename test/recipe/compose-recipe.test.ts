@@ -115,7 +115,8 @@ it('moves a duplicate across a keep/collect boundary on swap', () => {
   const a = r.root.children[0]!, b = r.root.children[1]!, c = r.root.children[2]!
   const nested = { ...r, nextId: 6, root: { ...r.root, children: [a,b,
     { kind: 'composition' as const, id: 'g5', layout: { guides: 'keep' as const }, children: [c] }] } } satisfies Recipe
-  const bar = { data: [{ type: 'bar', name: 'Ctl', marker: { color: '#000' }, x: ['a'], y: [1] }] }
+  // showlegend: true, so the keep child's single bar still shows its own legend (guides plan, M2).
+  const bar = { data: [{ type: 'bar', name: 'Ctl', showlegend: true, marker: { color: '#000' }, x: ['a'], y: [1] }] }
   const src = { a: bar, b: bar, c: bar }
   const before = composeRecipe(nested, src), after = composeRecipe(swapNodes(nested,'p3','p4'), src)
   expect(after.data.map(t => t.showlegend === false)).toEqual([false,false,true])

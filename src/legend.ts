@@ -32,7 +32,7 @@ const isScalarColour = (value: unknown) => typeof value === 'string' && value !=
  * The style key that must match for two entries to collect, or null when a
  * trace's legend entry cannot be safely shared (spec §8's conservative subset).
  */
-function legendKey(trace: Trace): string | null {
+export function legendKey(trace: Trace): string | null {
   if (trace.showlegend === false || (trace.visible !== undefined && trace.visible !== true)) return null
   if (trace.legendgroup !== undefined || typeof trace.name !== 'string' || trace.name === '') return null
   if (trace.opacity !== undefined) return null

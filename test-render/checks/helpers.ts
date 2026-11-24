@@ -41,7 +41,8 @@ export async function clickLegend(page: Page, label: string) {
   // Plotly's tip toast ("Double-click on legend to isolate one trace") covers the legend for a few seconds.
   await page.waitForFunction(() => !document.querySelector('.notifier-note'), undefined, { timeout: 15000 })
   const at = await page.evaluate(l => {
-    const t = Array.from(document.querySelectorAll('.jsp-plot .legend text.legendtext')).find(e => e.textContent === l)!
+    // Every legend's entries: Plotly names their text legendtext, legend2text, … (guides plan, M2).
+    const t = Array.from(document.querySelectorAll('.jsp-plot .infolayer g.traces > text[class^="legend"]')).find(e => e.textContent === l)!
     const r = t.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
   }, label)
   await afterRender(page, () => page.mouse.click(at.x, at.y))

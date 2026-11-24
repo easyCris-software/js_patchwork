@@ -111,24 +111,65 @@ export function placeColourBars(bars: readonly Obj[], frame: GuideFrame): Obj[] 
   })
 }
 
+/** Types Plotly lists by default (guides plan, M2: measured on plotly.js 2.35.2 and 4.3.0). */
+const LISTED = new Set(['scatter', 'scattergl', 'bar', 'histogram', 'box', 'violin', 'funnel', 'waterfall', 'candlestick', 'ohlc', 'pie', 'funnelarea'])
+/** Types Plotly lists only when the trace says `showlegend: true`; otherwise they do not count. */
+const LISTED_WHEN_ASKED = new Set(['heatmap', 'contour', 'histogram2d', 'histogram2dcontour'])
+/** Pie-like types: a shown one counts twice, and its legend lists its slice labels. */
+export const PIE_LIKE: ReadonlySet<string> = new Set(['pie', 'funnelarea'])
+
+/** What a figure's legend would list, and Plotly's count toward showing it. */
+export interface LegendEntries {
+  /** The entries' texts: shown traces' names (`trace <i>` when unnamed), each pie's distinct labels, listed shapes' names. */
+  texts: string[]
+  /** Plotly's count toward its two-entry threshold. */
+  counted: number
+  /** Whether any trace or shape is actually shown in the legend. */
+  listed: boolean
+}
+
 /**
- * The width, in px, that Plotly's auto-margin takes from the plot area for a legend at its default place
- * (outside the right edge): 40 px plus 0.6 em of a 12 px font per character of the longest entry. A legend
- * shows when any source asks for one (`layout.showlegend: true`) or, by Plotly's default, when two or more
- * traces would be listed. Zero otherwise.
+ * Plotly's legend counting for one figure drawn alone, ported exactly as measured (guides plan, M2). A trace that
+ * is not `visible: false` counts 1 when its type is listed by default, whatever its `showlegend`; a type listed
+ * only when asked counts 1 with `showlegend: true`. A shown pie-like trace, or one saying `showlegend: true`, counts
+ * 1 more. A shape with `showlegend: true` that is not `visible: false` counts 2. `visible` is the final visibility
+ * (a recipe's legend clicks); `legendonly` counts.
  */
-export function legendAllowance(figures: readonly { data: readonly Trace[]; layout?: Obj }[]): number {
-  let asked = false, entries = 0, longest = 0
-  for (const figure of figures) {
-    if (figure.layout?.showlegend === true) asked = true
-    if (figure.layout?.showlegend === false) continue
-    figure.data.forEach((trace, i) => {
-      if (trace.showlegend === false || trace.visible === false) return
-      entries++
-      longest = Math.max(longest, String(trace.name ?? `trace ${i}`).length)
-    })
+export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, visible?: (index: number, trace: Trace) => unknown): LegendEntries {
+  const texts: string[] = []
+  let counted = 0, listed = false
+  figure.data.forEach((trace, index) => {
+    if ((visible ? visible(index, trace) : trace.visible) === false) return
+    const type = typeof trace.type === 'string' ? trace.type : 'scatter'
+    const shown = LISTED.has(type) ? trace.showlegend !== false : LISTED_WHEN_ASKED.has(type) && trace.showlegend === true
+    if (LISTED.has(type) || shown) counted++
+    if (!shown) return
+    listed = true
+    if (PIE_LIKE.has(type) || trace.showlegend === true) counted++
+    if (!PIE_LIKE.has(type)) { texts.push(typeof trace.name === 'string' || typeof trace.name === 'number' ? String(trace.name) : `trace ${index}`); return }
+    const labels = Array.isArray(trace.labels) ? trace.labels : Array.isArray(trace.values) ? trace.values.map((_, k) => k) : []
+    for (const label of new Set(labels.map(String))) texts.push(label)
+  })
+  const shapes = Array.isArray(figure.layout?.shapes) ? figure.layout.shapes : []
+  for (const shape of shapes) {
+    if (!isObj(shape) || shape.showlegend !== true || shape.visible === false) continue
+    counted += 2
+    listed = true
+    texts.push(typeof shape.name === 'string' ? shape.name : 'shape')
   }
-  return asked || entries >= 2 ? 40 + 0.6 * 12 * longest : 0
+  return { texts, counted, listed }
+}
+
+/**
+ * Whether Plotly shows a legend for this figure drawn alone: not with `legend.visible: false`, never with nothing
+ * listed, and otherwise `layout.showlegend` when it is set, else two or more counted entries.
+ */
+export function showsLegend(figure: { data: readonly Trace[]; layout?: Obj }, visible?: (index: number, trace: Trace) => unknown): boolean {
+  const layout = figure.layout ?? {}
+  if (isObj(layout.legend) && layout.legend.visible === false) return false
+  const entries = legendEntries(figure, visible)
+  if (!entries.listed) return false
+  return typeof layout.showlegend === 'boolean' ? layout.showlegend : entries.counted > 1
 }
 
 /**

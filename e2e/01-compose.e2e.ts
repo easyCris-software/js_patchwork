@@ -223,10 +223,10 @@ describe.each(['plotly2', 'plotly4'] as const)('composition walkthroughs with %s
     const entries = await page.evaluate(async ({ W, H }) => {
       const { __api: api, __e2e: e } = window as any
       const gd = await e.draw(api.compose(api.wrap([e.bar('Ctl', '#000'), e.bar('Ctl', '#000')], { guides: 'collect' }), { width: W, height: H }))
-      return gd.querySelectorAll('.legend .traces').length
+      return gd.querySelectorAll('.infolayer g.traces').length
     }, { W, H })
     expect(entries).toBe(1)
-    await page.locator('#chart .legend .traces .legendtoggle').first().click()
+    await page.locator('#chart .infolayer g.traces > rect[class$="toggle"]').first().click()
     await page.waitForFunction(() => (document.getElementById('chart') as any)._fullData.every((t: any) => t.visible === 'legendonly'), undefined, { timeout: 5000 })
   })
 
@@ -276,8 +276,10 @@ describe.each(['plotly2', 'plotly4'] as const)('composition walkthroughs with %s
   walk('compose-legend-keep', async page => {
     const out = await page.evaluate(async ({ W, H }) => {
       const { __api: api, __e2e: e } = window as any
-      const gd = await e.draw(api.compose(api.wrap([api.wrap([e.bar('Ctl', '#000')], { guides: 'keep' }), e.bar('Ctl', '#000')], { guides: 'collect' }), { width: W, height: H }))
-      return (Array.from(gd.querySelectorAll('.legend .traces .legendtext')) as Element[]).map(t => t.textContent)
+      // showlegend: true, so the keep child's single bar shows its own legend, as Plotly shows it alone (guides plan, M2).
+      const shown = { data: [{ ...e.bar('Ctl', '#000').data[0], showlegend: true }] }
+      const gd = await e.draw(api.compose(api.wrap([api.wrap([shown], { guides: 'keep' }), e.bar('Ctl', '#000')], { guides: 'collect' }), { width: W, height: H }))
+      return (Array.from(gd.querySelectorAll('.infolayer g.traces > text[class^="legend"]')) as Element[]).map(t => t.textContent)
     }, { W, H })
     expect(out).toEqual(['Ctl', 'Ctl'])
   })

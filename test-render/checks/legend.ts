@@ -5,7 +5,7 @@ import { clickLegend, exportSvg, saveAndReopen } from './helpers'
 
 /** Hides two collected identical bars with one click, keeps it through save and reopen, and undoes the whole gesture. (Recipe 'collected'.) */
 export async function editorLegendCollected(page: Page) {
-  const legendItems = () => page.evaluate(() => Array.from(document.querySelectorAll('.jsp-plot .legend text.legendtext')).map(t => t.textContent))
+  const legendItems = () => page.evaluate(() => Array.from(document.querySelectorAll('.jsp-plot .infolayer g.traces > text[class^="legend"]')).map(t => t.textContent))
   expect(await legendItems()).toEqual(['Ctl'])
   await clickLegend(page, 'Ctl')
   const hidden = await page.evaluate(() => ({ traces: __api.allPanels(__editor.recipe).map((p: any) => p.traces), live: (document.querySelector('.jsp-plot') as any)._fullData.map((t: any) => t.visible) }))

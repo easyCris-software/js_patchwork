@@ -82,6 +82,12 @@ export interface SlotMeta {
   rect: Rect
   addTarget?: { into: string; at: number }
 }
+/** A Plotly legend of the composed figure and who owns it (guides plan, M2): a plot, or a collect scope. */
+export interface LegendMeta {
+  id: string
+  /** A scope's `composition` is the id of the group that starts it (null without one); `panels` lists its panels in creation order. */
+  owner: { kind: 'panel'; panel: string } | { kind: 'scope'; composition: string | null; panels: string[] }
+}
 export interface ComposeMeta {
   version: '0.2'
   panels: PanelMeta[]
@@ -89,4 +95,6 @@ export interface ComposeMeta {
   annotations: AnnotationOwner[]
   slots: SlotMeta[]
   activeLinkIds: string[]
+  /** One entry per drawn legend, in id order (`legend`, `legend2`, …). */
+  legends: LegendMeta[]
 }

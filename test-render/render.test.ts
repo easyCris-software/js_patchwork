@@ -229,10 +229,10 @@ describe.each(['plotly2', 'plotly4'])('the browser example with %s', bundle => {
         const result = compose(wrap([panel(), panel()], { guides: 'collect' }), { width: 700, height: 360 })
         const div = document.createElement('div'); div.id = 'legend'; document.body.appendChild(div)
         await (window as any).Plotly.newPlot(div, result.data, result.layout)
-        return document.querySelectorAll('#legend .legend .traces').length
+        return document.querySelectorAll('#legend .infolayer g.traces').length
       })
       expect(entries).toBe(2)
-      await page.locator('#legend .legend .traces .legendtoggle').first().click()
+      await page.locator('#legend .infolayer g.traces > rect[class$="toggle"]').first().click()
       await page.waitForFunction(() => {
         const data = (document.getElementById('legend') as any)._fullData
         return data[0].visible === 'legendonly' && data[2].visible === 'legendonly'

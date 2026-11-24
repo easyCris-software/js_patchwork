@@ -2,6 +2,8 @@
 // 2026-11-24 at 960 x 640 px) before the code that has to meet it.
 import { describe, expect, it } from 'vitest'
 import { guideContainers } from '../bench/compare'
+import { legendEntries, showsLegend } from '../src/guides'
+import { LEGEND_TABLE } from '../test/legends.cases'
 import { column, compose, row, wrap, type ComposeResult } from '../src/index'
 import { heat, p1, pA, pB, pC, pLB, pLong } from './legend-figures'
 import { openPage, useBrowser } from './serve'
@@ -150,5 +152,60 @@ describe.each(['plotly2', 'plotly4'])('per-panel legends with %s', bundle => {
     const m = await measure(page, draw(row(heat(), heat())))
     expect(m.legends).toHaveLength(0)
     for (const p of m.panels) expect(Math.abs(p.cell.x1 - p.plot.x1 - 78.8)).toBeLessThanOrEqual(1)
+  }))
+})
+
+// ---- Task 9: Plotly's own legend decision is the oracle; pies and isolation per legend.
+
+/** Reads every drawn legend: its id and its entries. */
+const readLegends = () => (Array.from(document.querySelectorAll('#chart .infolayer > g')) as Element[])
+  .map(g => ({ g, id: (g.getAttribute('class') ?? '').split(' ')[0]! }))
+  .filter(({ id }) => /^legend\d*$/.test(id))
+  .map(({ g, id }) => ({ id, entries: Array.from(g.querySelectorAll(`.traces text.${id}text`)).map(t => t.textContent ?? '') }))
+
+describe.each(['plotly2', 'plotly4'])('legend decisions with %s', bundle => {
+  const open = (check: (page: import('playwright-core').Page) => Promise<void>) =>
+    openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, check)
+
+  it("matches Plotly's legend decision for every case in the table", () => open(async page => {
+    for (const { name, figure } of LEGEND_TABLE) {
+      const drawn = await page.evaluate(async ([f, read]) => {
+        const gd = document.getElementById('chart') as any
+        await (window as any).Plotly.newPlot(gd, f.data, { width: 600, height: 400, ...(f.layout ?? {}) })
+        const legends = new Function(`return (${read})()`)() as Array<{ entries: string[] }>
+        ;(window as any).Plotly.purge(gd)
+        return legends
+      }, [figure, readLegends.toString()] as const)
+      expect(drawn.length > 0, `${name} on ${bundle}`).toBe(showsLegend(figure))
+      if (drawn.length > 0) expect([...drawn[0]!.entries].sort(), `${name} on ${bundle}`).toEqual([...legendEntries(figure).texts].sort())
+    }
+  }))
+
+  it("lists both pies' slices, each in its own legend", () => open(async page => {
+    const pie = () => ({ data: [{ type: 'pie', labels: ['Control', 'Dose'], values: [1, 2] }] })
+    const f = compose([pie(), pie()], { width: 960, height: 640 })
+    const drawn = await page.evaluate(async ([f, read]) => {
+      const gd = document.getElementById('chart') as any
+      await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+      return new Function(`return (${read})()`)() as Array<{ id: string; entries: string[] }>
+    }, [f, readLegends.toString()] as const)
+    expect(drawn.map(l => l.id)).toEqual(['legend', 'legend2'])
+    for (const l of drawn) expect([...l.entries].sort()).toEqual(['Control', 'Dose'])
+  }))
+
+  it("isolates within one plot's legend", () => open(async page => {
+    const two = (p: string) => ({ data: [1, 2].map(k => ({ type: 'scatter', mode: 'markers', name: `${p}${k}`, x: [1, 2], y: [k, k + 1] })) })
+    const f = compose([two('a'), { data: [{ type: 'scatter', x: [1, 2], y: [2, 1], name: 'lone' }] }, two('c')], { width: 960, height: 640 })
+    const at = await page.evaluate(async f => {
+      const gd = document.getElementById('chart') as any
+      await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+      const item = Array.from(gd.querySelectorAll('.legend2 .traces')).find(t => (t as Element).textContent === 'c1') as Element
+      const r = item.querySelector('.legend2toggle')!.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    }, f as any)
+    await page.mouse.dblclick(at.x, at.y)
+    await page.waitForFunction(() => (document.getElementById('chart') as any)._fullData.some((t: any) => t.visible === 'legendonly'), undefined, { timeout: 5000 })
+    const visible = await page.evaluate(() => (document.getElementById('chart') as any)._fullData.map((t: any) => `${t.name}:${t.visible}`))
+    expect(visible).toEqual(['a1:true', 'a2:true', 'lone:true', 'c1:true', 'c2:legendonly'])
   }))
 })

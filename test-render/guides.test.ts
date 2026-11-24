@@ -73,8 +73,8 @@ const MTCARS = {
 }
 const PLOTS = makePlots(MTCARS)
 /**
- * p1 with a two-entry legend at Plotly's default place, which widens the right margin. The entries are long, so
- * the legend takes about a third of the width: without the allowance, the strips would come out far too narrow.
+ * p1 with a two-entry legend with long entries. In M1 it stood at Plotly's default place and widened the right
+ * margin; since M2 it stands in p1's own strip.
  */
 const P1_LEGEND: Figure = {
   data: [
@@ -120,11 +120,11 @@ describe.each(['plotly2', 'plotly4'])('bar room with %s', bundle => {
     expect(m.marginR).toBe(20) // the bar sits inside the plot area: no auto-margin
   }))
 
-  it('clears the neighbour tick labels with a visible legend at default margins', () => open(async page => {
-    // Composed at the size it renders at, so the strip depends on the legend allowance (M1 gate, reviewers A4 and B3).
+  it('clears the neighbour tick labels when the neighbour shows its own legend', () => open(async page => {
+    // M1 gate (reviewers A4 and B3) checked this against a figure-edge legend; since M2 the legend stands in p1's
+    // own strip and takes nothing from the plot area, and the bar must still clear p1's tick labels.
     const m = await measure(page, compose(row(plot(PLOTS.p3_bar), plot(P1_LEGEND)), { width: 960, height: 640 }))
     const [p3, p1] = m.panels
-    expect(m.marginR).toBeGreaterThan(20) // the legend widened the right margin
     expect(m.bars[0]!.x1).toBeLessThanOrEqual(p3!.cell.x1 + 1)
     expect(m.bars[0]!.x1).toBeLessThan(p1!.ticksLeft)
   }))
