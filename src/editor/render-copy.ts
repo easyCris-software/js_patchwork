@@ -1,0 +1,74 @@
+import { keyFromAxisId } from '../axes'
+import { ownerKey, resolveSource } from '../recipe/sources'
+import { findNode } from '../recipe/tree'
+import type { Recipe, SourceMap } from '../recipe/types'
+import type { ComposeMeta, ComposeResult, Layout, Trace } from '../types'
+
+/**
+ * A copy Plotly may mutate: objects, arrays and typed-array views are cloned
+ * all the way down; primitives are kept.
+ */
+export function copyOptions<T>(value: T): T {
+  if (ArrayBuffer.isView(value)) return (value as unknown as { slice(): T }).slice()
+  if (Array.isArray(value)) return value.map(copyOptions) as T
+  if (typeof value === 'object' && value !== null) {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value)) out[k] = copyOptions(v)
+    return out as T
+  }
+  return value
+}
+
+/** Trace fields Plotly only reads, shared with the source instead of copied (large coordinate buffers). */
+const SHARED_TRACE_FIELDS = new Set(['x', 'y'])
+
+/** A trace copy that owns every mutable option and shares the read-only coordinate buffers. */
+function copyTrace(trace: Trace): Trace {
+  const out: Trace = {}
+  for (const [key, value] of Object.entries(trace)) out[key] = SHARED_TRACE_FIELDS.has(key) ? value : copyOptions(value)
+  return out
+}
+
+export interface RenderState { document: string; selectionEpoch: number; generation: number }
+
+/**
+ * The disposable copy handed to `Plotly.react`. On top of the canonical
+ * figure it adds render-only tags: stable trace `uid`s, per-axis and figure
+ * `uirevision`, `selectionrevision`, and an `editrevision` that changes on
+ * every render so the recipe stays the source of truth.
+ */
+export function renderCopy(figure: ComposeResult, recipe: Recipe, sources: SourceMap, state: RenderState): { data: Trace[]; layout: Layout } {
+  const meta = (figure.layout.meta as { compose: ComposeMeta }).compose
+  const sourceOf = (panel: string) => {
+    const node = findNode(recipe, panel)?.node
+    if (node?.kind !== 'panel') return undefined
+    const resolved = resolveSource(sources, node.source)
+    return resolved && { key: node.source, ...resolved }
+  }
+  const data = figure.data.map((trace, i) => {
+    const out = copyTrace(trace)
+    const owner = meta.traces[i]
+    const source = owner && sourceOf(owner.panel)
+    if (owner && source) out.uid = `${owner.panel}|${source.key}|${ownerKey('trace', source.figure.data, owner.index, source.revision)}`
+    return out
+  })
+  const layout = copyOptions(figure.layout)
+  for (const panel of meta.panels) {
+    const source = sourceOf(panel.id)
+    for (const [sourceAxis, outputAxis] of Object.entries(panel.axisMap)) {
+      const axis = layout[keyFromAxisId(outputAxis)]
+      if (typeof axis === 'object' && axis !== null) {
+        (axis as Record<string, unknown>).uirevision = `${panel.id}|${sourceAxis}|${source?.revision ?? ''}`
+      }
+    }
+  }
+  layout.uirevision = state.document
+  layout.selectionrevision = `${state.document}|${state.selectionEpoch}`
+  layout.editrevision = state.generation
+  return { data, layout }
+}
+
+/** The copy handed to `Plotly.toImage`: the canonical figure, owned options, shared coordinates. */
+export function exportCopy(figure: { data: Trace[]; layout: Layout }): { data: Trace[]; layout: Layout } {
+  return { data: figure.data.map(copyTrace), layout: copyOptions(figure.layout) }
+}

@@ -1,0 +1,47 @@
+import { expect, it } from 'vitest'
+import { exportCopy, renderCopy } from '../../src/editor/render-copy'
+import { composeRecipe, createRecipe, swapNodes } from '../../src/index'
+import { deepFreeze } from '../helpers'
+import { sources } from '../recipe/fixtures'
+
+it('shares trace coordinates and owns mutable options on both copy paths', () => {
+  const x = [1,2], y = new Float64Array([3,4]), range = [0,10], colors = ['red','blue']
+  const src = { a: { data: [{ type: 'scatter', x, y, marker: { color: colors } }], layout: { xaxis: { range } } } }
+  const recipe = createRecipe(['a']), figure = deepFreeze(composeRecipe(recipe, src))
+  for (const out of [renderCopy(figure, recipe, src, { document: 'd', selectionEpoch: 0, generation: 1 }), exportCopy(figure)]) {
+    expect(out.data[0]!.x).toBe(x); expect(out.data[0]!.y).toBe(y)
+    const axis = out.layout.xaxis as { range: number[] }
+    axis.range[0] = 2
+    expect((figure.layout.xaxis as {range: number[]}).range).toEqual([0,10])
+    expect(range).toEqual([0,10])
+    expect((out.data[0]!.marker as {color: string[]}).color).not.toBe(colors)
+  }
+  expect(Array.from(y)).toEqual([3,4])
+})
+it('adds stable uids and axis revisions only to the render copy', () => {
+  const s = sources(), r = createRecipe(['a', 'a']), canonical = deepFreeze(composeRecipe(r, s))
+  const copy = renderCopy(canonical, r, s, { document: 'd1', selectionEpoch: 0, generation: 7 })
+  expect(copy.data.map(t => t.uid)).toEqual(['p2|a|uid:u-t1', 'p3|a|uid:u-t1'])
+  expect(copy.layout).toMatchObject({ uirevision: 'd1', selectionrevision: 'd1|0', editrevision: 7 })
+  expect((copy.layout.xaxis as any).uirevision).toBe('p2|x|a')
+  expect(canonical.data[0]!.uid).toBe('u-t1'); expect(canonical.layout).not.toHaveProperty('uirevision')
+  const swapped = swapNodes(r, 'p2', 'p3')
+  expect(renderCopy(composeRecipe(swapped, s), swapped, s, { document: 'd1', selectionEpoch: 0, generation: 8 }).data.map(t => t.uid))
+    .toEqual(copy.data.map(t => t.uid))
+})
+it('exports canonical options and preserves source identity', () => {
+  const r = createRecipe(['a']), s = sources(), figure = composeRecipe(r,s)
+  const copy = exportCopy(figure)
+  expect(copy).toEqual({ data: figure.data, layout: figure.layout })
+  expect(copy.layout).not.toBe(figure.layout); expect(copy.data[0]!.uid).toBe('u-t1')
+  expect(copy.data[0]!.x).toBe(figure.data[0]!.x)
+})
+
+it('copies typed arrays in mutable options and leaves the source buffer untouched', () => {
+  const sizes = new Float64Array([4, 5])
+  const figure = composeRecipe(createRecipe(['a']), { a: { data: [{ type: 'scatter', x: [1, 2], y: [1, 2], marker: { size: sizes } }] } })
+  const out = exportCopy(figure)
+  const copied = (out.data[0]!.marker as { size: Float64Array }).size
+  expect(copied).not.toBe(sizes); expect(copied).toBeInstanceOf(Float64Array); copied[0] = 9
+  expect(Array.from(sizes)).toEqual([4, 5])
+})

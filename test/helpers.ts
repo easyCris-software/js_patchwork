@@ -6,9 +6,9 @@ export const fig = (trace: Partial<Trace> = {}, layout?: Layout): Figure => ({
   ...(layout === undefined ? {} : { layout }),
 })
 
-/** Freezes `value` and everything reachable from it. */
+/** Freezes `value` and everything reachable from it. Typed-array views cannot be frozen, so they are skipped; snapshot their values to detect writes. */
 export function deepFreeze<T>(value: T): T {
-  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+  if (value !== null && typeof value === 'object' && !ArrayBuffer.isView(value) && !Object.isFrozen(value)) {
     Object.freeze(value)
     for (const key of Object.keys(value)) deepFreeze((value as Record<string, unknown>)[key])
   }
