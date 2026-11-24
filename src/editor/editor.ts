@@ -7,13 +7,14 @@ import { swapNodes } from '../recipe/structure'
 import { allPanels } from '../recipe/tree'
 import type { Recipe, SourceMap } from '../recipe/types'
 import type { ComposeMeta, ComposeResult, Layout } from '../types'
+import { commands, type CommandContext, type CommandOutcome } from './commands'
 import { History } from './history'
 import { createOverlay } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
 import { liveAxisFacts, plotArea } from './plotly-facts'
 import { renderCopy } from './render-copy'
 import { Renderer, type View } from './renderer'
-import { EditorError, type Editor, type EditorEvents, type EditorOptions } from './types'
+import { EditorError, type CommandResult, type Editor, type EditorEvents, type EditorOptions } from './types'
 
 type GraphDiv = HTMLDivElement & {
   on?(event: string, fn: (data: unknown) => void): void
@@ -209,7 +210,23 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   /** Each panel's source key and revision, to tell when a refresh invalidates point selections. */
   const revisions = (src: SourceMap) => allPanels(history.current).map(p => `${p.id}=${p.source}@${resolveSource(src, p.source)?.revision ?? ''}`).join('|')
 
+  /** Runs a command against the confirmed view; a success is committed as one undo step. */
+  const run = (cause: string, fn: (ctx: CommandContext) => CommandOutcome): CommandResult => {
+    check()
+    const view = renderer.current
+    if (!view) return { ok: false, code: 'not-ready', reason: 'The editor has not rendered yet.' }
+    const outcome = fn({ recipe: history.current, sources, figure: view.figure, selection, gd: plotDiv })
+    if (outcome.result.ok && outcome.next) api.apply(() => outcome.next!, cause)
+    return outcome.result
+  }
+
   const api: Editor = {
+    matchAppearance: parts => run('match-appearance', ctx => commands.matchAppearance(ctx, parts)),
+    equalSizes: dimension => run('equal-sizes', ctx => commands.equalSizes(ctx, dimension)),
+    makeUniform: () => run('make-uniform', ctx => commands.makeUniform(ctx)),
+    copyRange: letter => run('copy-range', ctx => commands.copyRange(ctx, letter)),
+    linkAxes: letter => run('link-axes', ctx => commands.linkAxes(ctx, letter)),
+    unlinkAxes: letter => run('unlink-axes', ctx => commands.unlinkAxes(ctx, letter)),
     get recipe() { return history.current },
     get figure() { return renderer.current?.figure ?? compose(history.current, sources) },
     get selection() { return [...selection] },

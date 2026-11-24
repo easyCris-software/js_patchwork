@@ -80,6 +80,13 @@
       const toolbar = document.getElementById('toolbar')
       const button = (label, action) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click', action); toolbar.append(b); return b }
       button('Add text', () => editor.startText())
+      const report = result => { if (!result.ok) console.warn(result.reason) }
+      button('Match appearance', () => report(editor.matchAppearance()))
+      button('Equal widths', () => report(editor.equalSizes('width')))
+      button('Make uniform', () => report(editor.makeUniform()))
+      button('Copy x range', () => report(editor.copyRange('x')))
+      button('Link x', () => report(editor.linkAxes('x')))
+      button('Unlink x', () => report(editor.unlinkAxes('x')))
       const plot = () => element.querySelector('.jsp-plot')
 
       if (params.get('delay') === '1') {

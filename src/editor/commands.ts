@@ -1,0 +1,139 @@
+import { keyFromAxisId } from '../axes'
+import { copyRange } from '../recipe/edits'
+import { RecipeError } from '../recipe/errors'
+import { checkAxisCompatibility } from '../recipe/facts'
+import { linkAxes, unlinkAxes } from '../recipe/links'
+import { equalSizes } from '../recipe/sizes'
+import { resolveSource } from '../recipe/sources'
+import { matchAppearance } from '../recipe/style'
+import { findNode } from '../recipe/tree'
+import type { AxisFacts, Recipe, SourceMap } from '../recipe/types'
+import { discoverAxes } from '../remap'
+import type { ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
+import { liveAxisFacts, liveRange } from './plotly-facts'
+import type { CommandResult } from './types'
+
+type Letter = 'x' | 'y'
+
+export interface CommandContext {
+  recipe: Recipe
+  sources: SourceMap
+  /** The canonical figure on screen. */
+  figure: ComposeResult
+  /** Selected panel ids; the first is the reference. */
+  selection: readonly string[]
+  /** The live graph div, for facts and ranges. */
+  gd: HTMLElement
+}
+
+/** A command's outcome, and the recipe to commit as one undo step when it succeeded. */
+export interface CommandOutcome { result: CommandResult; next?: Recipe }
+
+const fail = (code: string, reason: string): CommandOutcome => ({ result: { ok: false, code, reason } })
+const ok = (next: Recipe, warnings: ComposeWarning[] = []): CommandOutcome => ({ result: { ok: true, warnings }, next })
+const caught = (error: unknown): CommandOutcome => {
+  if (error instanceof RecipeError) return fail(error.code, error.message)
+  throw error
+}
+
+/** Each selected panel's first source axis of `letter`, its output axis key and its tag, or why it has none. */
+function axesOf(ctx: CommandContext, letter: Letter) {
+  const meta = (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
+  const annotations = (ctx.figure.layout.annotations as Layout[] | undefined) ?? []
+  const tagOf = (panel: string) => {
+    const i = meta.annotations.findIndex(o => o.kind === 'tag' && o.panel === panel)
+    return i >= 0 ? String(annotations[i]?.text ?? panel) : panel
+  }
+  return ctx.selection.map(panel => {
+    const node = findNode(ctx.recipe, panel)?.node
+    const source = node?.kind === 'panel' ? resolveSource(ctx.sources, node.source) : undefined
+    const axis = source ? discoverAxes(source.figure)[letter][0] : undefined
+    const output = axis === undefined ? undefined : meta.panels.find(p => p.id === panel)?.axisMap[axis]
+    return { panel, axis, revision: source?.revision, key: output === undefined ? undefined : keyFromAxisId(output), label: `Panel ${tagOf(panel)}'s ${letter} axis` }
+  })
+}
+
+/** Live facts of every member, checked against the first: all or nothing. */
+function checkedMembers(ctx: CommandContext, letter: Letter) {
+  const members = axesOf(ctx, letter)
+  const missing = members.find(m => m.axis === undefined || m.key === undefined)
+  if (missing) return { failure: fail('missing-axis', `${missing.label.replace(/'s \w axis$/, '')} has no ${letter} axis.`) }
+  const facts = members.map(m => liveAxisFacts(ctx.gd, m.key!))
+  const unknown = facts.findIndex(f => f === undefined)
+  if (unknown >= 0) return { failure: fail('missing-axis', `${members[unknown]!.label} is not drawn.`) }
+  const warnings: ComposeWarning[] = []
+  for (let i = 1; i < members.length; i++) {
+    for (const problem of checkAxisCompatibility(facts[0]!, facts[i]!)) {
+      const message = `${members[i]!.label}: ${problem.message}`
+      if (problem.blocking) return { failure: fail(problem.code, message) }
+      warnings.push({ code: 'titles-differ', message, panels: [members[i]!.panel] })
+    }
+  }
+  return { members: members.map((m, i) => ({ ...m, facts: facts[i] as AxisFacts })), warnings }
+}
+
+const needs = (ctx: CommandContext, count: number) =>
+  ctx.selection.length < count ? fail('need-selection', `Select at least ${count} panel${count === 1 ? '' : 's'}; the first is the reference.`) : undefined
+
+export const commands = {
+  matchAppearance(ctx: CommandContext, parts?: Array<'text' | 'axes'>): CommandOutcome {
+    const missing = needs(ctx, 2)
+    if (missing) return missing
+    try {
+      return ok(matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1), ...(parts && { parts }) }))
+    } catch (e) { return caught(e) }
+  },
+
+  equalSizes(ctx: CommandContext, dimension: 'width' | 'height' | 'both'): CommandOutcome {
+    const missing = needs(ctx, 2)
+    if (missing) return missing
+    try {
+      const { recipe, warnings } = equalSizes(ctx.recipe, { panels: [...ctx.selection], dimension })
+      return ok(recipe, warnings)
+    } catch (e) { return caught(e) }
+  },
+
+  /** Match appearance, then equal sizes in both dimensions: validated together, one undo step. */
+  makeUniform(ctx: CommandContext): CommandOutcome {
+    const missing = needs(ctx, 2)
+    if (missing) return missing
+    try {
+      const styled = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1) })
+      const { recipe, warnings } = equalSizes(styled, { panels: [...ctx.selection], dimension: 'both' })
+      return ok(recipe, warnings)
+    } catch (e) { return caught(e) }
+  },
+
+  /** Copies the reference's live range to every other selected panel. */
+  copyRange(ctx: CommandContext, letter: Letter): CommandOutcome {
+    const missing = needs(ctx, 2)
+    if (missing) return missing
+    const checked = checkedMembers(ctx, letter)
+    if (checked.failure) return checked.failure
+    const [reference, ...targets] = checked.members
+    const range = liveRange(ctx.gd, reference!.key!)
+    if (range === undefined) return fail('missing-axis', `${reference!.label} has no range yet.`)
+    try {
+      return ok(copyRange(ctx.recipe, { to: targets.map(t => ({ panel: t.panel, axis: t.axis!, facts: t.facts })), range }), checked.warnings)
+    } catch (e) { return caught(e) }
+  },
+
+  /** Links every selected panel's axis to the reference's. */
+  linkAxes(ctx: CommandContext, letter: Letter): CommandOutcome {
+    const missing = needs(ctx, 2)
+    if (missing) return missing
+    const checked = checkedMembers(ctx, letter)
+    if (checked.failure) return checked.failure
+    try {
+      const members = checked.members.map(m => ({ panel: m.panel, axis: m.axis!, revision: m.revision!, facts: m.facts }))
+      return ok(linkAxes(ctx.recipe, members).recipe, checked.warnings)
+    } catch (e) { return caught(e) }
+  },
+
+  unlinkAxes(ctx: CommandContext, letter: Letter): CommandOutcome {
+    const missing = needs(ctx, 1)
+    if (missing) return missing
+    const members = axesOf(ctx, letter).filter(m => m.axis !== undefined).map(m => ({ panel: m.panel, axis: m.axis! }))
+    try { return ok(unlinkAxes(ctx.recipe, members)) } catch (e) { return caught(e) }
+  },
+}

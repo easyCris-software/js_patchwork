@@ -62,6 +62,18 @@ export interface Editor {
   apply(fn: (r: Recipe) => Recipe, cause?: string): void
   /** Selects panels; with `add`, toggles each in or out of the selection. Emits `selection`. */
   select(ids: string[], opts?: { add?: boolean }): void
+  /** Copies the reference's styling (axes, text, or both) to the other selected panels. */
+  matchAppearance(parts?: Array<'text' | 'axes'>): CommandResult
+  /** Evens the selected panels' widths, heights or both by changing track weights. */
+  equalSizes(dimension: 'width' | 'height' | 'both'): CommandResult
+  /** Match appearance and Equal sizes (both), as one undo step. */
+  makeUniform(): CommandResult
+  /** Copies the reference's live range on `letter` to the other selected panels; refuses incompatible axes. */
+  copyRange(letter: 'x' | 'y'): CommandResult
+  /** Links the selected panels' first `letter` axes so they zoom together; refuses incompatible axes. */
+  linkAxes(letter: 'x' | 'y'): CommandResult
+  /** Removes the selected panels' first `letter` axes from their links. */
+  unlinkAxes(letter: 'x' | 'y'): CommandResult
   /** Add-text mode: the next click adds a note reading "Text" (a panel note inside a plotting area, else a page note). */
   startText(): void
   /** Leaves add-text mode. */
