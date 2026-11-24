@@ -49,6 +49,8 @@ Then they export exactly what they arranged.
 - Editing source shapes. Shape dragging stays off.
 - Writing edits back into the host's source plots.
 - The old v0.2 roadmap items: per-panel legends and `guideArea()`, axis and axis-title collection, insets, and named design areas. They move to v0.3 (§13).
+  - **Amended 2026-11-24:** per-panel continuous colour bars (§6, "Colour bars"), and dragging the legend and colour bars (§9), are now in v0.2 (plan `2026-11-24-js-patchwork-guides.md`).
+  - Per-panel discrete legends, shared colour scales (`coloraxis`) and `guideArea()` stay in v0.3.
   - Style broadcast is kept as `setAxisStyle` / Match appearance.
   - Axis sharing is kept as Link axes.
 
@@ -111,6 +113,7 @@ interface Recipe {
   sliceVisibility?: Record<string, boolean> // label → visible; Plotly pie legend clicks affect this label figure-wide
   links?: AxisLink[]
   options?: { gap?: { x?: number; y?: number }; margin?: { t?: number; r?: number; b?: number; l?: number }; width?: number; height?: number }
+  legend?: { x: number; y: number }  // a dragged legend's position, in paper fractions (amended 2026-11-24)
 }
 type RecipeNode = RecipePanel | RecipeSpacer | RecipeComposition
 interface RecipeComposition { kind: 'composition'; id: string; layout: LayoutSpec; children: RecipeNode[] }
@@ -127,6 +130,7 @@ interface RecipePanel {
   traces?: Record<string, { visible: true | 'legendonly' }>   // uid:<uid> or revision-bound index
   shapes?: Record<string, { visible: true | 'legendonly' }>   // name:<name> or revision-bound index
   notes?: Note[]
+  colorbars?: Record<string, { x: number; y: number }>  // dragged colour bars by trace owner key, in paper fractions (amended 2026-11-24)
 }
 interface AxisOverride { title?: string | null; range?: [number | string, number | string] | 'auto'; rangeFacts?: AxisFacts; style?: AxisStyle }   // rangeFacts: the axis type and categories when the range was set
 interface Note { id: string; text: string; x: number; y: number; xanchor?: string; yanchor?: string; font?: Font; bgcolor?: string; bordercolor?: string; borderwidth?: number }
@@ -212,6 +216,31 @@ type AnnotationOwner =
 
 **Tags after a reorder:** tags are assigned by position, as in v0.1. After a reorder, the top-left panel is still "A". The title, notes and overrides travel with the panel.
 
+### Colour bars (amended 2026-11-24)
+
+The full design, its truth table and its measurements are in `docs/superpowers/plans/2026-11-24-js-patchwork-guides.md`, "Design". In short:
+
+**Detection.** A trace draws a colour bar exactly when Plotly draws one: the rendered count is the oracle, not the resolved `showscale`. The rule depends on:
+- the trace type;
+- the final visibility, after the recipe's legend clicks;
+- `mode`, including Plotly's default by point count;
+- `contours.coloring`;
+- `marker.color` or `marker.colors`.
+
+`coloraxis` and `container` references stay refused.
+
+**Legacy titles.** Legacy colour-bar titles (a string `title`, `titlefont`, `titleside`), as R's ggplotly writes them, are normalized on a copy. Plotly 4 drops the string form.
+
+**Placement.** Each drawn bar is placed beside its own panel, in a strip that is added to the panel's grid track **before** the weights are shared out, as patchwork does. So weights keep sizing the plotting areas, and Equal sizes keeps meaning equal plotting areas. Further rules:
+- Strips are measured against the plot area.
+- A nested group's strips stay inside the group.
+- Strips are capped at 35% of a composition, with warning `guides-crowded`.
+- A panel's slot (its card) covers its plot and its strip.
+
+**Collection.** In a `collect` scope, bars that draw the same guide are shown once, beside the scope. "The same guide" means the same orientation, colour scale and direction, range, ticks, title and size, compared conservatively in the spirit of patchwork's `all.equal`. The shown bar is the first whose trace is still visible.
+
+**Dragged bars.** A dragged bar floats at its stored page position and gives up its strip.
+
 ## 7. Operations
 
 Operations are pure. By default `(recipe, …) → Recipe`. `equalSizes` returns `{ recipe, warnings }` so script callers can inspect a partially achieved geometric result. The ones that create something return `{ recipe, id }`. They throw `RecipeError('unknown-id' | 'bad-value' | …)` for bad input.
@@ -264,6 +293,11 @@ Operations are pure. By default `(recipe, …) → Recipe`. `equalSizes` returns
 4. Problems:
    - A holder spanning more than one track along that dimension throws `spans-tracks`.
    - If panels still differ after the change because of nesting, they get warning `sizes-not-equal`. Example: two panels whose holders share a row, but one is inside a column of two.
+
+**Guide positions** (amended 2026-11-24)
+- `setLegendPosition(r, { x, y } | undefined)` stores or clears the dragged legend position.
+- `setColourBarPosition(r, panel, traceKey, { x, y } | undefined)` stores or clears one dragged colour bar, keyed by the trace's owner key.
+- Both use paper fractions. `composeRecipe` clamps a stored position to the figure's container.
 
 ## 8. Safety checks for ranges and links
 
@@ -365,6 +399,10 @@ const editor = createEditor(element, {
 | Panel title | its panel | yes | snaps back: placed by layout |
 | Subtitle, caption, figure title | the page | yes | snaps back |
 | Tag | position | no: text snaps back, with warning `tags-follow-order` | snaps back |
+| Legend (amended 2026-11-24) | the page; stays where dropped | no | yes, through Plotly's own legend drag; stored as `legend` in paper coordinates and clamped to the figure |
+| Colour bar (amended 2026-11-24) | its trace's panel; stays where dropped | no | yes, through Plotly's own colour-bar drag; stored in the panel's `colorbars` by trace owner key, in paper coordinates. The dragged bar floats and its panel takes back its strip. |
+
+`resetGuides()` returns the legend and every colour bar to their automatic positions in one undo step.
 
 **Adding and editing text**
 - `startText()` puts the editor in add-text mode. The next click inside a panel's plotting area creates a panel note there, reading "Text". A click anywhere else creates a page note. Then the mode ends.
@@ -499,10 +537,12 @@ The automated tests above prove each rule. The headed suite proves the whole pro
 - **Declared expectations.** Each case declares its expected verdict, with a reason for anything other than `match`.
   - The run fails when a measured verdict differs from its declaration, in either direction. A better result than declared usually means a measurement is wrong.
   - Changing a declaration is a recorded decision, and its reason appears in the report. Never change one only to make the run pass.
-- **p3's colour bar.** js-patchwork cannot draw colour bars yet (v0.1 rejects them).
-  - Outside the three guide-collection cases, both sides draw p3 without its colour bar, so the layout cases compare like with like.
-  - The guide-collection cases keep R's colour bars and are expected `partial`.
-  - The report also scores each affected layout against a second R rendering with upstream's original p3 guide visible, including nested compositions. This comparison includes the guide count and uses the same JS rendering as the layout comparison.
+- **p3's colour bar.** Amended 2026-11-24: js-patchwork draws colour bars (§6).
+  - Outside the three guide-collection cases, both sides still draw p3 without its colour bar, so those layout cases compare like with like.
+  - **The three guide-collection cases** are declared `match`. The JS fixture gives the third case its second title (`"another"`), as R's does.
+  - **The 14 layout cases that use p3** are also scored against a second R rendering with upstream's guide visible. The JS side renders them with `p3_bar`, and each is declared `match` through `expectedUpstream`.
+  - **Guide containers** are compared on both sides. A container is a guide box holding one or more guides, bars included. JS groups stacked bars into one container.
+  - **These declarations were made before the implementation**, as acceptance criteria. Changing one needs a recorded reason, never just the measured result.
 
 **Performance**
 - **Two datasets:**
@@ -528,7 +568,7 @@ The automated tests above prove each rule. The headed suite proves the whole pro
 The head-to-head with R patchwork is now part of v0.2 (§11).
 
 **v0.3 candidates** (ordered by what the parity results show):
-- per-panel legends and `guideArea()`;
+- per-panel discrete legends, shared colour scales (`coloraxis`) and `guideArea()`. Per-panel colour bars and dragging guides moved into v0.2 on 2026-11-24;
 - axis and axis-title collection;
 - insets;
 - named design areas;
