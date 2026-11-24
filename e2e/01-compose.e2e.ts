@@ -284,6 +284,55 @@ describe.each(['plotly2', 'plotly4'] as const)('composition walkthroughs with %s
     expect(out).toEqual(['Ctl', 'Ctl'])
   })
 
+  // Guides plan, M2 (Task 11): each plot keeps its own legend beside it, as R patchwork does; collecting pools them.
+  walk('compose-legends-per-panel', async page => {
+    const legendsOf = () => page.evaluate(() => {
+      const { __e2e: e } = window as any, gd = document.getElementById('chart') as any
+      return (Array.from(gd.querySelectorAll('.infolayer > g')) as Element[])
+        .map(g => ({ g, id: (g.getAttribute('class') ?? '').split(' ')[0]! }))
+        .filter(({ id }) => /^legend\d*$/.test(id))
+        .map(({ g, id }) => ({ id, box: e.box(g.querySelector('.bg') ?? g), entries: Array.from(g.querySelectorAll(`.traces text.${id}text`)).map(t => t.textContent) }))
+    }) as Promise<Array<{ id: string; box: { left: number; top: number; width: number; height: number }; entries: string[] }>>
+    const draw = (collect: boolean) => page.evaluate(async ({ W, H, collect }) => {
+      const { __api: api, __e2e: e } = window as any
+      const group = (prefix: string, levels: number[]) => ({
+        data: levels.map((v, k) => ({ type: 'scatter', mode: 'markers', name: `${prefix} ${v}`, x: [1, 2, 3], y: [k + 1, k + 3, k + 2], marker: { color: ['#F8766D', '#00BA38', '#619CFF'][k] } })),
+        layout: { legend: { title: { text: prefix } } },
+      })
+      const kids = [group('vs', [0, 1]), group('gear', [3, 4, 5])]
+      const gd = await e.draw(api.compose(collect ? api.wrap(kids, { guides: 'collect' }) : api.row(...kids), { width: W, height: H }))
+      return e.panels(gd).map((_: unknown, k: number) => e.axisBox(gd, k))
+    }, { W, H, collect }) as Promise<Array<{ left: number; top: number; width: number; height: number }>>
+
+    const plots = await draw(false)
+    const legends = await legendsOf()
+    expect(legends.map(l => l.entries)).toEqual([['vs 0', 'vs 1'], ['gear 3', 'gear 4', 'gear 5']])
+    legends.forEach((l, k) => {
+      expect(l.box.left).toBeGreaterThanOrEqual(plots[k]!.left + plots[k]!.width) // beside its own plot
+      near(l.box.top + l.box.height / 2, plots[k]!.top + plots[k]!.height / 2, 2) // centred on it, as R centres it
+    })
+    expect(legends[0]!.box.left + legends[0]!.box.width).toBeLessThanOrEqual(plots[1]!.left)
+    // A click in each plot's legend toggles only that trace.
+    for (const [legend, entry] of [['legend', 'vs 1'], ['legend2', 'gear 4']] as const) {
+      await page.waitForFunction(() => !document.querySelector('.notifier-note'), undefined, { timeout: 15000 })
+      const at = await page.evaluate(([legend, entry]) => {
+        const item = Array.from(document.querySelectorAll(`#chart .${legend} .traces`)).find(t => t.textContent === entry)!
+        const r = item.querySelector(`.${legend}toggle`)!.getBoundingClientRect()
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+      }, [legend, entry])
+      await page.mouse.click(at.x, at.y)
+      await page.waitForFunction(entry => (document.getElementById('chart') as any)._fullData.some((t: any) => t.name === entry && t.visible === 'legendonly'), entry, { timeout: 5000 })
+    }
+    const visible = await page.evaluate(() => (document.getElementById('chart') as any)._fullData.map((t: any) => `${t.name}:${t.visible}`))
+    expect(visible).toEqual(['vs 0:true', 'vs 1:legendonly', 'gear 3:true', 'gear 4:legendonly', 'gear 5:true'])
+
+    // The same group, collected: one legend for both plots, right of both.
+    const pooled = await draw(true)
+    const one = await legendsOf()
+    expect(one.map(l => l.entries)).toEqual([['vs 0', 'vs 1', 'gear 3', 'gear 4', 'gear 5']])
+    for (const p of pooled) expect(one[0]!.box.left).toBeGreaterThanOrEqual(p.left + p.width)
+  })
+
   walk('compose-secondary-axis', async page => {
     const out = await page.evaluate(async ({ W, H }) => {
       const { __api: api, __e2e: e } = window as any
