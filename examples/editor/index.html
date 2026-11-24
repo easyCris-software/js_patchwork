@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>js-patchwork editor</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #fff; }
+    #toolbar { display: flex; gap: 6px; padding: 6px 8px; }
+    #editor { width: 960px; height: 640px; }
+  </style>
+  <script>
+    // Load one of the two pinned Plotly bundles: ?plotly=plotly2 (default) or ?plotly=plotly4.
+    (function () {
+      var requested = new URLSearchParams(location.search).get('plotly') || 'plotly2'
+      var bundle = requested === 'plotly4' ? 'plotly4' : 'plotly2'
+      window.__plotlyReady = new Promise(function (resolve, reject) {
+        var script = document.createElement('script')
+        script.src = '../../node_modules/' + bundle + '/plotly.min.js'
+        script.onload = resolve
+        script.onerror = function () { reject(new Error('Could not load ' + script.src)) }
+        document.head.appendChild(script)
+      })
+    })()
+  </script>
+</head>
+<body>
+  <div id="toolbar"></div>
+  <div id="editor"></div>
+  <script type="module">
+    import * as api from '../../dist/index.js'
+    import { createEditor } from '../../dist/editor.js'
+    import { collectedSources, pieSources, rangedSources, sources } from './sources.js'
+
+    const params = new URLSearchParams(location.search)
+    const deepFreeze = value => {
+      if (value !== null && typeof value === 'object' && !ArrayBuffer.isView(value) && !Object.isFrozen(value)) {
+        Object.freeze(value)
+        for (const key of Object.keys(value)) deepFreeze(value[key])
+      }
+      return value
+    }
+    const demos = {
+      default: [() => ({ ...api.createRecipe(['a', 'b', 'c']), annotation: { tagLevels: 'A' } }), sources],
+      collected: [() => api.createRecipe(['k', 'm'], { guides: 'collect' }), collectedSources],
+      pies: [() => api.createRecipe(['p', 'q', 'g']), pieSources],
+      ranged: [() => api.createRecipe(['r']), rangedSources],
+    }
+
+    try {
+      await window.__plotlyReady
+      const Plotly = window.Plotly
+      const [makeRecipe, makeSources] = demos[params.get('recipe') || 'default'] ?? demos.default
+      const recipe = deepFreeze(makeRecipe())
+      const frozen = deepFreeze(makeSources())
+      window.__api = api
+      window.__sources = frozen
+      window.__pristine = makeSources()
+      window.__reactCalls = 0
+
+      // A PlotlyLike that counts renders and, with ?delay=1, can hold one render open.
+      let gate = null
+      const plotly = {
+        async react(el, data, layout, config) {
+          window.__reactCalls++
+          const held = gate
+          gate = null
+          if (held) { held.begin(); await held.released }
+          return Plotly.react(el, data, layout, config)
+        },
+        purge: el => Plotly.purge(el),
+        toImage: (figure, opts) => Plotly.toImage(figure, opts),
+      }
+
+      const element = document.getElementById('editor')
+      const editor = createEditor(element, { plotly, recipe, sources: frozen })
+      window.__editor = editor
+      const plot = () => element.querySelector('.jsp-plot')
+
+      if (params.get('delay') === '1') {
+        window.__armNextRender = () => {
+          let begin, release
+          const started = new Promise(resolve => { begin = resolve })
+          const released = new Promise(resolve => { release = resolve })
+          gate = { begin, released }
+          const handlers = plot()._ev.listeners('plotly_relayout')
+          return { started, release, oldRelayout: event => handlers.forEach(h => h(event)) }
+        }
+      }
+      window.__tagOwner = text => {
+        const figure = editor.figure
+        const owners = figure.layout.meta.compose.annotations
+        const i = owners.findIndex((o, k) => o.kind === 'tag' && figure.layout.annotations[k].text === text)
+        return i < 0 ? undefined : owners[i].panel
+      }
+      window.__nextConfirmedRenderFor = source => new Promise(resolve => {
+        const off = editor.on('render', () => {
+          const panels = editor.figure.layout.meta.compose.panels
+          const byId = new Map(api.allPanels(editor.recipe).map(p => [p.id, p.source]))
+          if (panels.length > 0 && panels.every(p => byId.get(p.id) === source)) { off(); resolve() }
+        })
+      })
+      window.__currentViewSnapshot = () => {
+        const figure = editor.figure, gd = plot()
+        const owner = figure.layout.meta.compose.panels.find(p => Object.values(p.axisMap).includes('x'))
+        const first = api.allPanels(editor.recipe)[0]
+        return {
+          sourceKeys: api.allPanels(editor.recipe).map(p => p.source),
+          canonicalNames: figure.data.map(t => t.name),
+          liveNames: gd.data.map(t => t.name),
+          xOwnerSource: owner ? api.findPanel(editor.recipe, owner.id).source : '',
+          liveTitle: gd._fullLayout.xaxis?.title?.text ?? '',
+          savedAxisTitle: first?.axes?.x?.title,
+          canUndo: editor.canUndo,
+        }
+      }
+      window.__renderedTraceColorsByUid = () => Object.fromEntries(plot()._fullData.map(t => [t.uid, t.marker?.color ?? t.line?.color]))
+
+      editor.on('render', () => {
+        window.__lastRender = { width: editor.figure.layout.width }
+        window.__ready = true
+      })
+    } catch (error) {
+      window.__editorError = String(error?.stack || error)
+    }
+  </script>
+</body>
+</html>

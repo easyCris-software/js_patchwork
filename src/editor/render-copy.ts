@@ -32,6 +32,16 @@ function copyTrace(trace: Trace): Trace {
 export interface RenderState { document: string; selectionEpoch: number; generation: number }
 
 /**
+ * The render-only trace uid for (panel, source key, trace key). Plotly puts
+ * uids into CSS selectors (colour bars, legends), so every character outside
+ * `[A-Za-z0-9-]` is written as `_` plus four hex digits: deterministic,
+ * reversible and safe in a selector.
+ */
+export function traceUid(panel: string, sourceKey: string, traceKey: string): string {
+  return `${panel}|${sourceKey}|${traceKey}`.replace(/[^A-Za-z0-9-]/g, c => `_${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+/**
  * The disposable copy handed to `Plotly.react`. On top of the canonical
  * figure it adds render-only tags: stable trace `uid`s, per-axis and figure
  * `uirevision`, `selectionrevision`, and an `editrevision` that changes on
@@ -49,7 +59,7 @@ export function renderCopy(figure: ComposeResult, recipe: Recipe, sources: Sourc
     const out = copyTrace(trace)
     const owner = meta.traces[i]
     const source = owner && sourceOf(owner.panel)
-    if (owner && source) out.uid = `${owner.panel}|${source.key}|${ownerKey('trace', source.figure.data, owner.index, source.revision)}`
+    if (owner && source) out.uid = traceUid(owner.panel, source.key, ownerKey('trace', source.figure.data, owner.index, source.revision))
     return out
   })
   const layout = copyOptions(figure.layout)

@@ -1,0 +1,34 @@
+import type { AxisFacts } from '../recipe/types'
+
+/**
+ * The only module that reads Plotly internals (`_fullLayout`), and only
+ * `_size`, an axis's `type`, `_categories` and `title.text`.
+ */
+type GraphDiv = HTMLElement & { _fullLayout?: Record<string, any>; layout?: Record<string, any> }
+
+/** The plotting area in pixels: Plotly's resolved margins, which a legend can grow past the composed ones. */
+export function plotArea(gd: HTMLElement): { l: number; t: number; w: number; h: number } {
+  const size = (gd as GraphDiv)._fullLayout?._size ?? {}
+  return { l: Number(size.l) || 0, t: Number(size.t) || 0, w: Number(size.w) || 0, h: Number(size.h) || 0 }
+}
+
+const TYPES = new Set(['linear', 'log', 'date', 'category', 'multicategory'])
+
+/** The axis type, categories in order and title Plotly actually drew. */
+export function liveAxisFacts(gd: HTMLElement, axisKey: string): AxisFacts | undefined {
+  const axis = (gd as GraphDiv)._fullLayout?.[axisKey]
+  if (!axis || !TYPES.has(axis.type)) return undefined
+  const facts: AxisFacts = { type: axis.type }
+  if ((axis.type === 'category' || axis.type === 'multicategory') && Array.isArray(axis._categories)) {
+    facts.categories = axis._categories.map((c: unknown) => (Array.isArray(c) ? [...c] : c))
+  }
+  const title = axis.title?.text
+  if (typeof title === 'string' && title.trim() !== '') facts.title = title
+  return facts
+}
+
+/** The range Plotly filled into the live layout on render. */
+export function liveRange(gd: HTMLElement, axisKey: string): [number | string, number | string] | undefined {
+  const range = (gd as GraphDiv).layout?.[axisKey]?.range
+  return Array.isArray(range) && range.length === 2 ? [range[0], range[1]] : undefined
+}

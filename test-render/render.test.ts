@@ -1,57 +1,15 @@
-import { readFile } from 'node:fs/promises'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { extname, relative, resolve } from 'node:path'
-import { chromium, type Browser, type Page } from 'playwright-core'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { Page } from 'playwright-core'
+import { describe, expect, it } from 'vitest'
+import { openPage, useBrowser } from './serve'
 
-const ROOT = resolve(import.meta.dirname, '..')
-const SERVED = ['examples/', 'dist/', 'node_modules/plotly2/', 'node_modules/plotly4/']
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8' }
-
-let server: Server
-let browser: Browser
-let base = ''
-
-beforeAll(async () => {
-  server = createServer(async (req, res) => {
-    const file = resolve(ROOT, '.' + decodeURIComponent(new URL(req.url ?? '/', 'http://local').pathname))
-    const path = relative(ROOT, file).replaceAll('\\', '/')
-    if (path.startsWith('..') || !SERVED.some(prefix => path.startsWith(prefix))) { res.writeHead(404).end(); return }
-    try {
-      const body = await readFile(file)
-      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' }).end(body)
-    } catch {
-      res.writeHead(404).end()
-    }
-  })
-  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  browser = await chromium.launch({ headless: true })
-})
-
-afterAll(async () => {
-  await browser?.close()
-  await new Promise<void>(done => (server ? server.close(() => done()) : done()))
-})
+useBrowser()
 
 /** Opens the example with one Plotly bundle; records every page error and failed request. */
 async function withExample(bundle: string, check: (page: Page) => Promise<void>) {
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
-  const errors: string[] = []
-  page.on('pageerror', error => errors.push(`pageerror: ${error.message}`))
-  page.on('console', message => { if (message.type() === 'error') errors.push(`console: ${message.text()}`) })
-  page.on('requestfailed', request => errors.push(`requestfailed: ${request.url()}`))
-  page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()}: ${response.url()}`) })
-  try {
-    await page.goto(`${base}/examples/browser/index.html?plotly=${bundle}`)
-    await page.waitForFunction(() => (window as any).__composeReady || (window as any).__composeError)
+  await openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, async page => {
     expect(await page.evaluate(() => (window as any).__composeError ?? null)).toBeNull()
     await check(page)
-    expect(errors).toEqual([])
-  } finally {
-    await page.close()
-  }
+  })
 }
 
 describe.each(['plotly2', 'plotly4'])('the browser example with %s', bundle => {

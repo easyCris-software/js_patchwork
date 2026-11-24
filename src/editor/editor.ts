@@ -1,0 +1,202 @@
+import { keyFromAxisId } from '../axes'
+import { composeRecipe } from '../recipe/compose-recipe'
+import { parseRecipe } from '../recipe/parse'
+import { resolveSource } from '../recipe/sources'
+import { allPanels } from '../recipe/tree'
+import type { Recipe, SourceMap } from '../recipe/types'
+import type { ComposeResult } from '../types'
+import { History } from './history'
+import { mapEvent, type PlotlyEvent } from './map-events'
+import { liveAxisFacts } from './plotly-facts'
+import { renderCopy } from './render-copy'
+import { Renderer, type View } from './renderer'
+import { EditorError, type Editor, type EditorEvents, type EditorOptions } from './types'
+
+type GraphDiv = HTMLDivElement & {
+  on?(event: string, fn: (data: unknown) => void): void
+  removeListener?(event: string, fn: (data: unknown) => void): void
+}
+type Listeners = { [K in keyof EditorEvents]: Set<(payload: EditorEvents[K]) => void> }
+
+const newDocumentId = () => `doc-${Math.random().toString(36).slice(2)}`
+
+/**
+ * An editor over a recipe, rendered into `element` with the host's Plotly.
+ * The recipe is the source of truth: every edit (drag, text, zoom, legend
+ * click, command) becomes one recipe operation and one undo step, and the
+ * figure is recomposed and re-rendered from it.
+ */
+export function createEditor(element: HTMLElement, options: EditorOptions): Editor {
+  const { plotly } = options
+  parseRecipe(options.recipe)
+  let sources = options.sources
+  const history = new History(options.recipe, options.historyLimit ?? 100)
+  let selection: string[] = []
+  let documentId = newDocumentId()
+  let selectionEpoch = 0
+  let renders = 0
+  let disposed = false
+  const listeners: Listeners = { change: new Set(), selection: new Set(), warning: new Set(), render: new Set(), add: new Set() }
+  /** Calls each listener; one that throws is reported asynchronously and never breaks the editor. */
+  const emit = <K extends keyof EditorEvents>(event: K, payload: EditorEvents[K]) => {
+    for (const fn of [...listeners[event]]) {
+      try { fn(payload) } catch (error) { setTimeout(() => { throw error }) }
+    }
+  }
+  const check = () => { if (disposed) throw new EditorError('destroyed', 'This editor was destroyed.') }
+
+  if (getComputedStyle(element).position === 'static') element.style.position = 'relative'
+  const plotDiv = document.createElement('div') as GraphDiv
+  plotDiv.className = 'jsp-plot'
+  plotDiv.style.cssText = 'width:100%;height:100%'
+  const overlay = document.createElement('div')
+  overlay.className = 'jsp-overlay'
+  overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none'
+  element.append(plotDiv, overlay)
+
+  const renderer = new Renderer(plotly, plotDiv)
+  const userConfig = options.plotlyConfig ?? {}
+  const config = {
+    ...userConfig,
+    edits: {
+      ...((userConfig.edits as Record<string, unknown> | undefined) ?? {}),
+      annotationPosition: true,
+      annotationText: true,
+      axisTitleText: options.axisTitlePlaceholders ?? true,
+    },
+  }
+
+  /** The element's pixel size: the figure's size unless the recipe fixes one. */
+  const size = () => {
+    const width = Math.round(element.clientWidth), height = Math.round(element.clientHeight)
+    return { ...(width > 0 && { width }), ...(height > 0 && { height }) }
+  }
+  const compose = (recipe: Recipe, src: SourceMap): ComposeResult => composeRecipe(recipe, src, { ...options.composeOptions, ...size() })
+
+  // ---- Plotly events, bound to the view that emitted them.
+  let installed: Array<[string, (data: unknown) => void]> = []
+  let installedGeneration = 0
+  const onPlotlyEvent = (view: View, event: PlotlyEvent) => {
+    // Ignore events from a superseded view, during a transition, after a document change or disposal.
+    if (disposed || renderer.transitioning || renderer.current?.generation !== view.generation || view.document !== documentId) return
+    const ctx = { recipe: view.recipe, figure: view.figure, sources: view.sources, facts: (out: string) => liveAxisFacts(plotDiv, keyFromAxisId(out)) }
+    let mapped
+    try { mapped = mapEvent(event, ctx) } catch { render(); return }
+    for (const w of mapped.warnings) emit('warning', w)
+    if (mapped.apply) {
+      let next: Recipe
+      try { next = mapped.apply(history.current); parseRecipe(next) } catch { render(); return }
+      history.push(next, mapped.cause, mapped.coalesceKey === undefined ? {} : { coalesceKey: mapped.coalesceKey })
+      emit('change', { recipe: history.current, cause: mapped.cause })
+      render()
+    } else if (mapped.revert) {
+      render()
+    }
+  }
+  const install = (view: View) => {
+    if (installedGeneration === view.generation) return
+    installedGeneration = view.generation
+    for (const [name, fn] of installed) plotDiv.removeListener?.(name, fn)
+    installed = [
+      ['plotly_relayout', data => onPlotlyEvent(view, { type: 'relayout', data: data as Record<string, unknown> })],
+      ['plotly_restyle', data => onPlotlyEvent(view, { type: 'restyle', data: data as [Record<string, unknown>, number[]] })],
+      ['plotly_update', data => {
+        const update = data as { data?: [Record<string, unknown>, number[]]; layout?: Record<string, unknown> }
+        onPlotlyEvent(view, { type: 'update', data: { data: update.data, layout: update.layout ?? {} } })
+      }],
+    ]
+    for (const [name, fn] of installed) plotDiv.on?.(name, fn)
+  }
+
+  // ---- Rendering: one serialized queue; the latest state wins.
+  let emittedGeneration = 0
+  let renderedSize = ''
+  const render = () => {
+    if (disposed) return
+    const started = performance.now()
+    renderer.request(() => {
+      const recipe = history.current, src = sources
+      const figure = compose(recipe, src)
+      const copy = renderCopy(figure, recipe, src, { document: documentId, selectionEpoch, generation: ++renders })
+      renderedSize = JSON.stringify(size())
+      return { figure, recipe, sources: src, document: documentId, data: copy.data, layout: copy.layout, config }
+    }).then(view => {
+      if (disposed || view.generation === emittedGeneration) return
+      emittedGeneration = view.generation
+      install(view)
+      emit('render', { generation: view.generation, ms: performance.now() - started })
+    }).catch(error => {
+      if (disposed) return
+      emit('warning', { code: 'render-failed', message: `Rendering failed: ${(error as Error)?.message ?? String(error)}` })
+    })
+  }
+
+  const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
+    if (!disposed && JSON.stringify(size()) !== renderedSize) render()
+  })
+  resize?.observe(element)
+  render()
+
+  /** Each panel's source key and revision, to tell when a refresh invalidates point selections. */
+  const revisions = (src: SourceMap) => allPanels(history.current).map(p => `${p.id}=${p.source}@${resolveSource(src, p.source)?.revision ?? ''}`).join('|')
+
+  return {
+    get recipe() { return history.current },
+    get figure() { return renderer.current?.figure ?? compose(history.current, sources) },
+    get selection() { return [...selection] },
+    get canUndo() { return history.canUndo },
+    get canRedo() { return history.canRedo },
+    apply(fn, cause = 'apply') {
+      check()
+      const next = fn(history.current)
+      parseRecipe(next)
+      history.push(next, cause)
+      emit('change', { recipe: history.current, cause })
+      render()
+    },
+    setRecipe(recipe) {
+      check()
+      parseRecipe(recipe)
+      history.reset(recipe)
+      selection = []
+      documentId = newDocumentId()
+      selectionEpoch = 0
+      emit('selection', { ids: [] })
+      render()
+    },
+    setSources(next) {
+      check()
+      if (revisions(next) !== revisions(sources)) selectionEpoch++
+      sources = next
+      render()
+    },
+    undo() {
+      check()
+      const recipe = history.undo()
+      if (recipe) { emit('change', { recipe, cause: 'undo' }); render() }
+    },
+    redo() {
+      check()
+      const recipe = history.redo()
+      if (recipe) { emit('change', { recipe, cause: 'redo' }); render() }
+    },
+    on(event, fn) {
+      check()
+      const set = listeners[event] as Set<typeof fn>
+      set.add(fn)
+      return () => { set.delete(fn) }
+    },
+    destroy() {
+      check()
+      disposed = true
+      renderer.dispose()
+      resize?.disconnect()
+      for (const [name, fn] of installed) plotDiv.removeListener?.(name, fn)
+      installed = []
+      for (const set of Object.values(listeners)) set.clear()
+      plotly.purge(plotDiv)
+      plotDiv.remove()
+      overlay.remove()
+    },
+  }
+}

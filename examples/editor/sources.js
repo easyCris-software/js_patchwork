@@ -1,0 +1,48 @@
+// Source figures for the editor demo. Plain Plotly figure JSON.
+
+/** The three acceptance sources: A a titled scatter, B bars with an overlaying y2, C two lines. */
+export function sources() {
+  return {
+    a: {
+      data: [{ type: 'scatter', mode: 'markers', name: 'T1', uid: 'u-t1', x: [1, 2, 3, 4], y: [2, 4, 3, 5] }],
+      layout: { title: { text: 'Treatment response' } },
+    },
+    b: {
+      data: [
+        { type: 'bar', name: 'D1', x: ['lo', 'mid', 'hi'], y: [1, 3, 2], marker: { color: '#1f77b4' } },
+        { type: 'scatter', mode: 'lines', name: 'D2', x: ['lo', 'mid', 'hi'], y: [10, 30, 20], yaxis: 'y2' },
+      ],
+      layout: { yaxis2: { overlaying: 'y', side: 'right' } },
+    },
+    c: {
+      data: [
+        { type: 'scatter', mode: 'lines', name: 'L1', uid: 'c1', x: [1, 2, 3, 4], y: [1, 3, 2, 4] },
+        { type: 'scatter', mode: 'lines', name: 'L2', uid: 'c2', x: [1, 2, 3, 4], y: [4, 2, 3, 1] },
+      ],
+    },
+  }
+}
+
+/** One scatter whose x axis has a fixed range, for the range-ownership test. */
+export function rangedSources() {
+  return { r: { data: [{ type: 'scatter', mode: 'markers', x: [0, 5, 10], y: [1, 3, 2] }], layout: { xaxis: { range: [0, 10] } } } }
+}
+
+/** Two sources with the same single black bar, Ctl, for collected legends. */
+export function collectedSources() {
+  const bar = () => ({ data: [{ type: 'bar', name: 'Ctl', x: ['a'], y: [1], marker: { color: '#000' } }] })
+  return { k: bar(), m: bar() }
+}
+
+/** Two pies sharing the label Control, and a scatter panel with a shape and a trace in one legend group. */
+export function pieSources() {
+  const pie = () => ({ data: [{ type: 'pie', labels: ['Control', 'Dose'], values: [1, 2] }] })
+  return {
+    p: pie(),
+    q: pie(),
+    g: {
+      data: [{ type: 'scatter', mode: 'markers', name: 'Points', legendgroup: 'g', x: [1, 2, 3], y: [1, 3, 2] }],
+      layout: { shapes: [{ type: 'line', name: 'Limit', legendgroup: 'g', showlegend: true, xref: 'x', yref: 'y', x0: 1, x1: 3, y0: 2, y1: 2 }] },
+    },
+  }
+}

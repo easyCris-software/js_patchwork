@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { exportCopy, renderCopy } from '../../src/editor/render-copy'
+import { exportCopy, renderCopy, traceUid } from '../../src/editor/render-copy'
 import { composeRecipe, createRecipe, swapNodes } from '../../src/index'
 import { deepFreeze } from '../helpers'
 import { sources } from '../recipe/fixtures'
@@ -21,7 +21,9 @@ it('shares trace coordinates and owns mutable options on both copy paths', () =>
 it('adds stable uids and axis revisions only to the render copy', () => {
   const s = sources(), r = createRecipe(['a', 'a']), canonical = deepFreeze(composeRecipe(r, s))
   const copy = renderCopy(canonical, r, s, { document: 'd1', selectionEpoch: 0, generation: 7 })
-  expect(copy.data.map(t => t.uid)).toEqual(['p2|a|uid:u-t1', 'p3|a|uid:u-t1'])
+  expect(copy.data.map(t => t.uid)).toEqual([traceUid('p2', 'a', 'uid:u-t1'), traceUid('p3', 'a', 'uid:u-t1')])
+  expect(traceUid('p2', 'a', 'uid:u-t1')).toBe('p2_007ca_007cuid_003au-t1')
+  for (const uid of copy.data.map(t => String(t.uid))) expect(uid).toMatch(/^[A-Za-z0-9_-]+$/) // Plotly builds CSS selectors from uids
   expect(copy.layout).toMatchObject({ uirevision: 'd1', selectionrevision: 'd1|0', editrevision: 7 })
   expect((copy.layout.xaxis as any).uirevision).toBe('p2|x|a')
   expect(canonical.data[0]!.uid).toBe('u-t1'); expect(canonical.layout).not.toHaveProperty('uirevision')

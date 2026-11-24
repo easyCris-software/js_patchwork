@@ -24,12 +24,22 @@
         "types": "./dist/index.d.cts",
         "default": "./dist/index.cjs"
       }
+    },
+    "./editor": {
+      "import": {
+        "types": "./dist/editor.d.ts",
+        "default": "./dist/editor.js"
+      },
+      "require": {
+        "types": "./dist/editor.d.cts",
+        "default": "./dist/editor.cjs"
+      }
     }
   },
   "scripts": {
     "build": "tsup",
     "test": "vitest run",
-    "test:render": "vitest run --config vitest.render.config.ts",
+    "test:render": "tsup && vitest run --config vitest.render.config.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

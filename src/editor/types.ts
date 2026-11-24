@@ -1,0 +1,72 @@
+import type { Recipe, SourceMap } from '../recipe/types'
+import type { ComposeOptions, ComposeResult, ComposeWarning } from '../types'
+
+/** The parts of plotly.js the editor uses. The host passes its own Plotly. */
+export interface PlotlyLike {
+  react(el: HTMLElement, data: unknown[], layout: unknown, config?: unknown): Promise<unknown>
+  purge(el: HTMLElement): void
+  toImage(
+    figure: { data: unknown[]; layout: unknown },
+    opts: { format: 'png' | 'svg' | 'jpeg' | 'webp'; width?: number; height?: number; scale?: number },
+  ): Promise<string>
+}
+
+export interface EditorOptions {
+  plotly: PlotlyLike
+  recipe: Recipe
+  sources: SourceMap
+  /** Host defaults; the recipe's own options win. Not saved with the recipe. */
+  composeOptions?: ComposeOptions
+  /** Merged with the `edits` flags the editor needs. */
+  plotlyConfig?: Record<string, unknown>
+  /** Plotly's faint "Click to enter … axis title" placeholders (never exported). Default true. */
+  axisTitlePlaceholders?: boolean
+  /** Undo steps kept. Default 100. */
+  historyLimit?: number
+}
+
+export interface EditorEvents {
+  change: { recipe: Recipe; cause: string }
+  selection: { ids: string[] }
+  warning: ComposeWarning
+  render: { generation: number; ms: number }
+  /** A blank slot's "Add a plot here" was used; the host picks a source and fills `{ into, at }`. */
+  add: { into: string; at: number }
+}
+
+export type CommandResult = { ok: true; warnings: ComposeWarning[] } | { ok: false; code: string; reason: string }
+
+export type EditorErrorCode = 'empty-figure' | 'destroyed'
+
+/** Thrown by an editor that was destroyed, or asked to export an empty figure. */
+export class EditorError extends Error {
+  readonly code: EditorErrorCode
+
+  constructor(code: EditorErrorCode, message: string) {
+    super(message)
+    this.name = 'EditorError'
+    this.code = code
+  }
+}
+
+export interface Editor {
+  /** The current recipe. */
+  readonly recipe: Recipe
+  /** The canonical figure of the last confirmed render: exactly `composeRecipe`'s output, at the element's size. */
+  readonly figure: ComposeResult
+  /** Selected panel ids, in selection order; the first is the reference. */
+  readonly selection: readonly string[]
+  readonly canUndo: boolean
+  readonly canRedo: boolean
+  /** Applies an operation as one undo step. Rethrows what `fn` throws, leaving the history unchanged. */
+  apply(fn: (r: Recipe) => Recipe, cause?: string): void
+  /** Opens another document: resets history, selection and transient view state. */
+  setRecipe(recipe: Recipe): void
+  /** Refreshes the sources without an undo step. */
+  setSources(sources: SourceMap): void
+  undo(): void
+  redo(): void
+  on<K extends keyof EditorEvents>(event: K, fn: (payload: EditorEvents[K]) => void): () => void
+  /** Removes overlays and listeners, then purges the plot. */
+  destroy(): void
+}
