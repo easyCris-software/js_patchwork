@@ -19,7 +19,7 @@ export type AxisStyle = Partial<Record<AxisStyleKey, unknown>>
 /** What is known about an axis: its type, category order and title. */
 export interface AxisFacts {
   type: 'linear' | 'log' | 'date' | 'category' | 'multicategory'
-  categories?: Array<string | number | Array<string | number>>
+  categories?: ReadonlyArray<string | number | ReadonlyArray<string | number>>
   title?: string
 }
 
