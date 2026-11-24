@@ -116,9 +116,10 @@ Then the legacy keys are removed. Only colour-bar hosts are touched.
   - the title: 0.6 × the title font size (14 by default) × its length;
   - or the longest `ticktext` entry, when there is one.
 - **Strips are fixed space added to grid tracks before the weights are shared out:**
-  - In each composition, a column track's strip is the largest strip among the direct panel children whose area ends in that column; a row track's bottom strip is defined the same way.
+  - In each composition, a column track's strip is the largest strip among the children whose area ends in that column: a direct panel's own strip, or a nested group's trailing strip (amended at Task 7; see below). A row track's bottom strip is defined the same way.
   - The plotting areas (axis domains) get the composition's space minus gaps and strips, split by the weights. So the weights keep sizing the plotting areas, as in patchwork, and panels in one column share one strip and stay aligned.
-  - A nested composition's panels take their strips from that composition's own tracks, and strips never reach the parent's tracks. A nested panel therefore aligns with its siblings inside its group, not with panels outside it; R aligns across levels. The difference is at most one strip's width, and the README states it.
+  - **Amended at Task 7 (from R's measurement).** A nested group's trailing strips, on its last column and last row, join its parent's tracks, as patchwork aligns guide space across levels. The group is then laid out in its whole cell, with its last strips at least the parent's. In `((p1 / p2) | p3_bar) / p4`, p4's panels end where p3's panel ends and the guide column stays empty below. That inherited floor is sized and capped by the parent and is not capped again (M1 gate).
+  - Before a strip's bars, the strip leaves room for the panel's own axis labels on that side: its bottom x axes for horizontal bars, and a right-side y axis for vertical ones (`axisRoom`, M1 gate).
 - **Pixels become fractions of the plot area**, which is what paper coordinates measure:
   - the width is `width − margin.l − margin.r`, and the height is `height − margin.t − margin.b`;
   - both use compose's own final margins (title, subtitle and caption bands included), with `options.width`/`height`, or Plotly's default 700 × 450;
@@ -581,7 +582,9 @@ Steps:
   - collection;
   - dragging and reset;
   - legacy-title normalization;
-  - nested groups align their strips inside the group only;
+  - guide space lines up across nesting levels, as in patchwork (a row below leaves a nested group's guide column empty);
+  - bars stand clear of their panel's own axis labels;
+  - `PanelMeta.cell` (the plotting area plus its strips; a card covers it) beside `PanelMeta.rect`;
   - the naming rule (Plotly spelling in data keys, British spelling in functions);
   - what stays unsupported.
 - [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render && npm run e2e`. Expected: PASS, coverage included.
