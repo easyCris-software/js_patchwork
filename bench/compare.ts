@@ -105,9 +105,25 @@ export function compareLayouts(r: Layout, js: Layout, required: readonly string[
   return { verdict: notes.length > 0 ? 'partial' : 'match', notes }
 }
 
-/** One message per row whose measured verdict is not its declaration, in row order. Empty passes. */
+/**
+ * Whether a note is one a partial case declared: about one of its required observations (`p*.` matching any
+ * panel), or about legend containers when it requires colour bars, since a colour bar is a legend container.
+ */
+function declaredNote(note: string, required: readonly string[]): boolean {
+  const key = note.slice(0, note.indexOf(':'))
+  if (key === 'legend containers') return required.includes('guides.colorbars')
+  return required.some(r => (r.startsWith('p*.') ? new RegExp(`^p\\d+\\.${r.slice(3).replace(/\./g, '\\.')}$`).test(key) : r === key))
+}
+
+/**
+ * One message per row whose measured verdict is not its declaration, in row order; and one per note of a
+ * matching partial row that its declaration does not cover, so a partial case cannot hide another
+ * disagreement (a size or an undeclared observation). Empty passes.
+ */
 export function checkExpectations(rows: readonly ParityRow[]): string[] {
-  return rows
-    .filter(row => row.verdict !== row.expected)
-    .map(row => `${row.id}: expected ${row.expected}, measured ${row.verdict}${row.notes.length > 0 ? ` (${row.notes.join('; ')})` : ''}`)
+  return rows.flatMap(row => {
+    if (row.verdict !== row.expected) return [`${row.id}: expected ${row.expected}, measured ${row.verdict}${row.notes.length > 0 ? ` (${row.notes.join('; ')})` : ''}`]
+    if (row.verdict !== 'partial') return []
+    return row.notes.filter(note => !declaredNote(note, row.required)).map(note => `${row.id}: partial for an undeclared reason (${note})`)
+  })
 }

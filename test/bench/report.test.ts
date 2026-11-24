@@ -8,7 +8,7 @@ import { renderReport } from '../../bench/report'
 function sampleInput() {
   const parity: ParityRow[] = CASES.map(c => ({
     id: c.id, group: c.group, mirrors: c.mirrors, required: c.required, expected: c.expected, verdict: c.expected,
-    notes: c.expected === 'partial' ? ['p1.xTicks: R false vs JS true'] : [], ...(c.reason && { reason: c.reason }),
+    notes: c.expected === 'partial' ? [`${c.required[0]!.replace('p*.', 'p1.')}: R 1 vs JS 0`] : [], ...(c.reason && { reason: c.reason }),
   }))
   const rPerf: PerfFile = {
     engine: 'r', versions: { R: 'R version 4.6.0', patchwork: '1.3.2' },

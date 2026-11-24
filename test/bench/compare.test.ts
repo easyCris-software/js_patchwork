@@ -52,3 +52,20 @@ it('declares every reference case, with a reason unless it is expected to match'
   const tally = (e: Expected) => CASES.filter(c => c.expected === e).length
   expect([tally('match'), tally('partial'), tally('unsupported')]).toEqual([15, 6, 20])
 })
+it('M6 gate fix: reports a partial case whose notes go beyond its declared observations', () => {
+  const row = (id: string, required: readonly string[], notes: string[]): ParityRow => ({ id, group: 'collect', mirrors: id, required, expected: 'partial', verdict: 'partial', notes })
+  const axes = ['p*.xTicks', 'p*.yTicks', 'p*.xTitle', 'p*.yTitle']
+  expect(checkExpectations([
+    row('axes', axes, ['p1.xTicks: R false vs JS true', 'p12.yTitle: R "" vs JS "disp"']),
+    row('bars', ['guides.colorbars'], ['guides.colorbars: R 1 vs JS 0', 'legend containers: R 1 vs JS 0']),
+  ])).toEqual([])
+  expect(checkExpectations([
+    row('axes', axes, ['p1.xTicks: R false vs JS true', 'p1 relative width: R 1.00 vs JS 0.55']),
+    row('axes-legend', axes, ['legend containers: R 0 vs JS 1']),
+    row('bars', ['guides.colorbars'], ['guides.colorbars: R 1 vs JS 0', 'p2.grid: R "on" vs JS "off"']),
+  ])).toEqual([
+    'axes: partial for an undeclared reason (p1 relative width: R 1.00 vs JS 0.55)',
+    'axes-legend: partial for an undeclared reason (legend containers: R 0 vs JS 1)',
+    'bars: partial for an undeclared reason (p2.grid: R "on" vs JS "off")',
+  ])
+})
