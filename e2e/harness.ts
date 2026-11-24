@@ -4,12 +4,15 @@ import { resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { afterAll, beforeAll, expect } from 'vitest'
 import { startServer } from '../test-render/serve'
+import { installEditorProbes } from '../test-render/editor-probes'
 import { FEATURES } from './features'
+import { evidenceDir } from './evidence'
 
 const ROOT = resolve(import.meta.dirname, '..')
 export const ARTIFACTS = resolve(ROOT, 'e2e/artifacts')
 /** Passing walkthroughs of this invocation; global setup empties it once per run. */
-export const COVERED = resolve(ARTIFACTS, 'covered.json')
+export const BENCH_OUT = evidenceDir(process.env.PATCHWORK_E2E_RUN ?? 'unit-test')
+export const COVERED = resolve(BENCH_OUT, 'covered.json')
 /** Headed unless E2E_HEADLESS=1. */
 export const headed = process.env.E2E_HEADLESS !== '1'
 const VIEWPORT = { width: 1000, height: 800 }
@@ -67,8 +70,7 @@ export async function timedPage(): Promise<{ page: Page; browser: Browser; close
 export const pause = (page: Page, ms = 400) => (headed ? page.waitForTimeout(ms) : Promise.resolve())
 
 async function record(entry: { id: string; bundle: string }) {
-  let covered: Array<{ id: string; bundle: string }> = []
-  try { covered = JSON.parse(await readFile(COVERED, 'utf8')) } catch { /* first entry */ }
+  const covered: Array<{ id: string; bundle: string }> = JSON.parse(await readFile(COVERED, 'utf8'))
   if (!covered.some(c => c.id === entry.id && c.bundle === entry.bundle)) covered.push(entry)
   await writeFile(COVERED, JSON.stringify(covered, null, 1))
 }
@@ -104,6 +106,7 @@ export async function feature(
       expect(await tab.evaluate(() => (window as any).__composeError ?? null)).toBeNull()
     } else {
       const query = `plotly=${bundle}&recipe=${opts.recipe ?? 'default'}${opts.delay ? '&delay=1' : ''}`
+      await installEditorProbes(tab)
       await tab.goto(`${state.base}/examples/editor/index.html?${query}`)
       await tab.waitForFunction(() => window.__ready || window.__editorError, undefined, { timeout: 20000 })
       expect(await tab.evaluate(() => window.__editorError ?? null)).toBeNull()

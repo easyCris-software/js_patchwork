@@ -1,4 +1,4 @@
-import { keyFromAxisId } from '../axes'
+import { axisIdFromKey, keyFromAxisId, parseAxisRef } from '../axes'
 import type { ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
 import { RecipeError } from './errors'
 import { checkAxisCompatibility, currentFacts } from './facts'
@@ -83,8 +83,8 @@ export function applyLinks(recipe: Recipe, sources: SourceMap, result: ComposeRe
   const active: string[] = []
   // Output axes another axis already points at with matches or scaleanchor.
   const pointedAt = new Set<string>()
-  for (const value of Object.values(result.layout)) {
-    if (!isObj(value)) continue
+  for (const [key, value] of Object.entries(result.layout)) {
+    if (!axisIdFromKey(key) || !isObj(value)) continue
     for (const link of ['matches', 'scaleanchor']) if (typeof value[link] === 'string') pointedAt.add(value[link] as string)
   }
   for (const link of recipe.links ?? []) {
@@ -103,7 +103,7 @@ export function applyLinks(recipe: Recipe, sources: SourceMap, result: ComposeRe
       if (first === undefined) first = facts
       else if (checkAxisCompatibility(first, facts).some(p => p.blocking)) return `${m.panel} ${m.axis} no longer matches the first member`
       const axis = layout[keyFromAxisId(out)]
-      if (isObj(axis) && (axis.matches !== undefined || axis.scaleanchor !== undefined)) return `${m.panel} ${m.axis} already has a source constraint`
+      if (isObj(axis) && (parseAxisRef(axis.matches) || parseAxisRef(axis.scaleanchor))) return `${m.panel} ${m.axis} already has a source constraint`
       if (pointedAt.has(out)) return `another axis already points at ${m.panel} ${m.axis}`
       outputs.push(out)
       return undefined

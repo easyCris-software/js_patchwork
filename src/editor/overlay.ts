@@ -13,6 +13,8 @@ export interface OverlayView {
 
 export interface OverlayHandlers {
   swap(a: string, b: string): void
+  /** Resolve the neighbour from the latest installed card positions when the edit can run. */
+  move(id: string, neighbour: () => string | undefined): void
   select(id: string, add: boolean): void
   add(into: string, at: number): void
   /** Add-text mode: a click at overlay pixel (x, y). */
@@ -135,8 +137,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { u
       const direction = e.altKey ? ARROWS[e.key] : undefined
       if (!direction) return
       e.preventDefault()
-      const target = nearest(id, direction)
-      if (target !== undefined) handlers.swap(id, target)
+      handlers.move(id, () => nearest(id, direction))
     })
     return button
   }

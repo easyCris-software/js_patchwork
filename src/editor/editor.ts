@@ -68,10 +68,21 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   element.append(plotDiv, overlay)
 
   const renderer = new Renderer(plotly, plotDiv)
+  const confirmed = () => {
+    const view = renderer.current
+    return !renderer.transitioning && view?.recipe === history.current && view.sources === sources && view.document === documentId ? view : undefined
+  }
   const overlayApi = createOverlay(overlay, {
-    swap: (a, b) => api.apply(r => swapNodes(r, a, b), 'swap'),
+    swap: (a, b) => { if (confirmed()) api.apply(r => swapNodes(r, a, b), 'swap') },
+    move: async (id, neighbour) => {
+      const doc = documentId
+      while (renderer.transitioning && !disposed) await renderer.settled()
+      if (disposed || doc !== documentId || !confirmed()) return
+      const target = neighbour()
+      if (target !== undefined) api.apply(r => swapNodes(r, id, target), 'swap')
+    },
     select: (id, add) => api.select([id], { add }),
-    add: (into, at) => emit('add', { into, at }),
+    add: (into, at) => { if (confirmed()) emit('add', { into, at }) },
     text: (px, py) => addTextAt(px, py),
   })
   /**
@@ -79,7 +90,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
    * the click is inside a panel's plotting area, else a page note in paper coordinates.
    */
   const addTextAt = (px: number, py: number) => {
-    const view = renderer.current
+    const view = confirmed()
     if (!view || disposed) return
     const { l, t, w, h } = plotArea(plotDiv)
     if (w <= 0 || h <= 0) return
@@ -135,14 +146,22 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     const width = Math.round(plotDiv.clientWidth), height = Math.round(plotDiv.clientHeight)
     return { ...(width > 0 && { width }), ...(height > 0 && { height }) }
   }
-  const compose = (recipe: Recipe, src: SourceMap): ComposeResult => composeRecipe(recipe, src, { ...options.composeOptions, ...size() })
+  // The canonical figure belongs to the current recipe, even while Plotly draws the previous one.
+  let cached: { recipe: Recipe; sources: SourceMap; sizeKey: string; figure: ComposeResult } | undefined
+  const projection = () => {
+    const recipe = history.current, dimensions = size(), sizeKey = JSON.stringify(dimensions)
+    if (!cached || cached.recipe !== recipe || cached.sources !== sources || cached.sizeKey !== sizeKey) {
+      cached = { recipe, sources, sizeKey, figure: composeRecipe(recipe, sources, { ...options.composeOptions, ...dimensions }) }
+    }
+    return cached
+  }
 
   // ---- Plotly events, bound to the view that emitted them.
   let installed: Array<[string, (data: unknown) => void]> = []
   let installedGeneration = 0
   const onPlotlyEvent = (view: View, event: PlotlyEvent) => {
     // Ignore events from a superseded view, during a transition, after a document change or disposal.
-    if (disposed || renderer.transitioning || renderer.current?.generation !== view.generation || view.document !== documentId) return
+    if (disposed || confirmed()?.generation !== view.generation) return
     const ctx = {
       recipe: view.recipe, figure: view.figure, sources: view.sources,
       facts: (out: string) => liveAxisFacts(plotDiv, keyFromAxisId(out)),
@@ -179,19 +198,21 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
 
   // ---- Rendering: one serialized queue; the latest state wins.
   let emittedGeneration = 0
+  let requested = 0
   let announced = new Set<string>() // compose warnings already emitted for this document
   let renderedSize = ''
   let renderedOwners: string | undefined
   const render = () => {
     if (disposed) return
+    const request = ++requested
     const started = performance.now()
     renderer.request(() => {
       const recipe = history.current, src = sources
       const owners = revisions(recipe, src)
       if (owners !== renderedOwners) { if (renderedOwners !== undefined) selectionEpoch++; renderedOwners = owners }
-      const figure = compose(recipe, src)
-      const copy = renderCopy(figure, recipe, src, { document: documentId, selectionEpoch, generation: ++renders })
       renderedSize = JSON.stringify(size())
+      const { figure } = projection()
+      const copy = renderCopy(figure, recipe, src, { document: documentId, selectionEpoch, generation: ++renders })
       return { figure, recipe, sources: src, document: documentId, data: copy.data, layout: copy.layout, config }
     }).then(view => {
       if (disposed || view.generation === emittedGeneration) return
@@ -202,8 +223,10 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       for (const w of view.figure.warnings) if (!announced.has(JSON.stringify(w))) emit('warning', w)
       announced = current
       emit('render', { generation: view.generation, ms: performance.now() - started })
-    }).catch(error => {
-      if (disposed) return
+    }, error => {
+      if (disposed || request !== requested) return
+      overlayApi.setTextMode(false)
+      overlayApi.update({ area: { l: 0, t: 0, w: 0, h: 0 }, slots: [], labels: {}, selection: [] })
       emit('warning', { code: 'render-failed', message: `Rendering failed: ${(error as Error)?.message ?? String(error)}` })
     })
   }
@@ -243,7 +266,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     linkAxes: letter => run('link-axes', ctx => commands.linkAxes(ctx, letter)),
     unlinkAxes: letter => run('unlink-axes', ctx => commands.unlinkAxes(ctx, letter)),
     get recipe() { return history.current },
-    get figure() { return renderer.current?.figure ?? compose(history.current, sources) },
+    get figure() { check(); return projection().figure },
     get selection() { return [...selection] },
     get canUndo() { return history.canUndo },
     get canRedo() { return history.canRedo },
@@ -272,9 +295,15 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     },
     async exportImage({ format, scale }) {
       check()
-      await renderer.settled()
-      check()
-      const figure = api.figure
+      // ResizeObserver may not have fired yet. Await the render for the actual content box.
+      do {
+        if (JSON.stringify(size()) !== renderedSize) render()
+        await renderer.settled()
+        check()
+      } while (renderer.transitioning || JSON.stringify(size()) !== renderedSize)
+      const view = confirmed()
+      if (!view) throw new EditorError('render-failed', 'The current figure could not be drawn for export.')
+      const figure = view.figure
       const meta = (figure.layout.meta as { compose: ComposeMeta }).compose
       if (meta.panels.length === 0) throw new EditorError('empty-figure', 'There are no panels to export.')
       const { width, height } = figure.layout as { width?: number; height?: number }
@@ -302,6 +331,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     setSources(next) {
       check()
       sources = next
+      cached = undefined
       render()
     },
     undo() {

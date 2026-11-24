@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest'
 import { createRecipe } from '../../src/recipe/create'
-import { RecipeError } from '../../src/recipe/errors'
 import { allocateId, idNumber, isAxisId } from '../../src/recipe/ids'
 import { parseRecipe } from '../../src/recipe/parse'
 
@@ -34,16 +33,21 @@ it.each([
   ['grid fixed by weights too small for its children (M6 fix)', { ...comp({ widths: [1, 1], heights: [1] , nrow: 1 }, [2, 3, 4].map(n => ({ kind: 'panel', id: `p${n}`, source: 'a' }))), nextId: 5 }, 'root.layout'],
   ['grid fixed by width and height weights too small (M6 fix)', { ...comp({ widths: [1, 1], heights: [1, 1] }, [2, 3, 4, 5, 6].map(n => ({ kind: 'panel', id: `p${n}`, source: 'a' }))), nextId: 7 }, 'root.layout'],
   ['negative margin', { options: { margin: { t: -5 } } }, 'options.margin.t'],
+  ['pixel-sized gap', { options: { gap: { y: 20 } } }, 'options.gap.y'],
+  ['gap consumes whole axis', { options: { gap: { x: 1 } } }, 'options.gap.x'],
   ['negative gap', { options: { gap: { x: -0.1 } } }, 'options.gap.x'],
   ['zero width', { options: { width: 0 } }, 'options.width'],
 ])('M1 fix: rejects a hand-edited %s at its path, before compose can fail without one', (_, patch, path) => {
   expect(() => parseRecipe({ ...createRecipe(['a']), ...patch })).toThrow(expect.objectContaining({ code: 'bad-value', path }))
 })
 
-it('fails hand-edited recipes with a RecipeError and a path, never a TypeError', () => {
-  for (const json of [null, 7, { format: 'js-patchwork.recipe' }, { ...createRecipe(['a']), root: null }, { ...createRecipe(['a']), links: [{ id: 'l9' }] }]) {
-    expect(() => parseRecipe(json)).toThrow(RecipeError)
-  }
+it.each([
+  [null, 'bad-format', ''], [7, 'bad-format', ''],
+  [{ format: 'js-patchwork.recipe' }, 'unknown-version', 'version'],
+  [{ ...createRecipe(['a']), root: null }, 'bad-node', 'root'],
+  [{ ...createRecipe(['a']), links: [{ id: 'l9' }] }, 'bad-value', 'links[0].members'],
+])('reports the failing field in malformed input %#', (json, code, path) => {
+  expect(() => parseRecipe(json)).toThrow(expect.objectContaining({ name: 'RecipeError', code, path }))
 })
 
 it('validates membership across saved links before resolving sources', () => {

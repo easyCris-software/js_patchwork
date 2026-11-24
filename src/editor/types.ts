@@ -39,7 +39,7 @@ export interface EditorEvents {
 
 export type CommandResult = { ok: true; warnings: ComposeWarning[] } | { ok: false; code: string; reason: string }
 
-export type EditorErrorCode = 'empty-figure' | 'destroyed'
+export type EditorErrorCode = 'empty-figure' | 'destroyed' | 'render-failed'
 
 /** Thrown by an editor that was destroyed, or asked to export an empty figure. */
 export class EditorError extends Error {
@@ -55,7 +55,7 @@ export class EditorError extends Error {
 export interface Editor {
   /** The current recipe. */
   readonly recipe: Recipe
-  /** The canonical figure of the last confirmed render: exactly `composeRecipe`'s output, at the element's size. */
+  /** The canonical figure for the current recipe, sources and size, available synchronously in a change listener. */
   readonly figure: ComposeResult
   /** Selected panel ids, in selection order; the first is the reference. */
   readonly selection: readonly string[]
@@ -79,7 +79,8 @@ export interface Editor {
   unlinkAxes(letter: 'x' | 'y'): CommandResult
   /**
    * Exports the canonical figure (no editor chrome, placeholders or transient selections) at its size, through
-   * the host's `toImage`. Waits for a pending render; rejects with `EditorError('empty-figure')` when there are no panels.
+   * the host's `toImage`. Waits for the current render. Rejects with `empty-figure` for no panels or
+   * `render-failed` if the latest drawing failed.
    */
   exportImage(opts: { format: 'png' | 'svg' | 'jpeg' | 'webp'; scale?: number }): Promise<string>
   /** Add-text mode: the next click adds a note reading "Text" (a panel note inside a plotting area, else a page note). */

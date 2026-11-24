@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { compose, plot, wrap } from '../../src/index'
 import { composeRecipe } from '../../src/recipe/compose-recipe'
 import { createRecipe } from '../../src/recipe/create'
-import { addNote, setAxisRange, setAxisTitle, setFigureText, setPanelTitle, setSliceVisibility, setSourceAnnotation, setTraceVisibility } from '../../src/recipe/edits'
+import { addNote, setAxisRange, setAxisTitle, setFigureText, setPanelTitle, setShapeVisibility, setSliceVisibility, setSourceAnnotation, setTraceVisibility } from '../../src/recipe/edits'
 import { addPanel, removePanel, swapNodes } from '../../src/recipe/structure'
 import { updatePanel } from '../../src/recipe/tree'
 import type { AxisFacts, Recipe } from '../../src/recipe/types'
@@ -22,7 +22,13 @@ it('applies titles, axis titles with their font, ranges, layered style and annot
   r = setPanelTitle(r, 'p2', 'Dose response'); r = setAxisTitle(r, 'p2', 'y2', 'Dose (mg)')
   r = setAxisRange(r, 'p2', 'y', [0, 10]); r = setAxisRange(r, 'p2', 'y2', 'auto')
   r = updatePanel(r, 'p2', p => ({ ...p, axisStyle: { y: { gridcolor: 'red', zeroline: null } } }))
-  const { layout } = composeRecipe(r, sources())
+  const b = dose(), font = { size: 17 }
+  const source = { ...b, layout: { ...b.layout, yaxis2: { ...b.layout!.yaxis2 as Layout, title: { text: 'Before', font } },
+    annotations: [{name: 'measurement', text: 'Before', x: 1, y: 2}] } }
+  r = setSourceAnnotation(r, 'p2', 'name:measurement', { text: 'After', x: 3 })
+  const { layout } = composeRecipe(deepFreeze(r), deepFreeze({ b: source }))
+  expect(layout.annotations).toContainEqual(expect.objectContaining({ name: 'measurement', text: 'After', x: 3, y: 2 }))
+  expect((layout.yaxis2 as Layout).title).toStrictEqual({ text: 'Dose (mg)', font })
   expect((layout.yaxis as any)).toMatchObject({ range: [0, 10], autorange: false, gridcolor: 'red' })
   expect((layout.yaxis2 as any)).toMatchObject({ autorange: true, title: { text: 'Dose (mg)' }, gridcolor: 'red' })
   expect(annotationTexts(layout)).toContain('Dose response')
@@ -65,9 +71,11 @@ it('hides collected duplicates together and keeps one legend entry', () => {
   expect(data[0]!.legendgroup).toBe(data[1]!.legendgroup)
 })
 it('applies figure-wide slice and shape visibility', () => {
-  const pie = { data: [{ type: 'pie', labels: ['Control', 'Dose'], values: [1, 2] }] }
+  const pie = { data: [{ type: 'pie', labels: ['Control', 'Dose'], values: [1, 2] }], layout: { shapes: [{ name: 'cutoff', type: 'line' }] } }
   const r = setSliceVisibility(createRecipe(['p']), 'Control', false)
-  expect(composeRecipe(r, { p: pie }).layout.hiddenlabels).toEqual(['Control'])
+  const { layout } = composeRecipe(setShapeVisibility(r, 'p2', 'name:cutoff', 'legendonly'), { p: pie })
+  expect(layout.hiddenlabels).toEqual(['Control'])
+  expect(layout.shapes).toEqual([expect.objectContaining({name: 'cutoff', visible: 'legendonly'})])
 })
 it('composes an empty root without throwing, while compose(wrap([])) still throws', () => {
   const out = composeRecipe(setFigureText(createRecipe([]), { title: 'Empty' }), {})

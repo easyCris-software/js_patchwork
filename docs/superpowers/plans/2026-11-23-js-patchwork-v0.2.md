@@ -95,7 +95,7 @@
   - `npm run e2e` is headed by default (`slowMo` 100 ms), and `E2E_HEADLESS=1` runs the same suite headless.
   - The editor demo, benchmark renders and exports are 960 × 640 px. Time performance trials without video or `slowMo`; record the walkthrough separately.
 - **Artifacts:**
-  - Videos and screenshots go to `e2e/artifacts/<bundle>/<feature-id>/`, and benchmark data to `bench/out/`. Both are git-ignored.
+  - Videos and screenshots go to `e2e/artifacts/<bundle>/<feature-id>/`. Each E2E invocation has its own directory under `bench/out/` for the ledger and benchmark data. Benchmark paths below refer to that run’s directory. The report is published only when the invocation passes.
   - The final report is committed at `docs/benchmarks/v0.2-r-vs-js-patchwork.md`.
 - **R:**
   - R runs through `process.env.RSCRIPT ?? 'Rscript'`. The benchmark installs no R packages; a missing package fails with its name.
@@ -1083,9 +1083,9 @@ it("sets the holders' tracks to the first panel's weight", () => {
   const out = equalSizes(r, { panels: ['p2', 'p3', 'p4'], dimension: 'width' })
   expect(out.recipe.root.layout.widths).toEqual([2, 2, 2]); expect(out.warnings).toEqual([])
 })
-it('expands default weights to the full track count first', () => {
+it('preserves a recycled weight when the selected tracks already match', () => {
   const r = setTrackSizes(createRecipe(['a', 'b', 'c', 'd']), 'g1', { heights: [3] })     // 2×2, heights recycle to [3, 3]
-  expect(equalSizes(r, { panels: ['p2', 'p4'], dimension: 'both' }).recipe.root.layout).toEqual({ heights: [3, 3], widths: [1, 1] })
+  expect(equalSizes(r, { panels: ['p2', 'p4'], dimension: 'both' }).recipe.root.layout).toEqual({ heights: [3] })
 })
 it('works through the lowest common group and warns when nesting keeps sizes apart', () => {
   const r = recipeOf(tRow('p2', tCol('p3', 'p4')))        // root g1, column g5
@@ -1109,7 +1109,7 @@ Expected: FAIL, because `sizes.ts` does not exist.
 - [ ] **Step 3: Implement**
 - **Holders:** find the lowest composition containing every panel, then each panel's holder, the child of that composition that contains it.
 - **Tracks:** get each holder's area from `placeChildren(layout, children.length)`. A holder spanning more than one track along the dimension throws `spans-tracks`.
-- **Weights:** expand with `trackSizes`, then set the holders' tracks to the first holder's weight.
+- **Weights:** compare the expanded weights from `trackSizes`; write a vector only if a selected weight actually changes. An already uniform flowing layout stays flowing.
 - **Check:** recompute every panel's rect with the same walk `compose` uses: `placeChildren`, `trackSizes`, `resolveGap` with `recipe.options.gap ?? DEFAULT_GAP`, and `areaRect` from `FULL_RECT`. Panels whose size along the dimension differs by more than `1e-9` get `sizes-not-equal`.
 
 - [ ] **Step 4: Run them to make sure they pass**
@@ -1585,7 +1585,7 @@ Expected: FAIL, because `dist/editor.js` does not exist.
 - A `ResizeObserver` on `element` re-renders.
 
 **Errors**
-- A rejected `react` emits `warning` with code `render-failed` and keeps the last confirmed view.
+- If the latest `react` rejects, emit a `render-failed` warning and discard the incomplete drawing and its owner map. Commands need a confirmed drawing, and export reports `render-failed` until a subsequent render succeeds. The canonical `editor.figure` continues to describe the current recipe.
 
 - [ ] **Step 4: Run them to make sure they pass**
 
@@ -2344,6 +2344,8 @@ If a route fails, for example after an R package update, rule on another one (a 
 - `long-axis-labels`: the upper-left panel has no x tick labels and the other three do; the upper-right panel has no y tick labels;
 - `collect-null-unit` and `collect-multiple-null`: `guides.colorbars` is 1 and 2;
 - every case without `p3_bar` or `p_guides`: 0 colour bars.
+
+The separate upstream-guide comparison renders each measured layout that uses `p3` or `pw` again with the original R guide visible. The suite confirms the extra guide was drawn, compares the same JS result against that rendering and prints both verdicts by case. Cases unaffected by that fixture change keep their original verdict in both columns.
 
 - [ ] **Step 4: Write and run the headed parity walkthrough**
 

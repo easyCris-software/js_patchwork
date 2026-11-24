@@ -110,6 +110,12 @@ describe.each(['plotly2', 'plotly4'] as const)('composition walkthroughs with %s
     // Occupied: row-major fills rows 1 and 2; column-major fills all three rows of column 1.
     expect([rows(out.byRow.boxes), cols(out.byRow.boxes)]).toEqual([2, 2])
     expect([rows(out.byColumn.boxes), cols(out.byColumn.boxes)]).toEqual([3, 2])
+    for (const [layout, tracks] of [[out.byRow, [0, 0, 1, 1]], [out.byColumn, [0, 1, 2, 0]]] as const) {
+      for (const [i, track] of tracks.entries()) {
+        const box = layout.boxes[i]!
+        near(box.top, layout.size.t + track * (box.height + out.gap.y * layout.size.h))
+      }
+    }
     const [a, b] = out.byRow.boxes, [c, d] = out.byColumn.boxes
     near(b!.top, a!.top); expect(b!.left).toBeGreaterThan(right(a!))
     near(d!.left, c!.left); expect(d!.top).toBeGreaterThan(bottom(c!))

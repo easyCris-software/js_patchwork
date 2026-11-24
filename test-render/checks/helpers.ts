@@ -20,7 +20,7 @@ export async function freshEditor(page: Page) {
 
 /** Starts add-text mode and clicks at page coordinates; waits for the render. */
 export async function addTextAt(page: Page, x: number, y: number) {
-  await page.evaluate(() => window.__editor.startText())
+  await page.getByRole('button', { name: 'Add text', exact: true }).click()
   expect(await page.locator('.jsp-overlay.jsp-text-mode').count()).toBe(1)
   await afterRender(page, () => page.mouse.click(x, y))
   expect(await page.locator('.jsp-overlay.jsp-text-mode').count()).toBe(0)
@@ -60,28 +60,45 @@ export async function dragZoom(page: Page, panel: string, from: [number, number]
 
 /** Saves, destroys and reopens the editor in the same element; returns the saved JSON. */
 export async function saveAndReopen(page: Page) {
-  return afterRender(page, () => page.evaluate(() => {
-    const saved = JSON.stringify(__editor.recipe)
-    __editor.destroy()
-    ;(window as any).__open(__api.parseRecipe(JSON.parse(saved)), __sources)
-    return saved
-  }))
+  const saved = await recipeJson(page)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  expect(await page.evaluate(() => (window as any).__saved)).toBe(saved)
+  await afterRender(page, () => page.getByRole('button', { name: 'Reopen', exact: true }).click())
+  return saved
 }
 
 /** Counts elements matching `selector` in an exported SVG, parsed in the page. */
 export const countInSvg = (page: Page, svg: string, selector: string) =>
   page.evaluate(({ svg, selector }) => new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll(selector).length, { svg, selector })
-export const exportSvg = (page: Page) => page.evaluate(async () => decodeURIComponent((await __editor.exportImage({ format: 'svg' })).replace(/^data:image\/svg\+xml,/, '')))
+export async function exportSvg(page: Page) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Export SVG', exact: true }).click(),
+  ])
+  expect(download.suggestedFilename()).toBe('figure.svg')
+  const stream = await download.createReadStream()
+  if (!stream) throw new Error('SVG download has no readable content')
+  const chunks: Buffer[] = []
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk))
+  return Buffer.concat(chunks).toString('utf8')
+}
 
 /** Applies an operation through the editor and waits for its render. */
 export const applyOp = (page: Page, op: string, ...args: unknown[]) =>
   afterRender(page, () => page.evaluate(({ op, args }) => __editor.apply((r: any) => __api[op](r, ...args), op), { op, args }))
 
 /** Runs an editor command with a selection; waits for the render when it changed something. */
-export async function command(page: Page, selection: string[], name: string, ...args: unknown[]) {
-  const renders = await page.evaluate(() => window.__renderCount)
-  const result = await page.evaluate(({ selection, name, args }) => { __editor.select(selection); return __editor[name](...args) }, { selection, name, args })
-  if (result.ok) await page.waitForFunction(n => window.__renderCount > n, renders, { timeout: 10000 }).catch(() => undefined)
+export async function command(page: Page, selection: string[], label: string) {
+  for (const [i, id] of selection.entries()) await page.locator(handle(id)).click({ modifiers: i ? ['Shift'] : [] })
+  expect(await page.evaluate(() => __editor.selection)).toEqual(selection)
+  const before = await page.evaluate(() => {
+    ;(window as any).__lastCommand = undefined
+    return { renders: window.__renderCount, recipe: JSON.stringify(__editor.recipe) }
+  })
+  await page.getByRole('button', { name: label, exact: true }).click()
+  const result = await page.evaluate(() => (window as any).__lastCommand)
+  expect(result, label).toBeDefined()
+  if (await recipeJson(page) !== before.recipe) await page.waitForFunction(n => window.__renderCount > n, before.renders)
   return result as { ok: boolean; code?: string; reason?: string; warnings?: Array<{ code: string; message: string }> }
 }
 

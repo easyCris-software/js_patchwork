@@ -29,7 +29,12 @@ to_svg <- function(build) {
   invisible(dev.off())
   dev()
 }
-heap_high_water_mib <- function() sum(gc()[, 6]) # "max used" (Mb) of Ncells and Vcells since gc(reset = TRUE)
+heap_high_water_mib <- function() {
+  usage <- gc()
+  mb <- match("max used", colnames(usage)) + 1L
+  stopifnot(identical(colnames(usage)[[mb]], "(Mb)"))
+  sum(usage[, mb])
+}
 
 rows <- list()
 for (dataset in names(builders)) {
@@ -53,7 +58,7 @@ for (dataset in names(builders)) {
     rm(svg)
   }
   rows[[length(rows) + 1]] <- list(
-    dataset = dataset, inputToSvgMs = median(timings), outputKind = kind,
+    dataset = dataset, inputToSvgMs = median(timings), trialsMs = unname(timings), outputKind = kind,
     diagnostics = list(patchworkGrobMs = median(grobs), rHeapHighWaterMiB = median(heaps))
   )
   cat(sprintf("%-9s inputToSvgMs %.1f  patchworkGrobMs %.1f  rHeapHighWaterMiB %.1f  (%s)\n", dataset, median(timings), median(grobs), median(heaps), paste(round(timings), collapse = " ")))

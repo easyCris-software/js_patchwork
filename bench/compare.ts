@@ -18,6 +18,8 @@ export interface ParityRow {
   expected: Expected
   verdict: Verdict
   notes: string[]
+  /** Same layout with upstream's original continuous guide restored, when the fixture hides it. */
+  upstreamGuide?: { verdict: Exclude<Verdict, 'unsupported'>; notes: string[] }
   reason?: string
 }
 

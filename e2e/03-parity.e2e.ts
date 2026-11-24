@@ -6,12 +6,10 @@ import { CASES, type Case } from '../bench/cases'
 import { checkExpectations, compareLayouts, readingOrder, type Layout, type ParityRow, type Rect } from '../bench/compare'
 import { makePlots, type Mtcars } from '../bench/plots'
 import * as api from '../src/index'
-import { feature, headed, runR, useHarness } from './harness'
+import { BENCH_OUT as OUT, feature, headed, runR, useHarness } from './harness'
 
 useHarness()
 
-const ROOT = resolve(import.meta.dirname, '..')
-const OUT = resolve(ROOT, 'bench/out')
 
 type Measured = { rect: Rect; grid: string; xTicks: boolean; yTicks: boolean; xTitle: string; yTitle: string }
 
@@ -89,7 +87,11 @@ function rSelfChecks(r: Record<string, Layout>) {
   expect(level.panels.filter(p => Math.abs(p.y0 - bottom) < 5)).toHaveLength(3)
   // long-axis-labels, 2 × 2: the upper-left panel has no x tick labels and the others do; the upper-right has no y tick labels.
   expect(each('long-axis-labels', 'xTicks')).toEqual([false, true, true, true])
-  expect(obs('long-axis-labels', 'p2.yTicks')).toBe(false)
+  expect(each('long-axis-labels', 'yTicks')).toEqual([true, false, true, true])
+  expect(each('long-axis-labels', 'longYTicks')).toEqual([true, false, true, false])
+  const long = r['long-axis-labels']!
+  const gutter = long.panels[1]!.x0 - long.panels[0]!.x1
+  expect(Math.abs(gutter - Number(long.observations.shortLabelGutterPx))).toBeLessThan(1)
   expect(obs('collect-null-unit', 'guides.colorbars')).toBe(1)
   expect(obs('collect-multiple-null', 'guides.colorbars')).toBe(2)
   for (const c of CASES) if (c.js && !/p3_bar|p_guides/.test(c.r)) expect(obs(c.id, 'guides.colorbars'), `${c.id} colour bars`).toBe(0)
@@ -101,7 +103,7 @@ it('benchmark-parity: 41 cases against R patchwork, each verdict equal to its de
     runR('bench/r/common.R', OUT)
     await writeFile(resolve(OUT, 'cases.json'), JSON.stringify(CASES.map(c => ({ id: c.id, r: c.r, measure: c.expected !== 'unsupported' }))))
     runR('bench/r/parity.R', OUT)
-    const rAll = JSON.parse(await readFile(resolve(OUT, 'r-parity.json'), 'utf8')) as Record<string, Layout & { error?: string }>
+    const rAll = JSON.parse(await readFile(resolve(OUT, 'r-parity.json'), 'utf8')) as Record<string, Layout & { error?: string; upstreamGuide?: Layout }>
     const plots = makePlots(JSON.parse(await readFile(resolve(OUT, 'mtcars.json'), 'utf8')) as Mtcars)
 
     const r: Record<string, Layout> = {}, js: Record<string, Layout> = {}, rows: ParityRow[] = []
@@ -116,12 +118,17 @@ it('benchmark-parity: 41 cases against R patchwork, each verdict equal to its de
       if (headed) await page.waitForTimeout(300)
       await page.locator('#chart').screenshot({ path: resolve(OUT, 'js', `${c.id}.png`) })
       const { verdict, notes } = compareLayouts(r[c.id]!, js[c.id]!, c.required)
-      rows.push({ ...base, verdict, notes })
+      const upstreamGuide = measured.upstreamGuide && compareLayouts(measured.upstreamGuide, js[c.id]!, [...new Set([...c.required, 'guides.colorbars'])])
+      rows.push({ ...base, verdict, notes, ...(upstreamGuide && { upstreamGuide }) })
     }
     await writeFile(resolve(OUT, 'parity.json'), JSON.stringify(rows, null, 1))
     await writeFile(resolve(OUT, 'js-parity.json'), JSON.stringify(js, null, 1))
 
     rSelfChecks(r)
+    for (const c of CASES.filter(c => c.js && /\b(p3|pw)\b/.test(c.r))) {
+      expect(rAll[c.id]?.upstreamGuide?.observations['guides.colorbars'], c.id).toBeGreaterThan(0)
+      expect(rows.find(row => row.id === c.id)?.upstreamGuide, c.id).toBeDefined()
+    }
     expect(rows).toHaveLength(41)
     expect(new Set(rows.map(row => row.id)).size).toBe(41)
     for (const row of rows) expect(Boolean(row.reason?.trim()), `${row.id} reason`).toBe(row.expected !== 'match')

@@ -103,3 +103,8 @@ it('M6 fix: counts a grid fixed by width and height weights as full, as placemen
   expect(allPanels(four)).toHaveLength(4)
   expect(() => addPanel(four, 'e')).toThrow(expect.objectContaining({ code: 'grid-full' }))
 })
+
+it('only fills spacers inside declared design areas', () => {
+  const r = deepFreeze(recipeOf(tDesign('A', 'p2', 's3')))
+  expect(() => addPanel(r, 'b')).toThrow(expect.objectContaining({ code: 'grid-full' }))
+})

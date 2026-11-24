@@ -20,13 +20,16 @@ export function copyOptions<T>(value: T): T {
   return value
 }
 
-/** Trace fields Plotly only reads, shared with the source instead of copied (large coordinate buffers). */
-const SHARED_TRACE_FIELDS = new Set(['x', 'y'])
-
-/** A trace copy that owns every mutable option and shares the read-only coordinate buffers. */
+/** Share point data on the trace types exercised with frozen inputs through render, zoom and export.
+ * Keep mutable style arrays (including marker.color) and all layout options private to Plotly. */
 function copyTrace(trace: Trace): Trace {
   const out: Trace = {}
-  for (const [key, value] of Object.entries(trace)) out[key] = SHARED_TRACE_FIELDS.has(key) ? value : copyOptions(value)
+  const scatter = (trace.type ?? 'scatter') === 'scatter' || trace.type === 'scattergl'
+  for (const [key, value] of Object.entries(trace)) {
+    const data = key === 'x' || key === 'y' || (key === 'z' && trace.type === 'heatmap')
+      || (scatter && (key === 'text' || key === 'customdata'))
+    out[key] = data ? value : copyOptions(value)
+  }
   return out
 }
 

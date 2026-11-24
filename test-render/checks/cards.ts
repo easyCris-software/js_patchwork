@@ -88,13 +88,15 @@ export async function editorCardsFollowResize(page: Page) {
     const gd = document.querySelector('.jsp-plot') as any, id = card.getAttribute('data-slot-id')!
     const panel = gd.layout.meta.compose.panels.find((p: any) => p.id === id), xa = gd._fullLayout[`xaxis${panel.axes.x[0].slice(1)}`]
     const r = card.getBoundingClientRect(), g = gd.getBoundingClientRect()
-    return Math.abs(r.left - g.left - xa._offset) + Math.abs(r.width - xa._length)
+    const ya = gd._fullLayout[`yaxis${panel.axes.y[0].slice(1)}`]
+    return Math.max(Math.abs(r.left - g.left - xa._offset), Math.abs(r.width - xa._length),
+      Math.abs(r.top - g.top - ya._offset), Math.abs(r.height - ya._length))
   }))
   const first = await check()
   expect(first).toHaveLength(3)
   for (const d of first) expect(d).toBeLessThan(1)
-  await page.evaluate(() => { (document.getElementById('editor') as HTMLElement).style.width = '700px' })
-  await page.waitForFunction(() => window.__lastRender?.width === 700)
+  await page.evaluate(() => Object.assign(document.getElementById('editor')!.style, { width: '700px', height: '460px' }))
+  await page.waitForFunction(() => window.__editor.figure.layout.width === 700 && window.__editor.figure.layout.height === 460 && (document.querySelector('.jsp-plot') as any).layout.height === 460)
   for (const d of await check()) expect(d).toBeLessThan(1)
 }
 

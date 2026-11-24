@@ -65,6 +65,8 @@ export interface PanelMeta {
   axisMap: Record<string, string>
   shapeStart: number
   shapeCount: number
+  /** Original source indexes when a shape list contains skipped entries. Otherwise offset equals source index. */
+  shapeSourceIndices?: number[]
   meta?: unknown
 }
 /** A placed node, or an unused declared area or fixed-grid cell (`vacancy`, add-only). */

@@ -106,8 +106,8 @@ it("maps Plotly's own subtitle placeholder to the recipe's subtitle", () => {
   expect(out.cause).toBe('figure-title'); expect(out.apply!(ctx.recipe).annotation).toEqual({ subtitle: 'New sub' })
 })
 
-it('M5 fix: stores a dragged auto-anchored paper annotation so the next compose anchors it where it was dropped', () => {
-  const s = { ...sources(), n: { data: [{ x: [1], y: [1] }], layout: { annotations: [{ name: 'mid', xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, text: 'Mid', showarrow: false }] } } }
+it.each([[undefined, undefined], ['middle', 'center']])('stores a dragged paper annotation with automatic anchors (%s, %s) where it was dropped', (xanchor, yanchor) => {
+  const s = { ...sources(), n: { data: [{ x: [1], y: [1] }], layout: { annotations: [{ name: 'mid', xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, text: 'Mid', showarrow: false, xanchor, yanchor }] } } }
   const r = createRecipe(['a', 'n']), base = context(r, s)
   const i = ownerIndex(base, { kind: 'source', panel: 'p3', index: 0 }), rect = panelRect(base, 'p3')
   const cw = rect.x1 - rect.x0, ch = rect.y1 - rect.y0
@@ -126,4 +126,22 @@ it('M5 fix: stores a dragged auto-anchored paper annotation so the next compose 
   // Without a measured size, the dropped point is stored as it is.
   const plain = mapEvent(relayout({ [`annotations[${i}].x`]: rect.x0 + 0.9 * cw }), base).apply!(r)
   expect(findPanel(plain, 'p3').annotations).toEqual({ 'name:mid': { x: expect.closeTo(0.9, 9) } })
+})
+
+it('keeps raw annotation and shape owner indexes across ignored entries and swapped panels', async () => {
+  const { swapNodes } = await import('../../src/index')
+  const recipe = swapNodes(createRecipe(['a','b']), 'p2','p3')
+  const src = { a: fig({}, {shapes: [{name:'other'}]}), b: fig({}, {
+    annotations: [null,{text:'original'}], shapes: [null,{type:'line'},false,{name:'keep'}],
+  }) }
+  const ctx = context(recipe,src)
+  expect(meta(ctx).panels.map(p => [p.id,p.shapeStart,p.shapeCount])).toEqual([['p3',1,2],['p2',0,1]])
+  const edit = mapEvent(relayout({'annotations[0].text':'changed','shapes[1].visible':'legendonly'}),ctx)
+  const next = edit.apply!(recipe), panel = findPanel(next,'p3')
+  expect(panel.annotations).toEqual({'index:["b",1]':{text:'changed'}})
+  expect(panel.shapes).toEqual({'index:["b",1]':{visible:'legendonly'}})
+  const figured = composeRecipe(next,src)
+  expect(figured.layout.annotations).toContainEqual(expect.objectContaining({text:'changed'}))
+  expect((figured.layout.shapes as Record<string,unknown>[]).map(s => [s.name,s.visible]))
+    .toEqual([['other',undefined],[undefined,'legendonly'],['keep',undefined]])
 })

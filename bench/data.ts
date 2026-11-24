@@ -19,6 +19,7 @@ export interface PerfFile {
     dataset: Dataset
     /** Median of five repetitions: from prepared data to a complete SVG string in memory. */
     inputToSvgMs: number
+    trialsMs: number[]
     outputKind: 'vector' | 'raster' | 'mixed'
     /** Engine-specific measures, each labelled with its unit. */
     diagnostics: Record<string, number>
@@ -36,6 +37,8 @@ export function perfProblems(file: PerfFile): string[] {
   const out: string[] = []
   for (const dataset of ['mtcars-3', 'dense-9'] as const) if (!file.rows.some(r => r.dataset === dataset)) out.push(`${file.engine}: no ${dataset} row`)
   for (const row of file.rows) {
+    if (!Array.isArray(row.trialsMs) || row.trialsMs.length !== 5 || row.trialsMs.some(t => !Number.isFinite(t) || t <= 0) || Math.abs(median(row.trialsMs) - row.inputToSvgMs) > 1e-6)
+      out.push(`${file.engine} ${row.dataset}: five positive trials must agree with the reported median`)
     if (!(Number.isFinite(row.inputToSvgMs) && row.inputToSvgMs > 0)) out.push(`${file.engine} ${row.dataset}: inputToSvgMs ${row.inputToSvgMs}`)
     for (const [key, value] of Object.entries(row.diagnostics)) if (!Number.isFinite(value)) out.push(`${file.engine} ${row.dataset}: ${key} ${value}`)
   }

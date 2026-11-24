@@ -30,7 +30,8 @@ p5 <- ggplot(mtcars) +
                "But, you know, 4 is a nice number",
                "I would def go with 5 gears in a modern car")
   )
-pw <- ((p1 / p2) | p3) / p4
+test_composition <- function(third_plot) ((p1 / p2) | third_plot) / p4
+pw <- test_composition(p3)
 
 #' Draws a plot at 960 x 640 px and 96 dpi with ragg, and forces the grob tree.
 draw <- function(p, png = tempfile(fileext = ".png")) {

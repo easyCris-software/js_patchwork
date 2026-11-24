@@ -4,6 +4,7 @@ import {
   removeNote, setAxisRange, setAxisTitle, setFigureText, setPanelTitle, setShapeVisibility, setSliceVisibility, setSourceAnnotation,
   setTraceVisibility, updateNote,
 } from '../recipe/edits'
+import { isAutoAnchor } from '../remap'
 import { ownerKey, resolveSource, type ResolvedSource } from '../recipe/sources'
 import { allPanels, findNode } from '../recipe/tree'
 import type { AnnotationPatch, AxisFacts, Recipe, SourceMap } from '../recipe/types'
@@ -40,8 +41,6 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const ANNOTATION = /^annotations\[(\d+)\]\.(text|x|y|ax|ay)$/
 const SHAPE = /^shapes\[(\d+)\]\.visible$/
 const AXIS = /^([xy]axis\d*)\.(range(?:\[([01])\])?|autorange|title\.text|title)$/
-
-const isAutoAnchor = (anchor: unknown) => anchor === undefined || anchor === 'auto'
 
 /**
  * Where to store a dropped auto-anchored paper annotation, in cell-local units: its centre when that lies in
@@ -144,10 +143,10 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
         // dropped box so the next compose picks the side that keeps it where it was dropped.
         const raw = isObj(items[owner.index]) ? (items[owner.index] as Obj) : {}
         const size = moved && raw.showarrow === false ? ctx.annotationSize?.(i) : undefined
-        if (size && typeof patch.x === 'number' && shown.xref === 'paper' && isAutoAnchor(raw.xanchor)) {
+        if (size && typeof patch.x === 'number' && shown.xref === 'paper' && isAutoAnchor('x', raw.xanchor)) {
           patch.x = storedAutoPosition(patch.x, shown.xanchor, size.width / (rect.x1 - rect.x0), 'x')
         }
-        if (size && typeof patch.y === 'number' && shown.yref === 'paper' && isAutoAnchor(raw.yanchor)) {
+        if (size && typeof patch.y === 'number' && shown.yref === 'paper' && isAutoAnchor('y', raw.yanchor)) {
           patch.y = storedAutoPosition(patch.y, shown.yanchor, size.height / (rect.y1 - rect.y0), 'y')
         }
         if (typeof edit.ax === 'number') patch.ax = edit.ax
@@ -250,7 +249,8 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     const source = placed && sourceOf(placed.id)
     if (!placed || !source) continue
     const items = Array.isArray(source.figure.layout?.shapes) ? (source.figure.layout!.shapes as unknown[]) : []
-    const index = i - placed.shapeStart
+    const offset = i - placed.shapeStart
+    const index = placed.shapeSourceIndices?.[offset] ?? offset
     const original = isObj(items[index]) ? (items[index] as Obj).visible : undefined
     const value = visible === 'legendonly' ? 'legendonly' : visible === true || visible === undefined ? (original === undefined || original === true ? undefined : true) : null
     if (value === null) continue

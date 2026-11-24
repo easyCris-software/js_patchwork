@@ -1,12 +1,10 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import type { TestProject } from 'vitest/node'
+import { evidenceDir } from './evidence'
 
-/**
- * Empties the coverage ledger (harness.ts `COVERED`) once per invocation, so the coverage test reads only
- * this run. Kept free of test-runner imports: global setup runs outside the test workers.
- */
-export default async function setup() {
-  const artifacts = resolve(import.meta.dirname, 'artifacts')
-  await mkdir(artifacts, { recursive: true })
-  await writeFile(resolve(artifacts, 'covered.json'), '[]')
+export default async function setup(project: TestProject) {
+  const dir = evidenceDir(String(project.config.env.PATCHWORK_E2E_RUN))
+  await mkdir(dir, { recursive: true })
+  await writeFile(resolve(dir, 'covered.json'), '[]')
 }

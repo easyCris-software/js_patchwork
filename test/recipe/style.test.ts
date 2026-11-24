@@ -3,16 +3,17 @@ import { composeRecipe } from '../../src/recipe/compose-recipe'
 import { createRecipe } from '../../src/recipe/create'
 import { matchAppearance, setAxisStyle } from '../../src/recipe/style'
 import { allPanels, findPanel, updatePanel } from '../../src/recipe/tree'
+import { deepFreeze } from '../helpers'
 import { sources } from './fixtures'
 
 it('broadcasts a style to both letters and refuses unknown keys', () => {
-  const r = setAxisStyle(createRecipe(['a', 'b']), ['p2', 'p3'], 'both', { gridcolor: 'red' })
+  const r = setAxisStyle(deepFreeze(createRecipe(['a', 'b'])), ['p2', 'p3'], 'both', { gridcolor: 'red' })
   expect(allPanels(r).map(p => p.axisStyle)).toEqual([{ x: { gridcolor: 'red' }, y: { gridcolor: 'red' } }, { x: { gridcolor: 'red' }, y: { gridcolor: 'red' } }])
   expect(() => setAxisStyle(r, ['p2'], 'x', { colour: 'red' } as any)).toThrow(expect.objectContaining({ code: 'bad-value' }))
 })
 it('copies styling but never content, writing null for keys the reference leaves unset', () => {
   const s = { ...sources(), r: { data: [{ x: [1], y: [1] }], layout: { xaxis: { gridcolor: 'blue', linewidth: 2, range: [0, 9], tickformat: '.0%', title: { text: 'Ref', font: { size: 16 } } } } } }
-  const out = findPanel(matchAppearance(createRecipe(['r', 'a']), s, { from: 'p2', to: ['p3'] }), 'p3')
+  const out = findPanel(matchAppearance(deepFreeze(createRecipe(['r', 'a'])), deepFreeze(s), { from: 'p2', to: ['p3'] }), 'p3')
   expect(out.axisStyle!.x).toMatchObject({ gridcolor: 'blue', linewidth: 2, titleFont: { size: 16 }, showgrid: null, tickfont: null })
   for (const key of ['range', 'tickformat', 'type', 'title']) expect(out.axisStyle!.x).not.toHaveProperty(key)
 })

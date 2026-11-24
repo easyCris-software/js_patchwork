@@ -31,6 +31,18 @@ it('adds stable uids and axis revisions only to the render copy', () => {
   expect(renderCopy(composeRecipe(swapped, s), swapped, s, { document: 'd1', selectionEpoch: 0, generation: 8 }).data.map(t => t.uid))
     .toEqual(copy.data.map(t => t.uid))
 })
+
+it('shares heatmap samples and per-point text and custom data on render and export', () => {
+  const z = [[2, 3], [5, 7]], text = ['a','b'], customdata = [[0],[1]], colors = ['red','blue']
+  const s = { a: { data: [{ type: 'heatmap', z, showscale: false }, { type: 'scatter', x: [0,1], y: [0,1], text, customdata, marker: { color: colors } }] } }
+  const r = createRecipe(['a']), figure = deepFreeze(composeRecipe(r,s))
+  for (const copy of [renderCopy(figure, r, s, { document:'d', selectionEpoch:0, generation:1 }), exportCopy(figure)]) {
+    expect(copy.data[0]!.z).toBe(z)
+    expect(copy.data[1]!.text).toBe(text)
+    expect(copy.data[1]!.customdata).toBe(customdata)
+    expect((copy.data[1]!.marker as { color: string[] }).color).not.toBe(colors)
+  }
+})
 it('exports canonical options and preserves source identity', () => {
   const r = createRecipe(['a']), s = sources(), figure = composeRecipe(r,s)
   const copy = exportCopy(figure)

@@ -23,6 +23,8 @@ export interface RemappedPanel {
   /** Index-aligned with `annotations`. */
   annotationOwners: AnnotationOwner[]
   shapes: Layout[]
+  /** Rendered shape offset to original index when invalid source entries were skipped. */
+  shapeSourceIndices?: number[]
   images: Layout[]
   selections: Layout[]
   axes: { x: string[]; y: string[] }
@@ -38,6 +40,20 @@ type Letter = 'x' | 'y'
 type Obj = Record<string, unknown>
 const isObj = (value: unknown): value is Obj => typeof value === 'object' && value !== null && !Array.isArray(value)
 const list = (value: unknown): Obj[] => (Array.isArray(value) ? value.filter(isObj) : [])
+/** Dense lists have identity ownership. Preserve raw indexes across holes or invalid decorations. */
+function sourceIndices(value: unknown, placedCount: number): number[] | undefined {
+  if (!Array.isArray(value) || value.length === placedCount) return undefined
+  const indices: number[] = []
+  value.forEach((item, index) => { if (isObj(item)) indices.push(index) })
+  return indices
+}
+
+export function isAutoAnchor(letter: 'x' | 'y', anchor: unknown): boolean {
+  return letter === 'x'
+    ? anchor !== 'left' && anchor !== 'center' && anchor !== 'right'
+    : anchor !== 'top' && anchor !== 'middle' && anchor !== 'bottom'
+}
+
 const nonEmpty = (value: unknown) => Array.isArray(value) && value.length > 0
 const isPath = (item: Obj) => item.type === 'path' || (item.type === undefined && typeof item.path === 'string' && item.path.length > 0)
 /** Plotly accepts finite numeric strings, but an empty string is not a coordinate. */
@@ -54,12 +70,11 @@ function coordinate(value: unknown): number | undefined {
 function pinAutoAnchors(source: Obj, placed: Obj): Obj {
   if (source.showarrow !== false) return placed
   const out = { ...placed }
-  const auto = (anchor: unknown) => anchor === undefined || anchor === 'auto'
-  if (source.xref === 'paper' && auto(source.xanchor)) {
+  if (source.xref === 'paper' && isAutoAnchor('x', source.xanchor)) {
     const x = coordinate(source.x) ?? 0.5
     out.xanchor = x < 1 / 3 ? 'left' : x > 2 / 3 ? 'right' : 'center'
   }
-  if (source.yref === 'paper' && auto(source.yanchor)) {
+  if (source.yref === 'paper' && isAutoAnchor('y', source.yanchor)) {
     const fromTop = 1 - (coordinate(source.y) ?? 0.5)
     out.yanchor = fromTop < 1 / 3 ? 'top' : fromTop > 2 / 3 ? 'bottom' : 'middle'
   }
@@ -269,7 +284,8 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     return out
   }
   const outAnnotations = resolvedAnnotations.map(a => pinAutoAnchors(a, placeDecoration(a, { x: 0.5, y: 0.5 })))
-  const annotationOwners: AnnotationOwner[] = resolvedAnnotations.map((_, index) => ({ kind: 'source', panel: panelId, index }))
+  const annotationIndices = sourceIndices(layout.annotations, resolvedAnnotations.length)
+  const annotationOwners: AnnotationOwner[] = resolvedAnnotations.map((_, i) => ({ kind: 'source', panel: panelId, index: annotationIndices?.[i] ?? i }))
   if (figure.data.length === 0) {
     // Axis layout alone does not register a subplot alongside another panel's data.
     outAnnotations.push({ xref: map.get(sorted.x[0]!), yref: map.get(sorted.y[0]!), visible: false })
@@ -292,6 +308,7 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     annotations: outAnnotations,
     annotationOwners,
     shapes: outShapes,
+    shapeSourceIndices: sourceIndices(layout.shapes, outShapes.length),
     images: outImages,
     selections: resolvedSelections.map(s => placeDecoration(s, { x0: undefined, x1: undefined, y0: undefined, y1: undefined })),
     axes: { x: sorted.x.map(id => map.get(id) as string), y: sorted.y.map(id => map.get(id) as string) },

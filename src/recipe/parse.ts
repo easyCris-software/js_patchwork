@@ -255,7 +255,12 @@ export function parseRecipe(json: unknown): Recipe {
   optional(recipe, 'links', '', (l, p) => walk.links(l, p))
   optional(recipe, 'options', '', (o, p) => {
     const options = object(o, p, ['gap', 'margin', 'width', 'height'])
-    optional(options, 'gap', p, (g, q) => { const gap = object(g, q, ['x', 'y']); for (const k of ['x', 'y']) optional(gap, k, q, nonNegative) })
+    optional(options, 'gap', p, (g, q) => {
+      const gap = object(g, q, ['x', 'y'])
+      for (const k of ['x', 'y']) optional(gap, k, q, (v, path) => {
+        if (!isFiniteNumber(v) || v < 0 || v >= 1) fail('bad-value', path, 'expected a fraction from 0 up to (excluding) 1')
+      })
+    })
     optional(options, 'margin', p, (m, q) => { const margin = object(m, q, ['t', 'r', 'b', 'l']); for (const k of ['t', 'r', 'b', 'l']) optional(margin, k, q, nonNegative) })
     optional(options, 'width', p, positive)
     optional(options, 'height', p, positive)

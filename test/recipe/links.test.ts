@@ -4,7 +4,7 @@ import { createRecipe } from '../../src/recipe/create'
 import { linkAxes, unlinkAxes } from '../../src/recipe/links'
 import { parseRecipe } from '../../src/recipe/parse'
 import type { AxisFacts } from '../../src/recipe/types'
-import { fig } from '../helpers'
+import { deepFreeze, fig } from '../helpers'
 import { catFig, sources } from './fixtures'
 
 const active = (out: { layout: Record<string, unknown> }) => (out.layout.meta as any).compose.activeLinkIds
@@ -13,7 +13,7 @@ const facts = (cats?: string[]) => (cats ? { type: 'category', categories: cats 
 const member = (panel: string, f = facts(), revision = 'a') => ({ panel, axis: 'x', revision, facts: f })
 it('links axes with a counter id and merges a member already linked', () => {
   const r = createRecipe(['a', 'a', 'a'])
-  const one = linkAxes(r, [member('p2'), member('p3')])
+  const one = linkAxes(deepFreeze(r), deepFreeze([member('p2'), member('p3')]))
   expect(one.id).toBe('l5')
   const two = linkAxes(one.recipe, [member('p3'), member('p4')])
   expect(two.recipe.links).toHaveLength(1); expect(two.recipe.links![0]!.members.map(m => m.panel)).toEqual(['p2', 'p3', 'p4'])
@@ -26,7 +26,7 @@ it('refuses incompatible or mixed-letter members', () => {
 })
 it('unlinks members and drops a link left with one', () => {
   const { recipe } = linkAxes(createRecipe(['a', 'a', 'a']), [member('p2'), member('p3'), member('p4')])
-  expect(unlinkAxes(recipe, [{ panel: 'p4', axis: 'x' }]).links![0]!.members).toHaveLength(2)
+  expect(unlinkAxes(deepFreeze(recipe), deepFreeze([{ panel: 'p4', axis: 'x' }])).links![0]!.members).toHaveLength(2)
   expect(unlinkAxes(recipe, [{ panel: 'p3', axis: 'x' }, { panel: 'p4', axis: 'x' }]).links).toBeUndefined()
 })
 it('writes matches on every member after the first', () => {
@@ -89,4 +89,16 @@ it('M2 fix: a category axis whose order is unknown blocks linking and suspends a
     m: { figure: catFig(), revision: 'm2', axisFacts: { x: typeOnly } },
   })
   expect(active(refreshed)).toEqual([]); expect(refreshed.warnings).toContainEqual(expect.objectContaining({ code: 'link-skipped' }))
+})
+
+it('accepts disabled source constraints on a recipe link', () => {
+  const {recipe,id} = linkAxes(createRecipe(['a','a']), [member('p2'),member('p3')])
+  const out = composeRecipe(recipe, { a: fig({}, { xaxis: { scaleanchor: false, matches: false } }) })
+  expect(active(out)).toEqual([id]); expect(out.layout.xaxis2).toMatchObject({ matches: 'x', scaleanchor: false })
+})
+
+it('ignores matches-shaped keys in non-axis layout objects', () => {
+  const { recipe, id } = linkAxes(createRecipe(['a','a']), [member('p2'),member('p3')])
+  const out = composeRecipe(recipe, { a: fig({}, { legend: { matches: 'x' } }) })
+  expect(active(out)).toEqual([id])
 })

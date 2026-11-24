@@ -80,7 +80,7 @@ Then they export exactly what they arranged.
 - **Plotly writes into the figure it is given.** Probed on both versions:
   - `newPlot`/`react` writes the axis `type` it detected and the `range` it computed into the layout objects passed in.
   - Relayout edits also write there.
-  - Give `react` and `toImage` independent copies of every layout array and mutable trace option. Only explicitly supported, read-only trace coordinates (`x` and `y` in v0.2) share storage.
+  - Give `react` and `toImage` independent copies of every layout array and mutable trace option. They can share point coordinates, heatmap `z`, and scatter/scattergl `text` and `customdata`. Indexed style edits require an owned `marker.color` array.
   - The browser test relayouts an axis from `[0,10]` to `[2,7]` by index. The source and previous canonical range must still read `[0,10]`. Deep-freeze ordinary options and snapshot typed-buffer values.
 - **Margins can grow past the composed ones.** In the probe, a legend pushed the right margin from 20 px to 110 px. Card positions must therefore come from `_fullLayout._size`, never from `layout.margin`.
 - **v0.1 stays compatible.** `compose()` keeps its API and its existing meta fields. The meta version becomes `'0.2'`, with additive fields only (§6).
@@ -260,7 +260,7 @@ Operations are pure. By default `(recipe, …) → Recipe`. `equalSizes` returns
 **Equal sizes** makes panels the same width, height or both. It changes track weights only, so data ranges are untouched.
 1. Find the lowest composition that contains all the given panels.
 2. Each panel's **holder** is the child of that composition that contains it.
-3. Set the weights of the holders' tracks along that dimension to the first panel's holder's weight. A recipe that has no explicit weights is expanded to the full track count first.
+3. Set the weights of the holders' tracks along that dimension to the first panel's holder's weight. Expand weights in memory. Write the expanded vector only along a dimension where a selected track weight changes. Existing equal weights keep their original representation, so an already uniform flowing grid can accept more panels. Explicit dimensions, designs and user-supplied weights retain their capacity rules.
 4. Problems:
    - A holder spanning more than one track along that dimension throws `spans-tracks`.
    - If panels still differ after the change because of nesting, they get warning `sizes-not-equal`. Example: two panels whose holders share a row, but one is inside a column of two.
@@ -502,6 +502,7 @@ The automated tests above prove each rule. The headed suite proves the whole pro
 - **p3's colour bar.** js-patchwork cannot draw colour bars yet (v0.1 rejects them).
   - Outside the three guide-collection cases, both sides draw p3 without its colour bar, so the layout cases compare like with like.
   - The guide-collection cases keep R's colour bars and are expected `partial`.
+  - The report also scores each affected layout against a second R rendering with upstream's original p3 guide visible, including nested compositions. This comparison includes the guide count and uses the same JS rendering as the layout comparison.
 
 **Performance**
 - **Two datasets:**

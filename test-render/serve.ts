@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { extname, relative, resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { afterAll, beforeAll, expect } from 'vitest'
+import { installEditorProbes } from './editor-probes'
 
 /* eslint-disable no-var */
 declare global {
@@ -77,6 +78,7 @@ export async function openPage(path: string, ready: () => unknown, check: (page:
   page.on('requestfailed', request => errors.push(`requestfailed: ${request.url()}`))
   page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()}: ${response.url()}`) })
   try {
+    if (path.startsWith('examples/editor/')) await installEditorProbes(page)
     await page.goto(`${served.base}/${path}`)
     await page.waitForFunction(ready, undefined, { timeout: 20000 }).catch(error => {
       throw new Error([(error as Error).message, ...errors].join('\n'))

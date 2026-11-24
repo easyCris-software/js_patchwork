@@ -60,7 +60,7 @@ export function equalSizes(
   const holders = paths.map(p => p[depth]!)
 
   const placement = placeChildren(comp.layout, comp.children.length)
-  const layout = { ...comp.layout }
+  let layout = comp.layout
   const dimensions: Dimension[] = dimension === 'both' ? ['width', 'height'] : [dimension]
   for (const dim of dimensions) {
     const key = dim === 'width' ? 'widths' : 'heights'
@@ -73,12 +73,16 @@ export function equalSizes(
     })
     const weights = trackSizes(layout[key], dim === 'width' ? placement.ncol : placement.nrow)
     const target = weights[tracks[0]!]!
+    if (tracks.every(t => weights[t] === target)) continue
     for (const t of tracks) weights[t] = target
-    layout[key] = weights
+    layout = { ...layout, [key]: weights }
   }
-  const recipe = replaceAt(r, common, { ...comp, layout })
+  const recipe = layout === comp.layout ? r : replaceAt(r, common, { ...comp, layout })
 
   const rects = panelRects(recipe)
+  for (const id of panels) {
+    if (!rects.has(id)) throw new RecipeError('bad-value', `panel "${id}" is not placed`)
+  }
   const warnings: ComposeWarning[] = []
   for (const dim of dimensions) {
     const size = (id: string) => { const q = rects.get(id)!; return dim === 'width' ? q.x1 - q.x0 : q.y1 - q.y0 }

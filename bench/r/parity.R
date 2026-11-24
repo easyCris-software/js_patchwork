@@ -93,12 +93,15 @@ measure <- function(png, p) {
     for (side in list(c("x", "axis-b", "xlab-b"), c("y", "axis-l", "ylab-l"))) {
       ax <- associate(pn, side[2])
       ticks <- FALSE
+      tick_text <- ""
       if (!is.null(ax)) {
         r <- rect_of(c(split_vp(pn$parent)[-1], ax))
         size <- if (side[1] == "x") r["y1"] - r["y0"] else r["x1"] - r["x0"]
-        ticks <- unname(size >= 1) && nzchar(cell_text(pn$parent, ax))
+        tick_text <- cell_text(pn$parent, ax)
+        ticks <- unname(size >= 1) && nzchar(tick_text)
       }
       obs[[paste0("p", k, ".", side[1], "Ticks")]] <- ticks
+      if (side[1] == "y") obs[[paste0("p", k, ".longYTicks")]] <- ticks && grepl("a long axis label signifying", tick_text, fixed = TRUE)
       lab <- associate(pn, side[3])
       obs[[paste0("p", k, ".", side[1], "Title")]] <- if (is.null(lab)) "" else cell_text(pn$parent, lab)
     }
@@ -129,13 +132,28 @@ measure <- function(png, p) {
 
 cases <- jsonlite::read_json(file.path(out, "cases.json"))
 result <- list()
+upstream <- list(p3 = p3_bar, pw = test_composition(p3_bar))
 for (case in cases) {
   png <- file.path(pngs, paste0(case$id, ".png"))
   t0 <- Sys.time()
   entry <- tryCatch({
-    p <- eval(parse(text = case$r))
+    expression <- parse(text = case$r)
+    p <- eval(expression)
     if (isTRUE(case$measure)) measure(png, p) else { draw(p, png); invisible(dev.off()); list(drawn = TRUE) }
   }, error = function(e) { invisible(try(dev.off(), silent = TRUE)); list(error = conditionMessage(e)) })
+  if (!is.null(entry$error)) stop(sprintf("R reference %s: %s", case$id, entry$error))
+  if (isTRUE(case$measure) && any(all.vars(expression) %in% names(upstream))) {
+    entry$upstreamGuide <- measure(file.path(pngs, paste0(case$id, "-upstream-guide.png")),
+                                   eval(expression, envir = upstream, enclos = globalenv()))
+  }
+  if (case$id == "long-axis-labels") {
+    # Keep the same axes and red interrupting plot; shorten only the long tick text.
+    # Collection should allocate the extra width at the left edge, never in the gutter.
+    short <- p1 + scale_y_continuous(labels = function(x) paste0("a ", x))
+    control <- measure(file.path(pngs, "short-label-control.png"),
+                       short + short + short + p6 + plot_layout(2, 2, axes = "collect", axis_titles = "collect"))
+    entry$observations$shortLabelGutterPx <- control$panels[[2]]$x0 - control$panels[[1]]$x1
+  }
   result[[case$id]] <- entry
   cat(sprintf("%-22s %s (%.1fs)\n", case$id, if (!is.null(entry$error)) paste("ERROR", entry$error) else if (isTRUE(case$measure)) "measured" else "drawn",
     as.numeric(Sys.time() - t0, units = "secs")))

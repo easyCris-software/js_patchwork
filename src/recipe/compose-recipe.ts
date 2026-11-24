@@ -82,8 +82,9 @@ export function composeRecipe(recipe: Recipe, sources: SourceMap, options: Compo
     const sourceShapes = Array.isArray(source.figure.layout?.shapes) ? (source.figure.layout!.shapes as unknown[]) : []
     for (const [key, { visible }] of Object.entries(panel.shapes ?? {})) {
       const index = resolveOwner('shape', sourceShapes, key, source.revision)
-      if (index === undefined || placed === undefined || index >= placed.shapeCount) { stale(id, `shape ${key} no longer resolves`); continue }
-      shapes[placed.shapeStart + index] = { ...shapes[placed.shapeStart + index]!, visible }
+      const offset = index === undefined ? -1 : placed?.shapeSourceIndices?.indexOf(index) ?? index
+      if (placed === undefined || offset < 0 || offset >= placed.shapeCount) { stale(id, `shape ${key} no longer resolves`); continue }
+      shapes[placed.shapeStart + offset] = { ...shapes[placed.shapeStart + offset]!, visible }
     }
   }
 

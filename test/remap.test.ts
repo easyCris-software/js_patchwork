@@ -284,3 +284,10 @@ it('M5 fix: pins an auto-anchored paper annotation without an arrow to the side 
     ['left', 'bottom'], [undefined, undefined], [undefined, 'top'],
   ])
 })
+
+it('uses the automatic anchor for invalid spellings or values', () => {
+  for (const [xanchor,yanchor] of [[null,null],['middle','center'],['Left','Top']]) {
+    const f = fig({}, { annotations: [{ xref:'paper', yref:'paper', showarrow:false, x:0.1, y:0.9, xanchor,yanchor }] })
+    expect(remapPanel(f,cell,used(),'p2').annotations[0]).toMatchObject({xanchor:'left',yanchor:'top'})
+  }
+})

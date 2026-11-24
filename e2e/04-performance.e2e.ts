@@ -3,18 +3,17 @@ import { resolve } from 'node:path'
 import type { Page } from 'playwright-core'
 import { expect, it } from 'vitest'
 import { median, perfProblems, points, type Dataset, type PerfFile } from '../bench/data'
-import { makePlots, type Mtcars } from '../bench/plots'
-import { feature, headed, runR, timedPage, useHarness } from './harness'
+import type { Mtcars } from '../bench/plots'
+import { BENCH_OUT as OUT, feature, headed, runR, timedPage, useHarness } from './harness'
 
 useHarness()
 
 const ROOT = resolve(import.meta.dirname, '..')
-const OUT = resolve(ROOT, 'bench/out')
 const REPETITIONS = 5
 const DATASETS: Dataset[] = ['mtcars-3', 'dense-9']
 
 /**
- * Page-side workload. `prepare` stores the prepared data (the mtcars figures, and the dense points built from
+ * Page-side workload. `prepare` stores the prepared data (the raw mtcars columns, and the dense points built from
  * bench/data.ts's formula); `trial` times one run from that data to an SVG string in memory, with a fresh
  * figure and graph each time; `render` and `exportSvg` split the same work for the heap samples.
  */
@@ -29,7 +28,17 @@ window.__perf = {
     })
   },
   sources(dataset) {
-    if (dataset === 'mtcars-3') return { p1: structuredClone(this.mtcars.p1), p2: structuredClone(this.mtcars.p2), p3: structuredClone(this.mtcars.p3) }
+    if (dataset === 'mtcars-3') {
+      const m = this.mtcars
+      const axis = title => ({ title: { text: title }, showgrid: false, zeroline: false, showline: true, mirror: true, ticks: 'outside' })
+      const figure = (trace, title, x, y) => ({ data: [{ ...trace, showlegend: false }], layout: { title: { text: title }, xaxis: axis(x), yaxis: axis(y) } })
+      const scatter = (x, y, marker) => ({ type: 'scatter', mode: 'markers', x, y, marker })
+      return {
+        p1: figure(scatter(m.mpg,m.disp,{ color: 'black', size: 6 }), 'Plot 1','mpg','disp'),
+        p2: figure({ type: 'box', x: m.gear, y: m.disp, fillcolor: 'white', line: {color: '#333333', width: 1}, marker: {color:'black'} }, 'Plot 2','gear','disp'),
+        p3: figure(scatter(m.hp,m.wt,{ size: 6, color: m.mpg, colorscale: [[0,'#132B43'],[1,'#56B1F7']], showscale: false }), 'Plot 3','hp','wt')
+      }
+    }
     const out = {}
     this.dense.forEach((d, k) => { out['d' + k] = { data: [{ type: 'scattergl', mode: 'markers', x: d.x, y: d.y, marker: { size: 2, color: 'black' }, showlegend: false }] } })
     return out
@@ -72,8 +81,7 @@ window.__perf = {
 
 async function prepare(page: Page, mtcars: Mtcars) {
   await page.addScriptTag({ content: WORKLOAD })
-  const plots = makePlots(mtcars)
-  await page.evaluate(m => (window as any).__perf.prepare(m), { p1: plots.p1, p2: plots.p2, p3: plots.p3 })
+  await page.evaluate(m => (window as any).__perf.prepare(m), mtcars)
   // The page builds the dense set from the same formula as bench/data.ts: spot-check it.
   for (const panel of [0, 4, 8]) {
     const expected = points(panel)
@@ -87,6 +95,7 @@ const MiB = (bytes: number) => bytes / 1024 / 1024
 
 it('benchmark-performance: compose, render and export against R patchwork, timed without video or slowMo', () =>
   feature('benchmark-performance', 'plotly2', 'compose', async page => {
+    runR('bench/r/common.R', OUT) // also supports a fresh, performance-only invocation
     runR('bench/r/perf.R', OUT, String(REPETITIONS))
     const rPerf = JSON.parse(await readFile(resolve(OUT, 'r-perf.json'), 'utf8')) as PerfFile
     const mtcars = JSON.parse(await readFile(resolve(OUT, 'mtcars.json'), 'utf8')) as Mtcars
@@ -106,7 +115,10 @@ it('benchmark-performance: compose, render and export against R patchwork, timed
     try {
       await prepare(timed.page, mtcars)
       const cdp = await timed.page.context().newCDPSession(timed.page)
-      const heap = async () => MiB(((await cdp.send('Runtime.getHeapUsage')) as { usedSize: number }).usedSize)
+      const heap = async () => {
+        await cdp.send('HeapProfiler.collectGarbage')
+        return MiB((await cdp.send('Runtime.getHeapUsage')).usedSize)
+      }
       for (const dataset of DATASETS) {
         await timed.page.evaluate(d => (window as any).__perf.trial(d), dataset) // warm once
         const trials = []
@@ -122,13 +134,14 @@ it('benchmark-performance: compose, render and export against R patchwork, timed
         for (let i = 0; i < REPETITIONS; i++) {
           await timed.page.evaluate(d => (window as any).__perf.render(d).then(({ div }: { div: HTMLElement }) => { (window as any).__div = div }), dataset)
           afterRender.push(await heap())
-          await timed.page.evaluate(() => (window as any).__perf.exportSvg((window as any).__div).then((svg: string) => { (window as any).__svg = svg.length }))
+          await timed.page.evaluate(() => (window as any).__perf.exportSvg((window as any).__div).then((svg: string) => { (window as any).__svg = svg }))
           afterExport.push(await heap())
-          await timed.page.evaluate(() => { const w = window as any; w.Plotly.purge(w.__div); w.__div.remove(); w.__div = undefined })
+          await timed.page.evaluate(() => { const w = window as any; w.Plotly.purge(w.__div); w.__div.remove(); w.__div = undefined; w.__svg = undefined })
         }
         rows.push({
           dataset,
           inputToSvgMs: median(trials.map(t => t.inputToSvgMs)),
+          trialsMs: trials.map(t => t.inputToSvgMs),
           outputKind: trials.some(t => t.image) ? 'mixed' : 'vector', // vector axes and text, plus any embedded raster
           diagnostics: {
             composeRecipeMs: median(trials.map(t => t.composeMs)),

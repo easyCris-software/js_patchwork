@@ -3,7 +3,7 @@
 Compose existing [Plotly](https://plotly.com/javascript/) figures into **one** figure, with the layout rules of the R package [patchwork](https://patchwork.data-imaginist.com): grids, nesting, relative sizes, design strings, A/B/C tags and collected legends.
 
 - **Input and output are plain Plotly figure JSON** (`{ data, layout }`). You render or export the result with your own Plotly.
-- **Zero runtime dependencies**: no DOM, React or bundled Plotly.
+- **Zero runtime dependencies.** The core runs in Node. The optional browser editor uses the DOM and the Plotly instance supplied by its host.
 - **Your figures are never mutated**: data arrays are shared, not copied, so composing large figures is cheap.
 
 ## Install
@@ -28,7 +28,7 @@ const { data, layout, warnings } = compose(
 Plotly.newPlot('chart', data, layout)
 ```
 
-A runnable page is in [`examples/browser`](examples/browser/index.html).
+Try the [composition example](examples/browser/index.html) or the [interactive editor](examples/editor/index.html).
 
 ## API
 
@@ -136,7 +136,7 @@ editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
 | Command | What it does | What it never changes |
 |---|---|---|
 | `matchAppearance(parts?)` | Copies axis styling (lines, ticks, grid, zero line) and text fonts from the reference | data, ranges, axis types, categories, tick formats and values (`tickformat`, `tickvals`, `dtick`, `tick0`, prefixes and suffixes), title text, trace styles |
-| `equalSizes('width' \| 'height' \| 'both')` | Evens panel sizes by changing track weights | data ranges |
+| `equalSizes('width' \| 'height' \| 'both')` | Changes track weights where needed. Already-equal tracks keep their existing layout, so a flowing grid can still grow | data ranges |
 | `makeUniform()` | Match appearance and equal sizes, as one undo step | as above |
 | `copyRange('x' \| 'y')` | Copies the reference's visible range | refuses axes of another type or category order (`type-differs`, `categories-differ`) |
 | `linkAxes(letter)` / `unlinkAxes(letter)` | Zooming one linked axis moves the others | the same refusals as copyRange; a link is suspended (`link-skipped`) while a refreshed source is incompatible |
@@ -148,7 +148,7 @@ editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
 **Save, reopen and export**
 - Save `JSON.stringify(editor.recipe)`. Reopen with `createEditor(element, { recipe: parseRecipe(JSON.parse(saved)), sources, plotly })` in an element of the same size to get the same figure.
 - `editor.figure` is exactly what `composeRecipe(recipe, sources, { ...composeOptions, width, height })` returns at the element's size, so a server can rebuild the same figure in Node.
-- `await editor.exportImage({ format: 'svg' | 'png' | 'jpeg' | 'webp', scale? })` exports at the figure's size, without editor chrome, placeholders or transient point selections. It rejects with `EditorError` code `empty-figure` when there are no panels.
+- `await editor.exportImage({ format: 'svg' | 'png' | 'jpeg' | 'webp', scale? })` waits for the current figure and size to render. It rejects with `EditorError` code `render-failed` if the current drawing failed or `empty-figure` if it has no panels. The image excludes editor chrome, placeholders and transient point selections.
 - `setSources(sources)` refreshes data without an undo step; `setRecipe(recipe)` opens another document; `destroy()` removes everything and purges the plot.
 
 **React.** Create the editor once in an effect, keep it in a ref, and destroy it on unmount; pass recipe changes back through `change`:
@@ -176,7 +176,7 @@ function FigureEditor({ recipe, sources, onSave }) {
 - **Automatic colours continue across panels.**
   - Plotly hands out its `colorway` colours by trace position in the whole figure. A panel that relies on automatic colours can therefore change colour once composed: three single-trace panels that are all blue on their own become blue, orange and green.
   - patchwork keeps each plot's colours. Set explicit trace colours when they must match the source plots.
-- **Not yet supported in v0.1:**
+- **Current v0.2 limits:**
   - polar, ternary, geo, map, 3D, carpet and splom panels
   - nonempty templates and shared colour axes
   - visible colour bars (set `showscale: false`)
@@ -192,10 +192,18 @@ function FigureEditor({ recipe, sources, onSave }) {
 - `npm run e2e` builds and runs the end-to-end suite in a visible Chromium window (100 ms slow motion), recording a video and a final screenshot of every feature walkthrough under `e2e/artifacts/`. Set `E2E_HEADLESS=1` to run the same suite headless.
 - The suite ends with a head-to-head against R patchwork: 41 layout cases from patchwork's own tests and a timing comparison. It needs R with ggplot2, patchwork, ragg, svglite and jsonlite. It runs `Rscript` from your `PATH`; set `RSCRIPT` to its full path otherwise. The report is written to [`docs/benchmarks/v0.2-r-vs-js-patchwork.md`](docs/benchmarks/v0.2-r-vs-js-patchwork.md).
 
+On the v0.2 editor benchmark, swapping two panels in a figure with nine 100,000-point scattergl panels
+took 46.0 ms on Plotly 2 and 98.9 ms on Plotly 4 from drop to redraw. These are individual observations
+from the Task 18 run, separate from the five-trial SVG export benchmark above.
+
+The R report scores both the layout fixtures and the same cases with upstream's original colour bar.
+The latter is the closer comparison for a figure you intend to publish.
+
 ## Roadmap
 
 - **v0.2 (this release):** recipes, the editor, and a headed end-to-end suite with an R patchwork head-to-head (`docs/benchmarks/`).
 - **Next:**
+  - named design areas, insert-style reordering and notes anchored to data points
   - drag-to-resize cards
   - per-panel legends and `guideArea()`
   - axis and axis-title collection

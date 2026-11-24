@@ -151,7 +151,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   })
   const panels: PanelMeta[] = placed.map((p, i) => {
     const r = remapped[i]!
-    return { id: ids[i] as string, rect: p.rect, axes: r.axes, axisMap: r.axisMap, shapeStart: shapeStart[i]!, shapeCount: r.shapes.length, meta: r.meta }
+    return { id: ids[i] as string, rect: p.rect, axes: r.axes, axisMap: r.axisMap, shapeStart: shapeStart[i]!, shapeCount: r.shapes.length,
+      ...(r.shapeSourceIndices && { shapeSourceIndices: r.shapeSourceIndices }), meta: r.meta }
   })
   const corner = (rect: Rect) => ({ x: rect.x0, y: rect.y1, xref: 'paper', yref: 'paper', yanchor: 'bottom', showarrow: false })
   placed.forEach((p, i) => {

@@ -14,7 +14,8 @@ export interface RenderJob extends Omit<View, 'generation'> {
 /**
  * Serializes `plotly.react` calls. Requests made while a render is in
  * flight coalesce: the job runs once, with the latest state, when the
- * current render finishes. A failed render keeps the last confirmed view.
+ * current render finishes. If the latest render fails, the graph may already
+ * have changed; discard both the drawing and its owners.
  */
 export class Renderer {
   current: View | undefined
@@ -29,6 +30,7 @@ export class Renderer {
   constructor(private readonly plotly: PlotlyLike, private readonly gd: HTMLElement) {}
 
   request(job: () => RenderJob): Promise<View> {
+    if (this.disposed) return Promise.reject(new Error('Renderer disposed'))
     this.latest = job
     const done = new Promise<View>((resolve, reject) => this.waiters.push({ resolve, reject }))
     if (!this.running) void this.pump()
@@ -43,29 +45,27 @@ export class Renderer {
    */
   private async pump() {
     this.running = true
-    let waiters: typeof this.waiters = []
     while (this.latest !== undefined && !this.disposed) {
       const job = this.latest
-      waiters = [...waiters, ...this.waiters]
       this.latest = undefined
-      this.waiters = []
       const generation = ++this.generation
       this.transitioning = true
       try {
         const { data, layout, config, ...view } = job()
         await this.plotly.react(this.gd, data, layout, config)
-        if (this.disposed) break
+        if (this.disposed) { this.plotly.purge(this.gd); break }
         if (this.latest !== undefined) continue // superseded: publish the newer render instead
         this.current = { generation, ...view }
         this.transitioning = false
-        for (const w of waiters) w.resolve(this.current)
+        for (const w of this.waiters.splice(0)) w.resolve(this.current)
       } catch (error) {
         if (this.disposed) break
         if (this.latest !== undefined) continue
+        this.current = undefined
+        this.plotly.purge(this.gd)
         this.transitioning = false
-        for (const w of waiters) w.reject(error)
+        for (const w of this.waiters.splice(0)) w.reject(error)
       }
-      waiters = []
     }
     this.running = false
     for (const done of this.idle.splice(0)) done()
@@ -79,7 +79,8 @@ export class Renderer {
   dispose() {
     this.disposed = true
     this.latest = undefined
-    this.waiters = []
+    for (const w of this.waiters.splice(0)) w.reject(new Error('Renderer disposed'))
+    this.transitioning = false
     for (const done of this.idle.splice(0)) done()
   }
 }

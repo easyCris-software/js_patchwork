@@ -92,7 +92,7 @@ export function addPanel(r: Recipe, source: string, at: { into?: string; at?: nu
     }
   } else {
     const spacer = children.findIndex(c => c.kind === 'spacer')
-    if (spacer >= 0) { panel = newPanel(); children[spacer] = panel }
+    if (spacer >= 0 && spacer < cap) { panel = newPanel(); children[spacer] = panel }
     else if (children.length < cap) { panel = newPanel(); children.push(panel) }
     else throw new RecipeError('grid-full', `"${comp.id}" has no free slot`)
   }

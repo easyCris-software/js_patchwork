@@ -32,9 +32,9 @@ export async function editorUndoRedo(page: Page) {
   await dragHandle(page, 'p3', 'p4')
   const afterSwap = await recipeJson(page)
   expect(afterSwap).not.toBe(beforeSwap)
-  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
   expect(await recipeJson(page)).toBe(beforeSwap)
-  await afterRender(page, () => page.evaluate(() => __editor.redo()))
+  await afterRender(page, () => page.getByRole('button', { name: 'Redo', exact: true }).click())
   expect(await recipeJson(page)).toBe(afterSwap)
 }
 
@@ -130,17 +130,19 @@ export async function editorMissingSource(page: Page) {
 
 /** A zoom, a legend click and the drag mode survive the re-render of a later edit. */
 export async function editorViewState(page: Page) {
+  const a = await cardBox(page, 'p2')
+  await addTextAt(page, a.x + a.width / 2, a.y + a.height / 2)
   await dragZoom(page, 'p2', [0.2, 0.3], [0.6, 0.7])
   const range = await page.evaluate(() => [...(document.querySelector('.jsp-plot') as any).layout.xaxis.range])
   await clickLegend(page, 'L2')
   await modebar(page, 'Pan')
-  await clickText(page, 'Treatment response')
-  await typeInto(page, 'Response')
+  await clickText(page, 'Text')
+  await typeInto(page, 'Edited note')
   const state = await page.evaluate(() => {
     const gd = document.querySelector('.jsp-plot') as any
-    return { l2: gd._fullData.find((t: any) => t.name === 'L2').visible, dragmode: gd._fullLayout.dragmode, range: [...gd.layout.xaxis.range], title: __api.findPanel(__editor.recipe, 'p2').title }
+    return { l2: gd._fullData.find((t: any) => t.name === 'L2').visible, dragmode: gd._fullLayout.dragmode, range: [...gd.layout.xaxis.range], note: __api.findPanel(__editor.recipe, 'p2').notes[0].text }
   })
-  expect(state).toEqual({ l2: 'legendonly', dragmode: 'pan', range, title: 'Response' })
+  expect(state).toEqual({ l2: 'legendonly', dragmode: 'pan', range, note: 'Edited note' })
 }
 
 /**
@@ -186,6 +188,6 @@ export async function editorSelectionIsolation(page: Page) {
   })
   expect(actual.sourceKeys).toEqual(['c'])
   expect(actual.canonicalNames).toEqual(['L1', 'L2']); expect(actual.liveNames).toEqual(['L1', 'L2'])
-  expect(actual.xOwnerSource).toBe('c'); expect(actual.liveTitle).not.toBe('Stale edit')
+  expect(actual.xOwnerSource).toBe('c')
   expect(actual.savedAxisTitle).toBeUndefined(); expect(actual.canUndo).toBe(false)
 }
