@@ -10,17 +10,30 @@ export interface Problem { code: ProblemCode; blocking: boolean; message: string
 const normalised = (categories: AxisFacts['categories']) =>
   categories === undefined ? undefined : JSON.stringify(categories.map(c => (Array.isArray(c) ? c.map(String) : String(c))))
 
-/** True when type and category order agree (titles are ignored). */
+/** Only category axes have an order that can change; other types ignore any category list (Plotly reports `[]`). */
+const categorical = (facts: AxisFacts) => facts.type === 'category' || facts.type === 'multicategory'
+
+/**
+ * False only when the facts are known to differ: another type, or two
+ * category lists that disagree. An unknown order is not a known change, so
+ * a saved zoom survives it (titles are ignored).
+ */
 export function sameFacts(a: AxisFacts, b: AxisFacts): boolean {
-  return a.type === b.type && normalised(a.categories) === normalised(b.categories)
+  if (a.type !== b.type) return false
+  if (!categorical(a) || a.categories === undefined || b.categories === undefined) return true
+  return normalised(a.categories) === normalised(b.categories)
 }
 
-/** What blocks copying a range or linking `target` to `reference`, and what only deserves a warning. */
+/**
+ * What blocks copying a range or linking `target` to `reference`, and what
+ * only deserves a warning. Stricter than `sameFacts`: a category axis whose
+ * order cannot be compared blocks the command.
+ */
 export function checkAxisCompatibility(reference: AxisFacts, target: AxisFacts): Problem[] {
   const problems: Problem[] = []
   if (reference.type !== target.type) {
     problems.push({ code: 'type-differs', blocking: true, message: `A ${target.type} axis cannot follow a ${reference.type} axis.` })
-  } else if (normalised(reference.categories) !== normalised(target.categories)) {
+  } else if (categorical(reference) && normalised(reference.categories) !== normalised(target.categories)) {
     problems.push({ code: 'categories-differ', blocking: true, message: 'The categories or their order differ from the reference.' })
   }
   const ref = reference.title?.trim() ?? '', own = target.title?.trim() ?? ''

@@ -23,6 +23,14 @@ it('treats numeric and string forms of a category as equal', () => {
   expect(sameFacts({ ...lin, title: 'x' }, lin)).toBe(true)
 })
 
+it('M1 fix: compares categories only on category axes, and an unknown order is not a known change', () => {
+  expect(sameFacts({ type: 'linear', categories: [] }, { type: 'linear' })).toBe(true)
+  expect(checkAxisCompatibility({ type: 'linear', categories: [] }, { type: 'linear' })).toEqual([])
+  expect(sameFacts({ type: 'category', categories: ['a', 'b'] }, { type: 'category' })).toBe(true)
+  expect(sameFacts({ type: 'category', categories: ['a', 'b'] }, { type: 'category', categories: ['b', 'a'] })).toBe(false)
+  expect(sameFacts({ type: 'category', categories: ['a'] }, { type: 'linear' })).toBe(false)
+})
+
 it('proves only explicit linear, log and date types', () => {
   expect(provableFacts({ data: [], layout: { yaxis2: { type: 'log' } } }, 'y2')).toEqual({ type: 'log' })
   expect(provableFacts({ data: [], layout: { xaxis: { type: 'category', categoryarray: ['a'] } } }, 'x')).toBeUndefined()
