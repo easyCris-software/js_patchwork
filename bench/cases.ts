@@ -18,6 +18,11 @@ export interface Case {
   expected: Expected
   /** Required exactly when `expected` is not `match`; shown in the report. */
   reason?: string
+  /**
+   * The declared verdict against R's second rendering with upstream's p3 guide visible: present exactly on the
+   * cases whose R expression uses p3 or pw. Declared before the colour-bar implementation (guides plan, Task 2).
+   */
+  expectedUpstream?: 'match' | 'partial'
 }
 
 /** A recipe tree: a source key, or a group of children with a layout. */
@@ -47,24 +52,23 @@ const pw = group([group([group(['p1', 'p2'], { ncol: 1 }), 'p3'], { nrow: 1 }), 
 const all4 = ['p1', 'p2', 'p3', 'p4'] as const
 const AXES = ['p*.xTicks', 'p*.yTicks', 'p*.xTitle', 'p*.yTitle'] as const
 const AXES_REASON = 'JS draws every panel\'s axes; axis collection is v0.3'
-const BARS_REASON = 'js-patchwork draws no colour bars'
 const unsupported = (id: string, group: Case['group'], mirrors: string, r: string, reason: string): Case =>
   ({ id, group, mirrors, r, required: [], expected: 'unsupported', reason })
 
 export const CASES: ReadonlyArray<Case> = [
   // ---- Arithmetic (test-arithmetic.R).
-  { id: 'standard-addition', group: 'arithmetic', mirrors: 'Standard addition: p1 + p2 + p3', r: 'p1 + p2 + p3', js: js(group(['p1', 'p2', 'p3'])), required: [], expected: 'match' },
-  { id: 'adding-to-patchwork', group: 'arithmetic', mirrors: 'Adding to patchwork: (p1 + p2) + p3', r: '(p1 + p2) + p3', js: js(group(['p1', 'p2', 'p3'])), required: [], expected: 'match' },
-  { id: 'add-patchwork-to-plot', group: 'arithmetic', mirrors: 'Add patchwork to plot: p1 + (p2 + p3)', r: 'p1 + (p2 + p3)', js: js(group(['p1', group(['p2', 'p3'])])), required: [], expected: 'match' },
+  { id: 'standard-addition', group: 'arithmetic', mirrors: 'Standard addition: p1 + p2 + p3', r: 'p1 + p2 + p3', js: js(group(['p1', 'p2', 'p3'])), required: [], expected: 'match', expectedUpstream: 'match' },
+  { id: 'adding-to-patchwork', group: 'arithmetic', mirrors: 'Adding to patchwork: (p1 + p2) + p3', r: '(p1 + p2) + p3', js: js(group(['p1', 'p2', 'p3'])), required: [], expected: 'match', expectedUpstream: 'match' },
+  { id: 'add-patchwork-to-plot', group: 'arithmetic', mirrors: 'Add patchwork to plot: p1 + (p2 + p3)', r: 'p1 + (p2 + p3)', js: js(group(['p1', group(['p2', 'p3'])])), required: [], expected: 'match', expectedUpstream: 'match' },
   unsupported('add-grob', 'arithmetic', 'Add grob: p1 + textGrob("test")', 'p1 + grid::textGrob("test")', 'inserted grobs'),
   { id: 'add-ggplot-elements', group: 'arithmetic', mirrors: 'Add ggplot elements: p1 + p2 + theme_bw()', r: 'p1 + p2 + theme_bw()', js: js(group(['p1', 'p2']), [1]), required: ['p*.grid'], expected: 'match' },
-  { id: 'nest-left', group: 'arithmetic', mirrors: 'Nest left-hand side: (p1 + p2) - p3', r: '(p1 + p2) - p3', js: js(group([group(['p1', 'p2']), 'p3'])), required: [], expected: 'match' },
-  { id: 'nest-right', group: 'arithmetic', mirrors: 'Nest right-hand side: p1 - (p2 + p3)', r: 'p1 - (p2 + p3)', js: js(group(['p1', group(['p2', 'p3'])])), required: [], expected: 'match' },
-  { id: 'stack-3', group: 'arithmetic', mirrors: 'Stack 3 plots: p1 / p2 / p3', r: 'p1 / p2 / p3', js: js(group(['p1', 'p2', 'p3'], { ncol: 1 })), required: [], expected: 'match' },
-  { id: 'pack-4', group: 'arithmetic', mirrors: 'Pack 4 plots: p1 | p2 | p3 | p4', r: 'p1 | p2 | p3 | p4', js: js(group([...all4], { nrow: 1 })), required: [], expected: 'match' },
-  { id: 'complex', group: 'arithmetic', mirrors: 'Complex composition: ((p1 / p2) | p3) / p4', r: '((p1 / p2) | p3) / p4', js: js(pw), required: [], expected: 'match' },
-  { id: 'add-to-all', group: 'arithmetic', mirrors: 'Adding to all subplots: patchwork & theme_bw()', r: 'pw & theme_bw()', js: js(pw, [0, 1, 2, 3]), required: ['p*.grid'], expected: 'match' },
-  { id: 'add-to-level', group: 'arithmetic', mirrors: 'Adding to all on level: patchwork * theme_bw()', r: 'pw * theme_bw()', js: js(pw, [3]), required: ['p*.grid'], expected: 'match' },
+  { id: 'nest-left', group: 'arithmetic', mirrors: 'Nest left-hand side: (p1 + p2) - p3', r: '(p1 + p2) - p3', js: js(group([group(['p1', 'p2']), 'p3'])), required: [], expected: 'match', expectedUpstream: 'match' },
+  { id: 'nest-right', group: 'arithmetic', mirrors: 'Nest right-hand side: p1 - (p2 + p3)', r: 'p1 - (p2 + p3)', js: js(group(['p1', group(['p2', 'p3'])])), required: [], expected: 'match', expectedUpstream: 'match' },
+  { id: 'stack-3', group: 'arithmetic', mirrors: 'Stack 3 plots: p1 / p2 / p3', r: 'p1 / p2 / p3', js: js(group(['p1', 'p2', 'p3'], { ncol: 1 })), required: [], expected: 'match', expectedUpstream: 'match' },
+  { id: 'pack-4', group: 'arithmetic', mirrors: 'Pack 4 plots: p1 | p2 | p3 | p4', r: 'p1 | p2 | p3 | p4', js: js(group([...all4], { nrow: 1 })), required: [], expected: 'match', expectedUpstream: 'match' },
+  { id: 'complex', group: 'arithmetic', mirrors: 'Complex composition: ((p1 / p2) | p3) / p4', r: '((p1 / p2) | p3) / p4', js: js(pw), required: [], expected: 'match', expectedUpstream: 'match' },
+  { id: 'add-to-all', group: 'arithmetic', mirrors: 'Adding to all subplots: patchwork & theme_bw()', r: 'pw & theme_bw()', js: js(pw, [0, 1, 2, 3]), required: ['p*.grid'], expected: 'match', expectedUpstream: 'match' },
+  { id: 'add-to-level', group: 'arithmetic', mirrors: 'Adding to all on level: patchwork * theme_bw()', r: 'pw * theme_bw()', js: js(pw, [3]), required: ['p*.grid'], expected: 'match', expectedUpstream: 'match' },
 
   // ---- Collecting axes, titles and guides (test-collect.R).
   {
@@ -84,23 +88,23 @@ export const CASES: ReadonlyArray<Case> = [
   },
   {
     id: 'collect-normal', group: 'collect', mirrors: 'collect normal guides', r: 'wrap_plots(p1 + p3_bar, guides = "collect")',
-    js: js(group(['p1', 'p3_bar'], { guides: 'collect' })), required: ['guides.colorbars'], expected: 'partial', reason: BARS_REASON,
+    js: js(group(['p1', 'p3_bar'], { guides: 'collect' })), required: ['guides.colorbars'], expected: 'match',
   },
   {
     id: 'collect-null-unit', group: 'collect', mirrors: 'collect guides with null unit', r: 'wrap_plots(p1 + p_guides, guides = "collect")',
-    js: js(group(['p1', 'p_guides'], { guides: 'collect' })), required: ['guides.colorbars'], expected: 'partial', reason: BARS_REASON,
+    js: js(group(['p1', 'p_guides'], { guides: 'collect' })), required: ['guides.colorbars'], expected: 'match',
   },
   {
     id: 'collect-multiple-null', group: 'collect', mirrors: 'collect guides with multiple plots with null unit',
     r: 'wrap_plots(p1 + p_guides + p_guides + labs(color = "another"), guides = "collect")',
-    js: js(group(['p1', 'p_guides', 'p_guides'], { guides: 'collect' })), required: ['guides.colorbars'], expected: 'partial', reason: BARS_REASON,
+    js: js(group(['p1', 'p_guides', 'p_guides_another'], { guides: 'collect' })), required: ['guides.colorbars'], expected: 'match',
   },
 
   // ---- Layout (test-layout.R).
-  { id: 'ncol', group: 'layout', mirrors: 'Setting ncol', r: 'p1 + p2 + p3 + p4 + plot_layout(ncol = 3)', js: js(group([...all4], { ncol: 3 })), required: [], expected: 'match' },
-  { id: 'nrow', group: 'layout', mirrors: 'Setting nrow', r: 'p1 + p2 + p3 + p4 + plot_layout(nrow = 3)', js: js(group([...all4], { nrow: 3 })), required: [], expected: 'match' },
-  { id: 'widths', group: 'layout', mirrors: 'Setting widths', r: 'p1 + p2 + p3 + p4 + plot_layout(widths = c(1, 2))', js: js(group([...all4], { widths: [1, 2] })), required: [], expected: 'match' },
-  { id: 'heights', group: 'layout', mirrors: 'Setting heights', r: 'p1 + p2 + p3 + p4 + plot_layout(heights = c(1, 2))', js: js(group([...all4], { heights: [1, 2] })), required: [], expected: 'match' },
+  { id: 'ncol', group: 'layout', mirrors: 'Setting ncol', r: 'p1 + p2 + p3 + p4 + plot_layout(ncol = 3)', js: js(group([...all4], { ncol: 3 })), required: [], expected: 'match', expectedUpstream: 'match' },
+  { id: 'nrow', group: 'layout', mirrors: 'Setting nrow', r: 'p1 + p2 + p3 + p4 + plot_layout(nrow = 3)', js: js(group([...all4], { nrow: 3 })), required: [], expected: 'match', expectedUpstream: 'match' },
+  { id: 'widths', group: 'layout', mirrors: 'Setting widths', r: 'p1 + p2 + p3 + p4 + plot_layout(widths = c(1, 2))', js: js(group([...all4], { widths: [1, 2] })), required: [], expected: 'match', expectedUpstream: 'match' },
+  { id: 'heights', group: 'layout', mirrors: 'Setting heights', r: 'p1 + p2 + p3 + p4 + plot_layout(heights = c(1, 2))', js: js(group([...all4], { heights: [1, 2] })), required: [], expected: 'match', expectedUpstream: 'match' },
   unsupported('widths-units', 'layout', 'Setting widths as units', 'p1 + p2 + p3 + p4 + plot_layout(widths = grid::unit(3, "cm"))', 'physical units'),
   unsupported('heights-units', 'layout', 'Setting heights as units', 'p1 + p2 + p3 + p4 + plot_layout(heights = grid::unit(3, "cm"))', 'physical units'),
   unsupported('far-1', 'layout', 'FAR optimise space by default 1', 'p1 + p_f + p3 + p4', 'fixed aspect ratios'),

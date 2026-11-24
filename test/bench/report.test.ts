@@ -58,7 +58,7 @@ it('writes every section with one row per case', () => {
   const withGuide = sampleInput()
   withGuide.parity[0] = { ...withGuide.parity[0]!, upstreamGuide: { verdict: 'partial', notes: ['guides.colorbars: R 1 vs JS 0'] } }
   const guideReport = renderReport(withGuide)
-  expect(guideReport).toContain('Upstream p3 guide enabled:** 14 match, 7 partial, 0 differs, 20 unsupported')
+  expect(guideReport).toContain('Upstream p3 guide enabled:** 17 match, 4 partial, 0 differs, 20 unsupported')
   expect(guideReport.split('\n').find(line => line.includes('| standard-addition |'))).toContain('guides.colorbars: R 1 vs JS 0')
   const off = sampleInput(); off.parity[0] = { ...off.parity[0]!, expected: 'match', verdict: 'partial' }
   const offMd = renderReport(off)

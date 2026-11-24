@@ -2,7 +2,7 @@ import type { Figure } from '../src/index'
 
 /** mtcars as columns, written by bench/r/common.R. */
 export type Mtcars = Record<'mpg' | 'cyl' | 'disp' | 'hp' | 'wt' | 'gear', number[]>
-export type PlotKey = 'p1' | 'p2' | 'p3' | 'p4' | 'p5l' | 'p6' | 'p3_bar' | 'p_guides'
+export type PlotKey = 'p1' | 'p2' | 'p3' | 'p4' | 'p5l' | 'p6' | 'p3_bar' | 'p_guides' | 'p_guides_another'
 export type Plots = Record<PlotKey, Figure>
 
 type Obj = Record<string, unknown>
@@ -21,8 +21,10 @@ const points = (x: number[], y: number[], marker: Obj = {}): Obj => ({ type: 'sc
 export const BW = { showgrid: true, gridcolor: '#ebebeb' } as const
 
 /**
- * Plotly versions of patchwork's test plots (helper-setup.R and test-collect.R). js-patchwork draws no colour
- * bars, so p3_bar and p_guides are p3: the guide-collection cases measure 0 bars on the JS side.
+ * Plotly versions of patchwork's test plots (helper-setup.R and test-collect.R). p3 hides its colour bar, as
+ * the layout fixtures do on both engines. p3_bar draws it (titled `mpg`); p_guides is p3_bar with a full-height
+ * bar (R's null-unit key height); p_guides_another is p_guides titled `another`, as R's
+ * `p_guides + labs(color = "another")`.
  */
 export function makePlots(m: Mtcars): Plots {
   const p1 = figure('Plot 1', [points(m.mpg, m.disp)], { xaxis: axis('mpg'), yaxis: axis('disp') })
@@ -54,5 +56,11 @@ export function makePlots(m: Mtcars): Plots {
   })
   const red = { tickfont: { color: 'red' } }
   const p6 = figure('Interrupting plot', [points(m.mpg, m.disp)], { xaxis: axis('mpg', red), yaxis: axis('disp', red) })
-  return { p1, p2, p3, p4, p5l, p6, p3_bar: p3, p_guides: p3 }
+  const withBar = (colorbar: Obj): Figure => figure('Plot 3', [points(m.hp, m.wt, {
+    color: m.mpg, colorscale: [[0, '#132B43'], [1, '#56B1F7']], showscale: true, colorbar,
+  })], { xaxis: axis('hp'), yaxis: axis('wt') })
+  const p3_bar = withBar({ title: { text: 'mpg' } })
+  const p_guides = withBar({ title: { text: 'mpg' }, len: 1 })
+  const p_guides_another = withBar({ title: { text: 'another' }, len: 1 })
+  return { p1, p2, p3, p4, p5l, p6, p3_bar, p_guides, p_guides_another }
 }

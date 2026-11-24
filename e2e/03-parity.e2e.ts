@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import type { Page } from 'playwright-core'
 import { expect, it } from 'vitest'
 import { CASES, type Case } from '../bench/cases'
-import { checkExpectations, compareLayouts, readingOrder, type Layout, type ParityRow, type Rect } from '../bench/compare'
+import { barContainers, checkExpectations, compareLayouts, readingOrder, type Layout, type ParityRow, type Rect } from '../bench/compare'
 import { makePlots, type Mtcars } from '../bench/plots'
 import * as api from '../src/index'
 import { BENCH_OUT as OUT, feature, headed, runR, useHarness } from './harness'
@@ -41,17 +41,42 @@ async function measureJs(page: Page, figure: api.ComposeResult): Promise<Layout>
       const box = gd.querySelector(`.infolayer .annotation[data-index="${i}"] .annotation-text-g`)?.getBoundingClientRect()
       return box ? [{ text: text(gd.querySelector(`.infolayer .annotation[data-index="${i}"] .annotation-text`)), x: box.x - svg.x + box.width / 2, y: box.y - svg.y + box.height / 2 }] : []
     })
-    const colorbars = gd.querySelectorAll('.infolayer g.colorbar').length
-    return { panels, titles, colorbars, legends: gd.querySelectorAll('.infolayer g.legend').length + colorbars }
-  }, figure as any) as { panels: Measured[]; titles: Layout['titles']; colorbars: number; legends: number }
+    // Each drawn colour bar by its fill (the bar itself), so bars stacked in one strip line up exactly.
+    const bars = Array.from(gd.querySelectorAll('.infolayer g.colorbar')).map(g => {
+      const b = ((g as Element).querySelector('.cbfills') ?? (g as Element)).getBoundingClientRect()
+      return { x0: b.x - svg.x, y0: b.y - svg.y, x1: b.x - svg.x + b.width, y1: b.y - svg.y + b.height }
+    })
+    return { panels, titles, bars, legendGroups: gd.querySelectorAll('.infolayer g.legend').length }
+  }, figure as any) as { panels: Measured[]; titles: Layout['titles']; bars: Rect[]; legendGroups: number }
   const order = readingOrder(raw.panels.map(p => p.rect))
   const panels = order.map(i => raw.panels[i]!)
-  const observations: Layout['observations'] = { 'guides.colorbars': raw.colorbars }
+  const observations: Layout['observations'] = { 'guides.colorbars': raw.bars.length }
   panels.forEach((p, k) => {
     for (const key of ['grid', 'xTicks', 'yTicks', 'xTitle', 'yTitle'] as const) observations[`p${k + 1}.${key}`] = p[key]
   })
-  return { panels: panels.map(p => p.rect), titles: raw.titles, legends: raw.legends, observations }
+  // Guide containers, as R counts guide boxes: legend groups, plus the strips the bars stand in.
+  return { panels: panels.map(p => p.rect), titles: raw.titles, legends: raw.legendGroups + barContainers(raw.bars), observations }
 }
+
+/**
+ * Composes and measures one JS rendering. A compose error becomes that comparison's result (`differs`, with
+ * the error's code) instead of aborting the run, so a red run still reports every row.
+ */
+async function measureCase(page: Page, recipe: api.Recipe, sources: api.SourceMap, shot: string): Promise<Layout | { failed: string }> {
+  let figure: api.ComposeResult
+  try {
+    figure = api.composeRecipe(recipe, sources, { width: 960, height: 640 })
+  } catch (error) {
+    const e = error as { code?: string; message?: string }
+    return { failed: `JS compose failed: ${e.code ?? e.message ?? String(error)}` }
+  }
+  const layout = await measureJs(page, figure)
+  if (headed) await page.waitForTimeout(300)
+  await page.locator('#chart').screenshot({ path: shot })
+  return layout
+}
+const compared = (r: Layout, js: Layout | { failed: string }, required: readonly string[]) =>
+  'failed' in js ? { verdict: 'differs' as const, notes: [js.failed] } : compareLayouts(r, js, required)
 
 /** The R self-checks: patchwork's own test comments and definitions, asserted on the R measurements alone. */
 function rSelfChecks(r: Record<string, Layout>) {
@@ -106,19 +131,26 @@ it('benchmark-parity: 41 cases against R patchwork, each verdict equal to its de
     const rAll = JSON.parse(await readFile(resolve(OUT, 'r-parity.json'), 'utf8')) as Record<string, Layout & { error?: string; upstreamGuide?: Layout }>
     const plots = makePlots(JSON.parse(await readFile(resolve(OUT, 'mtcars.json'), 'utf8')) as Mtcars)
 
-    const r: Record<string, Layout> = {}, js: Record<string, Layout> = {}, rows: ParityRow[] = []
+    const r: Record<string, Layout> = {}, js: Record<string, Layout | { failed: string }> = {}, rows: ParityRow[] = []
     for (const c of CASES as Case[]) {
-      const base = { id: c.id, group: c.group, mirrors: c.mirrors, required: c.required, expected: c.expected, ...(c.reason && { reason: c.reason }) }
+      const base = {
+        id: c.id, group: c.group, mirrors: c.mirrors, required: c.required, expected: c.expected,
+        ...(c.reason && { reason: c.reason }), ...(c.expectedUpstream && { expectedUpstream: c.expectedUpstream }),
+      }
       if (!c.js) { rows.push({ ...base, verdict: 'unsupported', notes: [] }); continue }
       const measured = rAll[c.id]
       if (!measured || measured.error || !measured.panels) throw new Error(`R did not measure ${c.id}: ${measured?.error ?? 'no entry'}`)
       r[c.id] = measured
       const { recipe, sources } = c.js(plots, api)
-      js[c.id] = await measureJs(page, api.composeRecipe(recipe, sources, { width: 960, height: 640 }))
-      if (headed) await page.waitForTimeout(300)
-      await page.locator('#chart').screenshot({ path: resolve(OUT, 'js', `${c.id}.png`) })
-      const { verdict, notes } = compareLayouts(r[c.id]!, js[c.id]!, c.required)
-      const upstreamGuide = measured.upstreamGuide && compareLayouts(measured.upstreamGuide, js[c.id]!, [...new Set([...c.required, 'guides.colorbars'])])
+      js[c.id] = await measureCase(page, recipe, sources, resolve(OUT, 'js', `${c.id}.png`))
+      const { verdict, notes } = compared(r[c.id]!, js[c.id]!, c.required)
+      // Upstream's guide: the same recipe with p3 drawing its bar (pw is built from the p3 key, so it follows).
+      let upstreamGuide: ParityRow['upstreamGuide']
+      if (measured.upstreamGuide) {
+        const variant = c.js({ ...plots, p3: plots.p3_bar }, api)
+        js[`${c.id}:upstream`] = await measureCase(page, variant.recipe, variant.sources, resolve(OUT, 'js', `${c.id}-upstream-guide.png`))
+        upstreamGuide = compared(measured.upstreamGuide, js[`${c.id}:upstream`]!, [...new Set([...c.required, 'guides.colorbars'])])
+      }
       rows.push({ ...base, verdict, notes, ...(upstreamGuide && { upstreamGuide }) })
     }
     await writeFile(resolve(OUT, 'parity.json'), JSON.stringify(rows, null, 1))

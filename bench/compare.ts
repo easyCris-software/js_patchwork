@@ -4,7 +4,7 @@ export interface Layout {
   /** Panels in reading order; observation keys `p<k>.…` number them from 1. */
   panels: Rect[]
   titles: Array<{ text: string; x: number; y: number }>
-  /** Legend containers. */
+  /** Guide containers: guide boxes holding at least one guide, colour bars included. JS counts its stacked bars as one (`barContainers`). */
   legends: number
   observations: Record<string, string | number | boolean>
 }
@@ -20,7 +20,30 @@ export interface ParityRow {
   notes: string[]
   /** Same layout with upstream's original continuous guide restored, when the fixture hides it. */
   upstreamGuide?: { verdict: Exclude<Verdict, 'unsupported'>; notes: string[] }
+  /** The declared verdict of the upstream-guide comparison, present exactly when R renders that variant. */
+  expectedUpstream?: Exclude<Verdict, 'unsupported'>
   reason?: string
+}
+
+/**
+ * The number of places a set of drawn colour bars occupies: bars stacked in one strip are one container, as R
+ * draws them in one guide box. Two vertical bars share a container when their left edges are within 2 px and
+ * they do not overlap vertically; two horizontal bars (wider than tall) when their top edges are within 2 px
+ * and they do not overlap horizontally.
+ */
+export function barContainers(bars: readonly Rect[]): number {
+  const parent = bars.map((_, i) => i)
+  const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)))
+  const vertical = (r: Rect) => r.y1 - r.y0 >= r.x1 - r.x0
+  const apart = (a0: number, a1: number, b0: number, b1: number) => a1 <= b0 || b1 <= a0
+  bars.forEach((a, i) => bars.forEach((b, j) => {
+    if (j <= i || vertical(a) !== vertical(b)) return
+    const same = vertical(a)
+      ? Math.abs(a.x0 - b.x0) <= 2 && apart(a.y0, a.y1, b.y0, b.y1)
+      : Math.abs(a.y0 - b.y0) <= 2 && apart(a.x0, a.x1, b.x0, b.x1)
+    if (same) parent[root(j)] = root(i)
+  }))
+  return new Set(bars.map((_, i) => root(i))).size
 }
 
 /** The benchmark figure size; band tolerances are 5% of it. */
@@ -123,9 +146,23 @@ function declaredNote(note: string, required: readonly string[]): boolean {
  * disagreement (a size or an undeclared observation). Empty passes.
  */
 export function checkExpectations(rows: readonly ParityRow[]): string[] {
+  const notes = (n: string[]) => (n.length > 0 ? ` (${n.join('; ')})` : '')
   return rows.flatMap(row => {
-    if (row.verdict !== row.expected) return [`${row.id}: expected ${row.expected}, measured ${row.verdict}${row.notes.length > 0 ? ` (${row.notes.join('; ')})` : ''}`]
-    if (row.verdict !== 'partial') return []
-    return row.notes.filter(note => !declaredNote(note, row.required)).map(note => `${row.id}: partial for an undeclared reason (${note})`)
+    const upstream = upstreamMessages(row, notes)
+    if (row.verdict !== row.expected) return [`${row.id}: expected ${row.expected}, measured ${row.verdict}${notes(row.notes)}`, ...upstream]
+    if (row.verdict !== 'partial') return upstream
+    return [...row.notes.filter(note => !declaredNote(note, row.required)).map(note => `${row.id}: partial for an undeclared reason (${note})`), ...upstream]
   })
+}
+
+/** The upstream-guide comparison against its own declaration (guides plan, Task 2). */
+function upstreamMessages(row: ParityRow, notes: (n: string[]) => string): string[] {
+  const measured = row.upstreamGuide, declared = row.expectedUpstream
+  if (!measured && !declared) return []
+  if (!measured) return [`${row.id}: upstream guide declared ${declared}, not measured`]
+  if (!declared) return [`${row.id}: upstream guide measured ${measured.verdict}, declared nothing`]
+  if (measured.verdict !== declared) return [`${row.id}: upstream guide measured ${measured.verdict}, declared ${declared}${notes(measured.notes)}`]
+  if (measured.verdict !== 'partial') return []
+  const required = [...new Set([...row.required, 'guides.colorbars'])]
+  return measured.notes.filter(note => !declaredNote(note, required)).map(note => `${row.id}: upstream guide partial for an undeclared reason (${note})`)
 }
