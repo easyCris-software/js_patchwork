@@ -1,7 +1,10 @@
 import { AxisAllocator } from './axes'
 import { ComposeError } from './errors'
 import { areaRects, FULL_RECT, resolveGap } from './geometry'
-import { barOf, guideStrip, isSourcePositioned, legendAllowance, visibleColourBars, type GuideFrame } from './guides'
+import {
+  barIdentity, barOf, guideStrip, isSourcePositioned, legendAllowance, normalizeBar, placeColourBars, visibleColourBars,
+  type BarHost, type GuideFrame,
+} from './guides'
 import { collectLegends, effectiveGuides, isCollectedGroup, namespaceLegendGroup } from './legend'
 import { mergeFigureSettings } from './merge'
 import { declaredAreas, placeChildren, trackSizes, type Placement } from './placement'
@@ -37,7 +40,13 @@ export function compose(root: Node | Figure | Array<Node | Figure>, options: Com
  * one add-only vacancy carrying its id, and an empty fixed group or root
  * reports its declared cells as vacancies.
  */
-export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean): ComposeResult {
+/** Inputs only recipe mode supplies; not part of the public `ComposeOptions`. */
+export interface ComposeInternal {
+  /** Final trace visibility by panel id and source trace index (a recipe's legend clicks); it decides which bars draw. */
+  visibility?: ReadonlyMap<string, ReadonlyMap<number, unknown>>
+}
+
+export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal = {}): ComposeResult {
   const warnings: ComposeWarning[] = []
   const requestedGap = { x: options.gap?.x ?? DEFAULT_GAP.x, y: options.gap?.y ?? DEFAULT_GAP.y }
   const explicitGap = { x: options.gap?.x !== undefined, y: options.gap?.y !== undefined }
@@ -57,21 +66,59 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     height: Math.max(1, (options.height ?? 450) - margin0('t') - margin0('b')
       - (note0.title !== undefined ? TITLE_BAND : 0) - (note0.subtitle !== undefined ? SUBTITLE_BAND : 0) - (note0.caption !== undefined ? CAPTION_BAND : 0)),
   }
-  const strips = new Map<Figure, { r: number; b: number }>()
-  /** A panel's strips in paper units: right for its vertical bars, bottom for horizontal ones. Floating bars take none. */
-  const stripOf = (figure: Figure) => {
-    let s = strips.get(figure)
-    if (s === undefined) {
-      const bars = figure.data.flatMap(t => visibleColourBars(t).map(host => barOf(t, host) ?? {})).filter(bar => !isSourcePositioned(bar))
-      s = {
-        r: guideStrip(bars.filter(b => b.orientation !== 'h'), 'v', plotPx) / plotPx.width,
-        b: guideStrip(bars.filter(b => b.orientation === 'h'), 'h', plotPx) / plotPx.height,
-      }
-      strips.set(figure, s)
-    }
+  const finalVisible = (id: string | undefined, index: number, trace: Trace) => {
+    const v = id === undefined ? undefined : internal.visibility?.get(id)?.get(index)
+    return v === undefined ? trace.visible : v
+  }
+  /** A panel's drawn bars that take room (floating ones do not), each with its trace, host and normalized bar. */
+  const barsOf = (node: PanelNode) => node.figure.data.flatMap((trace, index) =>
+    visibleColourBars(trace, finalVisible(node.id, index, trace)).map(host => ({ trace, index, host, bar: normalizeBar(barOf(trace, host) ?? {}) })))
+    .filter(e => !isSourcePositioned(e.bar))
+  /** Strips in paper units for a set of bars: right for the vertical ones, bottom for the horizontal ones. */
+  const stripsFor = (bars: Record<string, unknown>[]) => ({
+    r: guideStrip(bars.filter(b => b.orientation !== 'h'), 'v', plotPx) / plotPx.width,
+    b: guideStrip(bars.filter(b => b.orientation === 'h'), 'h', plotPx) / plotPx.height,
+  })
+  const strips = new Map<PanelNode, { r: number; b: number }>()
+  const stripOf = (node: PanelNode) => {
+    let s = strips.get(node)
+    if (s === undefined) strips.set(node, s = stripsFor(barsOf(node).map(e => e.bar)))
     return s
   }
   const crowded: Array<{ warning: ComposeWarning; placedIndexes: number[] }> = []
+  const crowdedWarning = () => ({ code: 'guides-crowded' as const, message: 'Colour bars need more room than 35% of their composition; their strips were narrowed and may overlap.', panels: [] as string[] })
+
+  // A collect scope's bars stand in one strip on its right (and bottom), set aside before its children are laid out.
+  const scopeFrames = new Map<number, GuideFrame>()
+  const scopeCrowds = new Map<number, { warning: ComposeWarning; placedIndexes: number[] }>()
+  const scopePanels = (node: CompositionNode): PanelNode[] => node.children.flatMap(raw => {
+    const c = toNode(raw)
+    return c.kind === 'panel' ? [c] : c.kind === 'composition' && effectiveGuides('collect', c.layout.guides) === 'collect' ? scopePanels(c) : []
+  })
+  const reserveScope = (node: CompositionNode, container: Rect, scope: number): Rect => {
+    const seen = new Set<string>(), distinct: Record<string, unknown>[] = []
+    for (const panel of scopePanels(node)) {
+      for (const e of barsOf(panel)) {
+        const identity = barIdentity(e.trace, e.host)
+        if (identity !== undefined) { if (seen.has(identity)) continue; seen.add(identity) }
+        distinct.push(e.bar)
+      }
+    }
+    let { r, b } = stripsFor(distinct)
+    const w = container.x1 - container.x0, h = container.y1 - container.y0
+    if (r > 0.35 * w || b > 0.35 * h) {
+      r = Math.min(r, 0.35 * w); b = Math.min(b, 0.35 * h)
+      const crowd = { warning: crowdedWarning(), placedIndexes: [] as number[] }
+      warnings.push(crowd.warning); crowded.push(crowd); scopeCrowds.set(scope, crowd)
+    }
+    const area = { x0: container.x0, x1: container.x1 - r, y0: container.y0 + b, y1: container.y1 }
+    scopeFrames.set(scope, {
+      panel: area,
+      right: { x0: area.x1, x1: container.x1, y0: area.y0, y1: area.y1 },
+      bottom: { x0: area.x0, x1: area.x1, y0: container.y0, y1: area.y0 },
+    })
+    return area
+  }
 
   // Lay out the tree: each placed panel occurrence gets a cell, a guides mode and a collection scope.
   const placed: Placed[] = []
@@ -79,7 +126,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const dropped: { node: PanelNode; occurrence: number; warning: ComposeWarning }[] = []
   let occurrence = 0
   let scopes = 0
-  const walk = (node: CompositionNode, container: Rect, mode: GuidesMode, scope: number | undefined, at?: { parent: string | null; index: number }) => {
+  const walk = (node: CompositionNode, outer: Rect, mode: GuidesMode, scope: number | undefined, at?: { parent: string | null; index: number }, startsScope = false) => {
+    const container = startsScope && scope !== undefined && node.children.length > 0 ? reserveScope(node, outer, scope) : outer
     const count = node.children.length
     const parent = node.id ?? null
     const empty = count === 0 && allowEmptyRoot
@@ -105,7 +153,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     node.children.forEach((raw, i) => {
       const child = toNode(raw), area = placement.areas[i]
       if (area === undefined || child.kind !== 'panel') return
-      const s = stripOf(child.figure)
+      // Inside a collect scope, a panel's bars stand in the scope's strip, not beside the panel.
+      const s = mode === 'collect' ? { r: 0, b: 0 } : stripOf(child)
       if (s.r > 0 || s.b > 0) withBars.add(i)
       cols[area.r - 1] = Math.max(cols[area.r - 1]!, s.r)
       rows[area.b - 1] = Math.max(rows[area.b - 1]!, s.b)
@@ -117,9 +166,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
       return true
     }
     const capX = cap(cols, container.x1 - container.x0), capY = cap(rows, container.y1 - container.y0)
-    const crowd = capX || capY
-      ? { warning: { code: 'guides-crowded' as const, message: 'Colour bars need more room than 35% of their composition; their strips were narrowed and may overlap.', panels: [] as string[] }, placedIndexes: [] as number[] }
-      : undefined
+    const crowd = capX || capY ? { warning: crowdedWarning(), placedIndexes: [] as number[] } : undefined
     if (crowd) { warnings.push(crowd.warning); crowded.push(crowd) }
     const trackStrips = { cols, rows }
 
@@ -139,6 +186,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
           bottom: { x0: rect.x0, x1: rect.x1, y0: cell.y0, y1: rect.y0 },
         }
         if (crowd && withBars.has(i)) crowd.placedIndexes.push(placed.length)
+        const scopeCrowd = scope === undefined ? undefined : scopeCrowds.get(scope)
+        if (scopeCrowd && mode === 'collect' && barsOf(child).length > 0) scopeCrowd.placedIndexes.push(placed.length)
         slots.push({ kind: 'panel', id: null, parent, index: i, rect: cell, placed: placed.length })
         placed.push({ node: child, occurrence: occurrence++, rect, cell, frame, mode, scope })
       } else if (child.kind === 'spacer') {
@@ -149,7 +198,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
         }
         const childMode = effectiveGuides(mode, child.layout.guides)
         const childScope = childMode !== 'collect' ? undefined : mode === 'collect' ? scope : ++scopes
-        walk(child, rect, childMode, childScope, { parent, index: i })
+        walk(child, rect, childMode, childScope, { parent, index: i }, childMode === 'collect' && mode !== 'collect')
       }
     })
     // Declared areas or fixed-grid cells no child occupies are add-only vacancies.
@@ -158,7 +207,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     })
   }
   const rootMode = top.layout.guides ?? 'auto'
-  walk(top, FULL_RECT, rootMode, rootMode === 'collect' ? ++scopes : undefined)
+  walk(top, FULL_RECT, rootMode, rootMode === 'collect' ? ++scopes : undefined, undefined, rootMode === 'collect')
 
   // Ids: explicit ids are reserved first; the rest are numbered by occurrence, skipping reserved ones.
   const reserved = new Set<string>()
@@ -186,7 +235,38 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const order = rankPanels(ids, options.panelOrder)
   const alloc = new AxisAllocator()
   const remapped: RemappedPanel[] = new Array(placed.length)
-  for (const i of order) remapped[i] = remapPanel(placed[i]!.node.figure, placed[i]!.rect, alloc, ids[i] as string, placed[i]!.frame)
+  for (const i of order) {
+    const p = placed[i]!
+    remapped[i] = remapPanel(p.node.figure, p.rect, alloc, ids[i] as string, p.frame, (index, trace) => finalVisible(p.node.id, index, trace))
+  }
+
+  // Collected bars: per scope, in creation order, the first drawn bar of each identity stands in the scope strip;
+  // the others are hidden. A bar whose identity cannot be established is unique and always stands.
+  const scopeEntries = new Map<number, Array<{ i: number; index: number; host: BarHost; bar: Record<string, unknown>; identity: string | undefined }>>()
+  for (const i of order) {
+    const p = placed[i]!
+    if (p.mode !== 'collect' || p.scope === undefined) continue
+    const list = scopeEntries.get(p.scope) ?? []
+    for (const e of barsOf(p.node)) list.push({ i, index: e.index, host: e.host, bar: e.bar, identity: barIdentity(e.trace, e.host) })
+    scopeEntries.set(p.scope, list)
+  }
+  const patchHost = (e: { i: number; index: number; host: BarHost }, patch: Record<string, unknown>) => {
+    const list = remapped[e.i]!.traces, trace = list[e.index]!
+    const container = e.host === '' ? undefined : trace[e.host]
+    list[e.index] = e.host === '' ? { ...trace, ...patch } : { ...trace, [e.host]: { ...(typeof container === 'object' && container !== null ? container : {}), ...patch } }
+  }
+  for (const [scope, entries] of scopeEntries) {
+    const frame = scopeFrames.get(scope)
+    if (frame === undefined) continue
+    const seen = new Set<string>(), standing: typeof entries = []
+    for (const e of entries) {
+      if (e.identity !== undefined && seen.has(e.identity)) { patchHost(e, { showscale: false }); continue }
+      if (e.identity !== undefined) seen.add(e.identity)
+      standing.push(e)
+    }
+    const bars = placeColourBars(standing.map(e => e.bar), frame)
+    standing.forEach((e, k) => patchHost(e, { colorbar: bars[k] }))
+  }
   for (const i of order) warnings.push(...remapped[i]!.warnings)
   const merged = mergeFigureSettings(
     order.map(i => ({

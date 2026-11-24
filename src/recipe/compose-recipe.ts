@@ -58,7 +58,20 @@ export function composeRecipe(recipe: Recipe, sources: SourceMap, options: Compo
 
   const panels = allPanels(recipe)
   const panelOrder = panels.map(p => p.id).sort((a, b) => (idNumber(a) ?? 0) - (idNumber(b) ?? 0))
-  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true)
+  // Final trace visibility, so compose decides which colour bars draw (and which collected bar stands) as the
+  // figure will show them. The overrides themselves are applied below, after legend groups settle.
+  const visibility = new Map<string, Map<number, unknown>>()
+  for (const panel of panels) {
+    const source = resolved.get(panel.id)
+    if (source === undefined || panel.traces === undefined) continue
+    const byIndex = new Map<number, unknown>()
+    for (const [key, { visible }] of Object.entries(panel.traces)) {
+      const index = resolveOwner('trace', source.figure.data, key, source.revision)
+      if (index !== undefined) byIndex.set(index, visible)
+    }
+    if (byIndex.size > 0) visibility.set(panel.id, byIndex)
+  }
+  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility })
   warnings.push(...composed.warnings)
 
   const meta = (composed.layout.meta as { compose: ComposeMeta }).compose

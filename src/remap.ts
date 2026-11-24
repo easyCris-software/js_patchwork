@@ -137,7 +137,11 @@ export function discoverAxes(figure: Figure): { x: string[]; y: string[] } {
  * and paper-space decorations mapped into the cell, references rewritten.
  * Nothing in `figure` is mutated; data arrays are shared.
  */
-export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, panelId: string, frame?: GuideFrame): RemappedPanel {
+export function remapPanel(
+  figure: Figure, rect: Rect, alloc: AxisAllocator, panelId: string, frame?: GuideFrame,
+  /** A trace's final visibility (after a recipe's legend clicks), which decides whether its bar draws. */
+  visible?: (index: number, trace: Trace) => unknown,
+): RemappedPanel {
   const layout: Obj = figure.layout ?? {}
   const fail = (code: ComposeErrorCode, path: string, why: string): never => {
     throw new ComposeError(code, `Panel "${panelId}" ${path}: ${why}`, [panelId])
@@ -241,7 +245,9 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     panel: rect, right: { x0: rect.x1, x1: rect.x1, y0: rect.y0, y1: rect.y1 }, bottom: { x0: rect.x0, x1: rect.x1, y0: rect.y0, y1: rect.y0 },
   }
   const barSlots: Array<{ trace: number; host: BarHost }> = []
-  figure.data.forEach((trace, index) => { for (const host of visibleColourBars(trace)) barSlots.push({ trace: index, host }) })
+  figure.data.forEach((trace, index) => {
+    for (const host of visibleColourBars(trace, visible ? visible(index, trace) : trace.visible)) barSlots.push({ trace: index, host })
+  })
   const placedBars = placeColourBars(barSlots.map(s => normalizeBar(barOf(figure.data[s.trace]!, s.host) ?? {})), guideFrame)
 
   const hideLegend = layout.showlegend === false

@@ -131,6 +131,47 @@ export function legendAllowance(figures: readonly { data: readonly Trace[]; layo
   return asked || entries >= 2 ? 40 + 0.6 * 12 * longest : 0
 }
 
+/** The finite numbers of a value (nested and typed arrays included; nulls are gaps), or undefined if any entry is not one. */
+function numbers(value: unknown): number[] | undefined {
+  const out: number[] = []
+  const visit = (v: unknown): boolean => {
+    if (Array.isArray(v)) return v.every(visit)
+    if (ArrayBuffer.isView(v) && !(v instanceof DataView)) return Array.from(v as unknown as ArrayLike<number>).every(visit)
+    if (typeof v === 'number') { if (!Number.isFinite(v)) return false; out.push(v); return true }
+    return v === null
+  }
+  return visit(value) && out.length > 0 ? out : undefined
+}
+const TICK_KEYS = ['tickmode', 'tickvals', 'ticktext', 'tickformat', 'tickprefix', 'ticksuffix', 'nticks', 'dtick', 'tick0', 'exponentformat', 'showticklabels', 'tickangle']
+
+/**
+ * What a bar draws, as a comparable key, or undefined when that cannot be established (then the bar is unique
+ * and never merged). Two bars collect only when they would draw the same guide, in the spirit of patchwork's
+ * `all.equal` on guide grobs: orientation, size, the effective colour scale (with `reversescale`), the range
+ * (explicit `cmin`/`cmax` or `zmin`/`zmax`, else the data's), the tick specification and the title.
+ */
+export function barIdentity(trace: Trace, host: BarHost): string | undefined {
+  const container = host === '' ? trace : trace[host]
+  if (!isObj(container)) return undefined
+  const bar = normalizeBar(barOf(trace, host) ?? {})
+  const [min, max, mid, auto] = host === '' ? ['zmin', 'zmax', 'zmid', 'zauto'] : ['cmin', 'cmax', 'cmid', 'cauto']
+  let range: unknown
+  if (typeof container[min] === 'number' && typeof container[max] === 'number' && container[auto] !== true) {
+    range = [container[min], container[max]]
+  } else {
+    const data = numbers(host === '' ? trace.z : container.color ?? container.colors)
+    if (data === undefined) return undefined
+    range = [Math.min(...data), Math.max(...data), container[mid] ?? null]
+  }
+  const type = typeof trace.type === 'string' ? trace.type : 'scatter'
+  const title = isObj(bar.title) ? bar.title : {}
+  return JSON.stringify([
+    bar.orientation ?? 'v', bar.len ?? 1, bar.lenmode ?? 'fraction', bar.thickness ?? 30, bar.thicknessmode ?? 'pixels',
+    container.colorscale ?? `default:${type}:${host}`, container.reversescale === true, container.autocolorscale ?? null, range,
+    TICK_KEYS.map(k => bar[k] ?? null), title.text ?? null, title.font ?? null, title.side ?? null,
+  ])
+}
+
 const fontSize = (font: unknown, fallback: number) => finite(isObj(font) ? font.size : undefined, fallback)
 const titleOf = (bar: Obj) => (isObj(bar.title) ? bar.title : {})
 
