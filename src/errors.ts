@@ -9,6 +9,7 @@ export type ComposeErrorCode =
   | 'panel-grid'
   | 'unsupported-feature'
   | 'duplicate-panel-id'
+  | 'invalid-panel-order'
 
 /** Thrown when a composition cannot be built faithfully. */
 export class ComposeError extends Error {

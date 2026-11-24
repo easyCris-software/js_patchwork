@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { axisIdFromKey, keyFromAxisId } from '../src/axes'
+import { composeTree } from '../src/compose'
 import { DEFAULT_GAP, DEFAULT_MARGIN, annotate, column, compose, plot, row, spacer, wrap } from '../src/index'
 import type { Layout } from '../src/types'
 import { deepFreeze, fig } from './helpers'
@@ -62,7 +63,7 @@ it('ignores nested annotations with a warning, and refuses or warns on modes', (
 })
 it('records panel ids, rects and axes in meta', () => {
   const { layout } = compose([plot(fig(), { id: 'left' }), fig()])
-  expect((layout.meta as { compose: unknown }).compose).toMatchObject({ version: '0.1',
+  expect((layout.meta as { compose: unknown }).compose).toMatchObject({ version: '0.2',
     panels: [{ id: 'left', axes: { x: ['x'], y: ['y'] } }, { id: 'panel-2', axes: { x: ['x2'], y: ['y2'] } }] })
 })
 it('shares the data arrays of nine dense panels', () => {
@@ -181,4 +182,84 @@ it('keeps automatic ids distinct from explicitly named dropped panels', () => {
   const { layout, warnings } = compose(wrap([fig(), plot(fig(), { id: 'panel-1' })], { design: 'A' }))
   expect(layout.meta).toMatchObject({ compose: { panels: [{ id: 'panel-2' }] } })
   expect(warnings[0]?.panels).toEqual(['panel-1'])
+})
+
+describe('v0.2 ownership metadata and panelOrder', () => {
+  it('reports owners for every annotation and trace, and each axis map', () => {
+    const a = fig({ name: 'a' }, { title: { text: 'A title' }, annotations: [{ text: 'n1', x: 1, y: 3 }] })
+    const r = compose(annotate(row(plot(a, { id: 'pa' }), plot({ data: [] }, { id: 'pe' })), { tagLevels: 'A', subtitle: 'S', caption: 'C' }))
+    const meta = (r.layout.meta as any).compose
+    expect(meta.version).toBe('0.2')
+    expect(meta.annotations).toEqual([
+      { kind: 'source', panel: 'pa', index: 0 }, { kind: 'internal' }, { kind: 'panel-title', panel: 'pa' },
+      { kind: 'tag', panel: 'pa' }, { kind: 'tag', panel: 'pe' }, { kind: 'subtitle' }, { kind: 'caption' },
+    ])
+    expect(meta.annotations).toHaveLength((r.layout.annotations as unknown[]).length)
+    expect(meta.traces).toEqual([{ panel: 'pa', index: 0 }])
+    expect(meta.panels.map((p: any) => p.axisMap)).toEqual([{ x: 'x', y: 'y' }, { x: 'x2', y: 'y2' }])
+    expect(meta.activeLinkIds).toEqual([])
+  })
+
+  it('lists placed panel and spacer slots with their parent and rect', () => {
+    const tree = { kind: 'composition', id: 'g1', layout: { ncol: 3 }, children: [
+      plot(fig(), { id: 'p2' }), { kind: 'spacer', id: 's3' },
+      { kind: 'composition', id: 'g4', layout: {}, children: [plot(fig(), { id: 'p5' })] },
+    ] } as const
+    const slots = (compose(tree as any).layout.meta as any).compose.slots
+    expect(slots.map((s: any) => [s.kind, s.id, s.parent, s.index])).toEqual([
+      ['panel', 'p2', 'g1', 0], ['spacer', 's3', 'g1', 1], ['panel', 'p5', 'g4', 0],
+    ])
+    expect(slots[1].rect.x0).toBeCloseTo((1 - 2 * 0.08) / 3 + 0.08, 9)
+  })
+
+  it('records unused declared areas and fixed-grid cells as add-only vacancies, never # holes or flow tails', () => {
+    const slots = (node: unknown) => (compose(node as any).layout.meta as any).compose.slots
+    const design = slots({ kind: 'composition', id: 'g1', layout: { design: 'A#B' }, children: [plot(fig(), { id: 'p2' })] })
+    expect(design.map((s: any) => [s.kind, s.id, s.parent, s.index, s.addTarget])).toEqual([
+      ['panel', 'p2', 'g1', 0, undefined], ['vacancy', null, 'g1', 1, { into: 'g1', at: 1 }],
+    ])
+    expect(design[1].rect.x0).toBeGreaterThan(design[0].rect.x1 + 0.2)
+    const grid = slots({ kind: 'composition', id: 'g1', layout: { nrow: 2, ncol: 2 }, children: [fig(), fig(), { kind: 'spacer', id: 's5' }] })
+    expect(grid.map((s: any) => [s.kind, s.index, s.addTarget])).toEqual([
+      ['panel', 0, undefined], ['panel', 1, undefined], ['spacer', 2, { into: 'g1', at: 2 }], ['vacancy', 3, { into: 'g1', at: 3 }],
+    ])
+    expect(slots(wrap([fig(), fig(), fig(), fig()], { ncol: 3 })).map((s: any) => s.kind)).toEqual(['panel', 'panel', 'panel', 'panel'])
+    expect(slots(wrap([fig(), spacer()], { design: 'AB\nC#' })).map((s: any) => [s.kind, s.parent, s.addTarget])).toEqual([
+      ['panel', null, undefined], ['spacer', null, undefined], ['vacancy', null, undefined],
+    ])
+  })
+
+  it('composes an empty root only when asked, keeping page text and declared vacancies', () => {
+    const empty = { kind: 'composition', id: 'g1', layout: {}, children: [], annotation: { title: 'Empty', caption: 'C' } } as const
+    expect(() => compose(empty as any)).toThrow(expect.objectContaining({ code: 'grid-too-small' }))
+    const out = composeTree(empty as any, {}, true)
+    expect(out.data).toEqual([])
+    expect((out.layout.meta as any).compose).toMatchObject({ version: '0.2', panels: [], traces: [], slots: [] })
+    expect((out.layout.title as any).text).toBe('Empty')
+    expect((out.layout.annotations as any[]).map(a => a.text)).toEqual(['C'])
+    expect((out.layout.margin as any).t).toBeGreaterThan(DEFAULT_MARGIN.t)
+    const fixed = composeTree({ ...empty, layout: { design: 'AB' } } as any, {}, true)
+    expect((fixed.layout.meta as any).compose.slots.map((s: any) => [s.kind, s.addTarget])).toEqual([
+      ['vacancy', { into: 'g1', at: 0 }], ['vacancy', { into: 'g1', at: 1 }],
+    ])
+  })
+
+  it('keeps trace order, axis ids and figure settings across a swap when panelOrder pins creation order', () => {
+    const a = fig({ name: 'a' }, { font: { size: 10 } }), b = fig({ name: 'b' }, { font: { size: 14 } })
+    const before = compose(row(plot(a, { id: 'p1' }), plot(b, { id: 'p2' })), { panelOrder: ['p1', 'p2'] })
+    const after = compose(row(plot(b, { id: 'p2' }), plot(a, { id: 'p1' })), { panelOrder: ['p1', 'p2'] })
+    for (const r of [before, after]) expect(r.data.map(t => [t.name, t.xaxis])).toEqual([['a', 'x'], ['b', 'x2']])
+    expect(after.layout.font).toEqual({ size: 10 })
+    expect((after.layout.xaxis as any).domain).toEqual((before.layout.xaxis2 as any).domain)
+    expect((after.layout.meta as any).compose.panels.map((p: any) => p.id)).toEqual(['p2', 'p1'])
+    expect((after.layout.meta as any).compose.traces).toEqual([{ panel: 'p1', index: 0 }, { panel: 'p2', index: 0 }])
+  })
+
+  it('refuses a panelOrder that repeats or misses a placed panel, and ignores ids that were not placed', () => {
+    const tree = () => row(plot(fig(), { id: 'p1' }), plot(fig(), { id: 'p2' }))
+    for (const panelOrder of [['p1', 'p1', 'p2'], ['p1']]) {
+      expect(() => compose(tree(), { panelOrder })).toThrow(expect.objectContaining({ code: 'invalid-panel-order' }))
+    }
+    expect(() => compose(tree(), { panelOrder: ['p9', 'p2', 'p1'] })).not.toThrow()
+  })
 })

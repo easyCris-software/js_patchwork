@@ -31,10 +31,12 @@ export interface AnnotationSpec {
   tagSep?: string
 }
 export interface PanelNode { kind: 'panel'; figure: Figure; id?: string }
-export interface SpacerNode { kind: 'spacer' }
-export interface CompositionNode { kind: 'composition'; children: Node[]; layout: LayoutSpec; annotation?: AnnotationSpec }
+export interface SpacerNode { kind: 'spacer'; id?: string }
+export interface CompositionNode { kind: 'composition'; children: Node[]; layout: LayoutSpec; annotation?: AnnotationSpec; id?: string }
 export type Node = PanelNode | SpacerNode | CompositionNode
-export type ComposeWarningCode = 'dropped-panels' | 'figure-key-conflict' | 'nested-annotation-ignored'
+export type ComposeWarningCode =
+  | 'dropped-panels' | 'figure-key-conflict' | 'nested-annotation-ignored'
+  | 'missing-source' | 'stale-override' | 'link-skipped' | 'sizes-not-equal' | 'tags-follow-order' | 'titles-differ' | 'render-failed'
 export interface ComposeWarning { code: ComposeWarningCode; message: string; panels?: string[] }
 export interface ComposeOptions {
   gap?: { x?: number; y?: number }
@@ -42,5 +44,43 @@ export interface ComposeOptions {
   width?: number
   height?: number
   onModeConflict?: 'refuse' | 'first'
+  /** Placed panel ids in creation order: traces, axis ids, legend groups and merged settings follow it; cells and tags follow the tree. */
+  panelOrder?: readonly string[]
 }
 export interface ComposeResult { data: Trace[]; layout: Layout; warnings: ComposeWarning[] }
+/** Who owns each entry of `layout.annotations`, index-aligned with it. */
+export type AnnotationOwner =
+  | { kind: 'source'; panel: string; index: number }
+  | { kind: 'internal' }
+  | { kind: 'panel-title'; panel: string }
+  | { kind: 'tag'; panel: string }
+  | { kind: 'subtitle' } | { kind: 'caption' }
+  | { kind: 'panel-note'; panel: string; note: string }
+  | { kind: 'page-note'; note: string }
+export interface PanelMeta {
+  id: string
+  rect: Rect
+  axes: { x: string[]; y: string[] }
+  /** Source axis id to output axis id. */
+  axisMap: Record<string, string>
+  shapeStart: number
+  shapeCount: number
+  meta?: unknown
+}
+/** A placed node, or an unused declared area or fixed-grid cell (`vacancy`, add-only). */
+export interface SlotMeta {
+  kind: 'panel' | 'spacer' | 'vacancy'
+  id: string | null
+  parent: string | null
+  index: number
+  rect: Rect
+  addTarget?: { into: string; at: number }
+}
+export interface ComposeMeta {
+  version: '0.2'
+  panels: PanelMeta[]
+  traces: Array<{ panel: string; index: number }>
+  annotations: AnnotationOwner[]
+  slots: SlotMeta[]
+  activeLinkIds: string[]
+}

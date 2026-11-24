@@ -1,7 +1,7 @@
 import { AxisAllocator, axisIdFromKey, keyFromAxisId, parseAxisRef } from './axes'
 import { ComposeError, type ComposeErrorCode } from './errors'
 import { groupId } from './legend'
-import type { ComposeWarning, Figure, Layout, Rect, Trace } from './types'
+import type { AnnotationOwner, ComposeWarning, Figure, Layout, Rect, Trace } from './types'
 
 /** Trace types drawn on x/y axes that v0.1 can place in a cell. */
 export const CARTESIAN_TRACE_TYPES: readonly string[] = [
@@ -20,10 +20,14 @@ export interface RemappedPanel {
   traces: Trace[]
   axisLayout: Layout
   annotations: Layout[]
+  /** Index-aligned with `annotations`. */
+  annotationOwners: AnnotationOwner[]
   shapes: Layout[]
   images: Layout[]
   selections: Layout[]
   axes: { x: string[]; y: string[] }
+  /** Source axis id to output axis id. */
+  axisMap: Record<string, string>
   title?: string
   titleFont?: Layout
   meta?: unknown
@@ -53,19 +57,9 @@ const traceAxis = (value: unknown, letter: Letter) => {
 /** Histogram binning links traces across subplots, so bin groups are kept inside their panel. */
 const BIN_GROUP_KEYS = ['bingroup', 'xbingroup', 'ybingroup']
 
-/**
- * Moves one panel's figure into `rect`: fresh axis ids from `alloc`, domains
- * and paper-space decorations mapped into the cell, references rewritten.
- * Nothing in `figure` is mutated; data arrays are shared.
- */
-export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, panelId: string): RemappedPanel {
+/** Every source axis (traces, layout definitions, axis links, decorations), sorted, plus what remapping needs. */
+function discover(figure: Figure) {
   const layout: Obj = figure.layout ?? {}
-  const fail = (code: ComposeErrorCode, path: string, why: string): never => {
-    throw new ComposeError(code, `Panel "${panelId}" ${path}: ${why}`, [panelId])
-  }
-  validate(figure, layout, fail)
-
-  // Discover every source axis: traces, layout definitions, axis links and decorations.
   const ids: Record<Letter, Set<string>> = { x: new Set(), y: new Set() }
   const add = (ref: unknown) => {
     const parsed = parseAxisRef(ref)
@@ -96,6 +90,27 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
   if (ids.x.size > 0 && ids.y.size === 0) ids.y.add('y')
   if (ids.y.size > 0 && ids.x.size === 0) ids.x.add('x')
   const sorted: Record<Letter, string[]> = { x: [...ids.x].sort(byNumber), y: [...ids.y].sort(byNumber) }
+  return { sorted, sourceKey, traceAxes, annotations, shapes, images, selections, decorations }
+}
+
+/** The sorted source axis ids of `figure`, as `remapPanel` allocates them. */
+export function discoverAxes(figure: Figure): { x: string[]; y: string[] } {
+  const { sorted } = discover(figure)
+  return { x: sorted.x, y: sorted.y }
+}
+
+/**
+ * Moves one panel's figure into `rect`: fresh axis ids from `alloc`, domains
+ * and paper-space decorations mapped into the cell, references rewritten.
+ * Nothing in `figure` is mutated; data arrays are shared.
+ */
+export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, panelId: string): RemappedPanel {
+  const layout: Obj = figure.layout ?? {}
+  const fail = (code: ComposeErrorCode, path: string, why: string): never => {
+    throw new ComposeError(code, `Panel "${panelId}" ${path}: ${why}`, [panelId])
+  }
+  validate(figure, layout, fail)
+  const { sorted, sourceKey, traceAxes, annotations, shapes, images, selections, decorations } = discover(figure)
 
   // Plotly's default ref is the figure's first axis that a trace or an explicit
   // decoration ref uses — not an axis the layout merely defines — else paper.
@@ -235,9 +250,11 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     return out
   }
   const outAnnotations = resolvedAnnotations.map(a => placeDecoration(a, { x: 0.5, y: 0.5 }))
+  const annotationOwners: AnnotationOwner[] = resolvedAnnotations.map((_, index) => ({ kind: 'source', panel: panelId, index }))
   if (figure.data.length === 0) {
     // Axis layout alone does not register a subplot alongside another panel's data.
     outAnnotations.push({ xref: map.get(sorted.x[0]!), yref: map.get(sorted.y[0]!), visible: false })
+    annotationOwners.push({ kind: 'internal' })
   }
   const outShapes = resolvedShapes.map(s => {
     const defaults: Record<string, number> = isPath(s) ? {} : { x0: 0.25, x1: 0.75, y0: 0.25, y1: 0.75 }
@@ -254,10 +271,12 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     traces,
     axisLayout,
     annotations: outAnnotations,
+    annotationOwners,
     shapes: outShapes,
     images: outImages,
     selections: resolvedSelections.map(s => placeDecoration(s, { x0: undefined, x1: undefined, y0: undefined, y1: undefined })),
     axes: { x: sorted.x.map(id => map.get(id) as string), y: sorted.y.map(id => map.get(id) as string) },
+    axisMap: Object.fromEntries(map),
     ...(title?.trim() ? { title, ...(isObj(layout.title) && isObj(layout.title.font) ? { titleFont: { ...layout.title.font } } : {}) } : {}),
     ...(layout.meta === undefined ? {} : { meta: layout.meta }),
     warnings: [],

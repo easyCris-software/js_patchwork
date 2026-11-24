@@ -3,12 +3,13 @@ import { ComposeError } from './errors'
 import { areaRect, FULL_RECT, resolveGap } from './geometry'
 import { collectLegends, effectiveGuides, isCollectedGroup, namespaceLegendGroup } from './legend'
 import { mergeFigureSettings } from './merge'
-import { placeChildren, trackSizes } from './placement'
-import { remapPanel } from './remap'
+import { declaredAreas, placeChildren, trackSizes, type Placement } from './placement'
+import { remapPanel, type RemappedPanel } from './remap'
 import { assignTags } from './tags'
 import { panelOccurrences, toNode, wrap } from './tree'
 import type {
-  ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, GuidesMode, Layout, Node, PanelNode, Rect, Trace,
+  AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, GuidesMode, Layout, Node,
+  PanelMeta, PanelNode, Rect, SlotMeta, Trace,
 } from './types'
 
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
@@ -18,26 +19,45 @@ const TITLE_BAND = 30, SUBTITLE_BAND = 20, CAPTION_BAND = 30
 const DEFAULT_TITLE_SIZE = 12, SUBTITLE_SHIFT = 24
 
 interface Placed { node: PanelNode; occurrence: number; rect: Rect; mode: GuidesMode; scope: number | undefined }
+/** A slot as the walk finds it; a panel slot's id is filled in once every panel id is known. */
+type PendingSlot = SlotMeta & { placed?: number }
 
 /** Composes the tree (or a figure, or an array of children) into one Plotly figure. */
 export function compose(root: Node | Figure | Array<Node | Figure>, options: ComposeOptions = {}): ComposeResult {
   const node = Array.isArray(root) ? wrap(root) : toNode(root)
-  const top = node.kind === 'composition' ? node : wrap([node])
+  return composeTree(node.kind === 'composition' ? node : wrap([node]), options, false)
+}
+
+/**
+ * Composes a root composition. With `allowEmptyRoot`, a root without
+ * children composes to zero traces with its page text and margins, and a
+ * fixed root still reports its declared cells as vacancies.
+ */
+export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean): ComposeResult {
   const warnings: ComposeWarning[] = []
   const requestedGap = { x: options.gap?.x ?? DEFAULT_GAP.x, y: options.gap?.y ?? DEFAULT_GAP.y }
   const explicitGap = { x: options.gap?.x !== undefined, y: options.gap?.y !== undefined }
 
   // Lay out the tree: each placed panel occurrence gets a cell, a guides mode and a collection scope.
   const placed: Placed[] = []
+  const slots: PendingSlot[] = []
   const dropped: { node: PanelNode; occurrence: number; warning: ComposeWarning }[] = []
   let occurrence = 0
   let scopes = 0
   const walk = (node: CompositionNode, container: Rect, mode: GuidesMode, scope: number | undefined) => {
-    const placement = placeChildren(node.layout, node.children.length)
+    const count = node.children.length
+    const parent = node.id ?? null
+    const emptyRoot = count === 0 && allowEmptyRoot && node === top
+    const declared = declaredAreas(node.layout)
+    if (emptyRoot && declared === undefined) return // an empty flowing root has nothing to place
+    const placement: Placement = emptyRoot
+      ? { nrow: declared!.nrow, ncol: declared!.ncol, areas: [], dropped: 0 }
+      : placeChildren(node.layout, count)
     const tracks = { widths: trackSizes(node.layout.widths, placement.ncol), heights: trackSizes(node.layout.heights, placement.nrow) }
     const gap = resolveGap(requestedGap, explicitGap, container, placement.ncol, placement.nrow)
     const warning: ComposeWarning = { code: 'dropped-panels', message: `${placement.dropped} child(ren) had no design area and were dropped.`, panels: [] }
     if (placement.dropped > 0) warnings.push(warning)
+    const addTarget = (at: number) => (parent === null ? {} : { addTarget: { into: parent, at } })
     node.children.forEach((raw, i) => {
       const child = toNode(raw)
       const area = placement.areas[i]
@@ -47,8 +67,12 @@ export function compose(root: Node | Figure | Array<Node | Figure>, options: Com
         return
       }
       const rect = areaRect(area, tracks, container, gap)
-      if (child.kind === 'panel') placed.push({ node: child, occurrence: occurrence++, rect, mode, scope })
-      else if (child.kind === 'composition') {
+      if (child.kind === 'panel') {
+        slots.push({ kind: 'panel', id: null, parent, index: i, rect, placed: placed.length })
+        placed.push({ node: child, occurrence: occurrence++, rect, mode, scope })
+      } else if (child.kind === 'spacer') {
+        slots.push({ kind: 'spacer', id: child.id ?? null, parent, index: i, rect, ...addTarget(i) })
+      } else {
         if (child.annotation !== undefined) {
           warnings.push({ code: 'nested-annotation-ignored', message: 'Only the root composition\'s annotation is used.' })
         }
@@ -56,6 +80,10 @@ export function compose(root: Node | Figure | Array<Node | Figure>, options: Com
         const childScope = childMode !== 'collect' ? undefined : mode === 'collect' ? scope : ++scopes
         walk(child, rect, childMode, childScope)
       }
+    })
+    // Declared areas or fixed-grid cells no child occupies are add-only vacancies.
+    declared?.areas.slice(count).forEach((area, k) => {
+      slots.push({ kind: 'vacancy', id: null, parent, index: count + k, rect: areaRect(area, tracks, container, gap), ...addTarget(count + k) })
     })
   }
   const rootMode = top.layout.guides ?? 'auto'
@@ -82,39 +110,55 @@ export function compose(root: Node | Figure | Array<Node | Figure>, options: Com
   const ids = placed.map(panelId)
   for (const entry of dropped) entry.warning.panels!.push(panelId(entry))
 
+  // Contents enter the figure in creation order (`panelOrder`); cells and tags follow the tree.
+  const order = rankPanels(ids, options.panelOrder)
   const alloc = new AxisAllocator()
-  const remapped = placed.map((p, i) => remapPanel(p.node.figure, p.rect, alloc, ids[i] as string))
-  remapped.forEach(r => warnings.push(...r.warnings))
+  const remapped: RemappedPanel[] = new Array(placed.length)
+  for (const i of order) remapped[i] = remapPanel(placed[i]!.node.figure, placed[i]!.rect, alloc, ids[i] as string)
+  for (const i of order) warnings.push(...remapped[i]!.warnings)
   const merged = mergeFigureSettings(
-    placed.map((p, i) => ({
+    order.map(i => ({
       id: ids[i] as string,
-      layout: p.node.figure.layout ?? {},
-      traceTypes: p.node.figure.data.map(t => t.type ?? 'scatter'),
+      layout: placed[i]!.node.figure.layout ?? {},
+      traceTypes: placed[i]!.node.figure.data.map(t => t.type ?? 'scatter'),
     })),
     options.onModeConflict ?? 'refuse',
   )
   warnings.push(...merged.warnings)
-  const traces = collectLegends(placed.map((p, i) => ({ traces: remapped[i]!.traces, mode: p.mode, scope: p.scope })))
+  const traces = collectLegends(order.map(i => ({ traces: remapped[i]!.traces, mode: placed[i]!.mode, scope: placed[i]!.scope })))
 
   // Decorations: each panel's own, then panel titles, tags, subtitle and caption.
   const tags = assignTags(top, top.annotation)
-  const annotations: Layout[] = remapped.flatMap(r => r.annotations)
+  const annotations: Layout[] = []
+  const owners: AnnotationOwner[] = []
+  for (const r of remapped) { annotations.push(...r.annotations); owners.push(...r.annotationOwners) }
   const shapes: Layout[] = []
-  const images: Layout[] = remapped.flatMap(r => r.images)
-  const panels = placed.map((p, i) => {
+  const images: Layout[] = []
+  const selections: Layout[] = []
+  const shapeStart: number[] = new Array(placed.length)
+  order.forEach((i, rank) => {
     const r = remapped[i]!
-    const shapeStart = shapes.length
-    for (const shape of r.shapes) shapes.push(namespaceLegendGroup(shape, i))
-    return { id: ids[i] as string, rect: p.rect, axes: r.axes, shapeStart, shapeCount: r.shapes.length, meta: r.meta }
+    shapeStart[i] = shapes.length
+    for (const shape of r.shapes) shapes.push(namespaceLegendGroup(shape, rank))
+    images.push(...r.images)
+    selections.push(...r.selections)
+  })
+  const panels: PanelMeta[] = placed.map((p, i) => {
+    const r = remapped[i]!
+    return { id: ids[i] as string, rect: p.rect, axes: r.axes, axisMap: r.axisMap, shapeStart: shapeStart[i]!, shapeCount: r.shapes.length, meta: r.meta }
   })
   const corner = (rect: Rect) => ({ x: rect.x0, y: rect.y1, xref: 'paper', yref: 'paper', yanchor: 'bottom', showarrow: false })
   placed.forEach((p, i) => {
     const { title, titleFont } = remapped[i]!
-    if (title !== undefined) annotations.push({ text: title, ...corner(p.rect), xanchor: 'left', ...(titleFont && { font: titleFont }) })
+    if (title === undefined) return
+    annotations.push({ text: title, ...corner(p.rect), xanchor: 'left', ...(titleFont && { font: titleFont }) })
+    owners.push({ kind: 'panel-title', panel: ids[i] as string })
   })
-  placed.forEach(p => {
+  placed.forEach((p, i) => {
     const tag = tags[p.occurrence]
-    if (tag) annotations.push({ text: tag, ...corner(p.rect), xanchor: 'right', xshift: -4, font: { size: 14 } })
+    if (!tag) return
+    annotations.push({ text: tag, ...corner(p.rect), xanchor: 'right', xshift: -4, font: { size: 14 } })
+    owners.push({ kind: 'tag', panel: ids[i] as string })
   })
   // Panel titles in the top row sit just above the plot area. A font larger
   // than the default needs more than the 24 px the subtitle normally leaves.
@@ -128,9 +172,11 @@ export function compose(root: Node | Figure | Array<Node | Figure>, options: Com
   const note = top.annotation ?? {}
   if (note.subtitle !== undefined) {
     annotations.push({ text: note.subtitle, x: 0, y: 1, xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'bottom', yshift: SUBTITLE_SHIFT + titleRoom, showarrow: false })
+    owners.push({ kind: 'subtitle' })
   }
   if (note.caption !== undefined) {
     annotations.push({ text: note.caption, x: 1, y: 0, xref: 'paper', yref: 'paper', xanchor: 'right', yanchor: 'top', yshift: -36, showarrow: false })
+    owners.push({ kind: 'caption' })
   }
 
   const base = { ...DEFAULT_MARGIN } as Record<keyof typeof DEFAULT_MARGIN, number>
@@ -147,9 +193,8 @@ export function compose(root: Node | Figure | Array<Node | Figure>, options: Com
   }
   const data: Trace[] = traces.flat()
   const layout: Layout = { ...merged.settings }
-  for (const r of remapped) Object.assign(layout, r.axisLayout)
+  for (const i of order) Object.assign(layout, remapped[i]!.axisLayout)
   Object.assign(layout, { annotations, shapes, images, margin })
-  const selections = remapped.flatMap(r => r.selections)
   if (selections.length > 0) layout.selections = selections
   if (note.title !== undefined) {
     layout.title = { text: note.title, x: 0, xref: 'paper', xanchor: 'left', y: 1, yref: 'container', yanchor: 'top', pad: { t: 8 } }
@@ -157,6 +202,33 @@ export function compose(root: Node | Figure | Array<Node | Figure>, options: Com
   if (options.width !== undefined) layout.width = options.width
   if (options.height !== undefined) layout.height = options.height
   if (placed.some(p => p.node.figure.layout?.showlegend === true) || data.some(t => isCollectedGroup(t.legendgroup))) layout.showlegend = true
-  layout.meta = { compose: { version: '0.1', panels } }
+  const meta: ComposeMeta = {
+    version: '0.2',
+    panels,
+    traces: order.flatMap(i => remapped[i]!.traces.map((_, index) => ({ panel: ids[i] as string, index }))),
+    annotations: owners,
+    slots: slots.map(({ placed: at, ...slot }) => (at === undefined ? slot : { ...slot, id: ids[at] as string })),
+    activeLinkIds: [],
+  }
+  layout.meta = { compose: meta }
   return { data, layout, warnings }
+}
+
+/** Indices into the placed panels, in `panelOrder` (tree order without it). */
+function rankPanels(ids: readonly string[], panelOrder: readonly string[] | undefined): number[] {
+  if (panelOrder === undefined) return ids.map((_, i) => i)
+  if (!Array.isArray(panelOrder)) throw new ComposeError('invalid-panel-order', 'panelOrder must be an array of panel ids.')
+  const position = new Map(ids.map((id, i) => [id, i]))
+  const seen = new Set<string>()
+  const order: number[] = []
+  for (const id of panelOrder) {
+    const at = position.get(id)
+    if (at === undefined) continue
+    if (seen.has(id)) throw new ComposeError('invalid-panel-order', `panelOrder lists panel "${id}" twice.`, [id])
+    seen.add(id)
+    order.push(at)
+  }
+  const missing = ids.filter(id => !seen.has(id))
+  if (missing.length > 0) throw new ComposeError('invalid-panel-order', `panelOrder misses placed panel(s): ${missing.join(', ')}.`, missing)
+  return order
 }

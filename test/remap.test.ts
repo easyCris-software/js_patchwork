@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AxisAllocator } from '../src/axes'
-import { remapPanel } from '../src/remap'
+import { discoverAxes, remapPanel } from '../src/remap'
 import type { Figure, Layout, Trace } from '../src/types'
 import { deepFreeze, fig } from './helpers'
 
@@ -261,4 +261,10 @@ describe('final review fixes', () => {
     const r = remapPanel({ data: [{ type: 'pie', values: [1] }], layout: { xaxis: {}, yaxis: {}, annotations: [{ text: 'n' }] } }, cell, used(), 'p2')
     expect(r.annotations[0]).toMatchObject({ xref: 'paper', yref: 'paper' })
   })
+})
+
+it('discovers source axes the way remapPanel allocates them', () => {
+  expect(discoverAxes({ data: [{ type: 'bar', y: [1], yaxis: 'y2' }], layout: { yaxis2: { overlaying: 'y' } } }))
+    .toEqual({ x: ['x'], y: ['y', 'y2'] })
+  expect(discoverAxes({ data: [] })).toEqual({ x: ['x'], y: ['y'] })
 })
