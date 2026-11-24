@@ -1,4 +1,5 @@
 import { parseDesign } from '../design'
+import { ComposeError } from '../errors'
 import { RecipeError } from './errors'
 import { allocateId } from './ids'
 import { findNode, replaceAt } from './tree'
@@ -7,7 +8,13 @@ import type { Recipe, RecipeComposition, RecipeNode, RecipePanel } from './types
 /** Slots of a fixed-capacity composition (a design, or both nrow and ncol); undefined when it flows. */
 function capacity(comp: RecipeComposition): number | undefined {
   const { design, nrow, ncol } = comp.layout
-  if (design !== undefined) return typeof design === 'string' ? parseDesign(design).length : design.length
+  if (typeof design === 'string') {
+    try { return parseDesign(design).length } catch (e) {
+      if (e instanceof ComposeError) throw new RecipeError('bad-value', e.message)
+      throw e
+    }
+  }
+  if (design !== undefined) return design.length
   return nrow !== undefined && ncol !== undefined ? nrow * ncol : undefined
 }
 
@@ -63,7 +70,9 @@ export function addPanel(r: Recipe, source: string, at: { into?: string; at?: nu
   if (cap === undefined) {
     if (index !== undefined && index > children.length) throw new RecipeError('bad-value', `slot ${index} is past the end of "${comp.id}"`)
     panel = newPanel()
-    children.splice(index ?? children.length, 0, panel)
+    // A spacer at the requested slot is filled, as its "Add a plot here" button promises; otherwise insert.
+    if (index !== undefined && children[index]?.kind === 'spacer') children[index] = panel
+    else children.splice(index ?? children.length, 0, panel)
   } else if (index !== undefined) {
     if (index >= cap) throw new RecipeError('bad-value', `"${comp.id}" has ${cap} slots; there is no slot ${index}`)
     if (index < children.length) {

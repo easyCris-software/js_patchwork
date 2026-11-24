@@ -4,6 +4,7 @@ import {
   addNote, copyRange, removeNote, setAxisRange, setAxisTitle, setFigureSize, setFigureText, setPanelTitle, setShapeVisibility,
   setSliceVisibility, setSourceAnnotation, setTraceVisibility, updateNote,
 } from '../../src/recipe/edits'
+import { parseRecipe } from '../../src/recipe/parse'
 import { allPanels, findPanel } from '../../src/recipe/tree'
 import { deepFreeze } from '../helpers'
 
@@ -64,6 +65,27 @@ it('records trace, shape and figure-wide slice visibility, and the figure size',
   expect(setFigureSize(setFigureSize(r, { width: 800 }), { width: null }).options).toBeUndefined()
   expect(() => setFigureSize(r, { width: -1 })).toThrow(expect.objectContaining({ code: 'bad-value' }))
   expect(() => setTraceVisibility(r, 'p2', 'uid:u', false as any)).toThrow(expect.objectContaining({ code: 'bad-value' }))
+})
+
+it('M1 fix: always gives a new note its allocated id and never renames one', () => {
+  const { recipe, id } = addNote(createRecipe(['a']), 'p2', { text: 'T', x: 0, y: 0 })
+  const copy = addNote(recipe, 'p2', findPanel(recipe, 'p2').notes![0]!)
+  expect(copy.id).toBe('n4'); expect(findPanel(copy.recipe, 'p2').notes!.map(n => n.id)).toEqual(['n3', 'n4'])
+  expect(() => updateNote(recipe, id, { id: 'n9' } as any)).toThrow(expect.objectContaining({ code: 'bad-value' }))
+})
+
+it('M1 fix: refuses values parseRecipe would reject, so every result reopens', () => {
+  const r = createRecipe(['a'])
+  const bad = expect.objectContaining({ code: 'bad-value' })
+  expect(() => addNote(r, 'page', { text: 'T', x: 0, y: 0, font: 'bold' } as any)).toThrow(bad)
+  expect(() => addNote(r, 'page', { text: 'T', x: 0, y: 0, colour: 'red' } as any)).toThrow(bad)
+  expect(() => updateNote(addNote(r, 'page', { text: 'T', x: 0, y: 0 }).recipe, 'n3', { xanchor: 3 } as any)).toThrow(bad)
+  expect(() => setSourceAnnotation(r, 'p2', 'name:k', { colour: 'red' } as any)).toThrow(bad)
+  expect(() => setAxisRange(r, 'p2', 'x', [0, 1], { type: 'category', categories: [Number.NaN] })).toThrow(bad)
+  let ok = addNote(r, 'p2', { text: 'T', x: 0, y: 0, font: { size: 9 }, xanchor: 'left' }).recipe
+  ok = setSourceAnnotation(ok, 'p2', 'name:k', { text: 'k', x: 'lo', ay: -10 })
+  ok = setAxisRange(ok, 'p2', 'x', ['lo', 'hi'], { type: 'category', categories: ['lo', 'hi'] })
+  expect(parseRecipe(JSON.parse(JSON.stringify(ok)))).toEqual(ok)
 })
 
 it('edits figure texts and source annotation patches', () => {

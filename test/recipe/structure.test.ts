@@ -74,6 +74,17 @@ it('sets or clears one composition\'s track sizes', () => {
   expect(() => setTrackSizes(createRecipe(['a']), 'p2', { widths: [1] })).toThrow(expect.objectContaining({ code: 'bad-value' }))
 })
 
+it('M1 fix: fills a spacer slot of a flowing group instead of inserting beside it', () => {
+  const r = deepFreeze(recipeOf(tRow('p2', 's3', 'p4')))
+  expect(ids(addPanel(r, 'b', { into: 'g1', at: 1 }).recipe)).toEqual(['p2', 'p5', 'p4'])
+  expect(ids(addPanel(r, 'b', { into: 'g1', at: 2 }).recipe)).toEqual(['p2', 's3', 'p5', 'p4'])
+})
+
+it('M1 fix: reports a bad design inside an operation as a RecipeError, not a ComposeError', () => {
+  const ragged = { ...createRecipe([]), root: { kind: 'composition' as const, id: 'g1', layout: { design: 'AB\nC' }, children: [] } }
+  expect(() => addPanel(ragged, 'a')).toThrow(expect.objectContaining({ name: 'RecipeError', code: 'bad-value' }))
+})
+
 it('finds, updates and lists nodes without touching the input', () => {
   const r = deepFreeze(recipeOf(tRow('p2', tCol('p3', 's4'))))
   expect(findNode(r, 's4')).toMatchObject({ node: { id: 's4' }, parent: { id: 'g5' }, index: 1, path: [1, 1] })

@@ -1,5 +1,6 @@
 import { RecipeError } from './errors'
 import { allocateId, isAxisId } from './ids'
+import { checkAnnotationPatch, checkAxisFacts, checkNote } from './parse'
 import { allPanels, findNode, updatePanel } from './tree'
 import type { AnnotationPatch, AxisFacts, AxisMember, AxisOverride, Note, NoteInput, Recipe } from './types'
 
@@ -40,23 +41,12 @@ export function setAxisTitle(r: Recipe, panel: string, axis: string, text: strin
   return updateAxis(r, panel, axis, o => put(o, 'title', text))
 }
 
-function checkNote(note: Partial<NoteInput>, complete: boolean) {
-  const n = note as Obj
-  if (complete || n.text !== undefined) if (typeof n.text !== 'string') throw new RecipeError('bad-value', 'a note needs text')
-  for (const k of ['x', 'y']) {
-    if (complete || n[k] !== undefined) if (typeof n[k] !== 'number' || !Number.isFinite(n[k])) throw new RecipeError('bad-value', `note ${k} must be a finite number`)
-  }
-  if (n.borderwidth !== undefined && (typeof n.borderwidth !== 'number' || !Number.isFinite(n.borderwidth))) {
-    throw new RecipeError('bad-value', 'note borderwidth must be a finite number')
-  }
-}
-
 /** Adds a note to a panel (panel-local coordinates) or, with `'page'`, to the page (paper coordinates). */
 export function addNote(r: Recipe, owner: string, note: NoteInput): { recipe: Recipe; id: string } {
-  checkNote(note, true)
   if (owner !== 'page' && findNode(r, owner)?.node.kind !== 'panel') throw new RecipeError('unknown-id', `no panel "${owner}"`)
   const { id, recipe } = allocateId(r, 'n')
-  const created: Note = { id, ...note }
+  const created: Note = { ...note, id } // the allocated id always wins over one the caller passes
+  checkNote(created, 'note')
   if (owner === 'page') return { recipe: { ...recipe, pageNotes: [...(recipe.pageNotes ?? []), created] }, id }
   return { recipe: updatePanel(recipe, owner, p => ({ ...p, notes: [...(p.notes ?? []), created] })), id }
 }
@@ -78,7 +68,7 @@ function editNotes(r: Recipe, id: string, fn: (notes: Note[]) => Note[]): Recipe
 
 /** Changes a note; an `undefined` value removes an optional field. */
 export function updateNote(r: Recipe, id: string, patch: Partial<NoteInput>): Recipe {
-  checkNote(patch, false)
+  if ((patch as Obj).id !== undefined) throw new RecipeError('bad-value', 'a note keeps its id')
   return editNotes(r, id, notes => notes.map(n => {
     if (n.id !== id) return n
     let out: Note = n
@@ -86,6 +76,7 @@ export function updateNote(r: Recipe, id: string, patch: Partial<NoteInput>): Re
       if (value === undefined && ['text', 'x', 'y'].includes(key)) continue
       out = put(out, key as keyof Note, value as never)
     }
+    checkNote(out, 'note')
     return out
   }))
 }
@@ -97,16 +88,12 @@ export function removeNote(r: Recipe, id: string): Recipe {
 /** Merges `patch` into the panel's override for the source annotation `key`; `undefined` reverts it. */
 export function setSourceAnnotation(r: Recipe, panel: string, key: string, patch: AnnotationPatch | undefined): Recipe {
   if (typeof key !== 'string' || key === '') throw new RecipeError('bad-value', 'expected an owner key')
-  for (const k of ['ax', 'ay'] as const) {
-    const v = patch?.[k]
-    if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v))) throw new RecipeError('bad-value', `${k} must be a finite number`)
-  }
-  if (patch?.text !== undefined && typeof patch.text !== 'string') throw new RecipeError('bad-value', 'text must be a string')
   return updatePanel(r, panel, p => {
     let merged: AnnotationPatch | undefined
     if (patch !== undefined) {
       merged = { ...(p.annotations?.[key] ?? {}) }
       for (const [k, v] of Object.entries(patch)) if (v !== undefined) (merged as Obj)[k] = v
+      checkAnnotationPatch(merged, 'patch')
     }
     return put(p, 'annotations', orNothing(put(p.annotations ?? {}, key, merged)))
   })
@@ -144,7 +131,9 @@ export function setAxisRange(
   return updateAxis(r, panel, axis, o => {
     const out = put(put(o, 'range', Array.isArray(range) ? [range[0], range[1]] as [number | string, number | string] : range), 'rangeFacts', undefined)
     if (!Array.isArray(range) || facts === undefined) return out
-    return { ...out, rangeFacts: facts.categories === undefined ? { type: facts.type } : { type: facts.type, categories: facts.categories } }
+    const rangeFacts: AxisFacts = facts.categories === undefined ? { type: facts.type } : { type: facts.type, categories: facts.categories }
+    checkAxisFacts(rangeFacts, 'facts')
+    return { ...out, rangeFacts }
   })
 }
 

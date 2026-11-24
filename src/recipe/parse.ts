@@ -1,3 +1,5 @@
+import { parseDesign } from '../design'
+import { ComposeError } from '../errors'
 import { RecipeError } from './errors'
 import { idNumber, isAxisId } from './ids'
 import { AXIS_STYLE_KEYS, RECIPE_FORMAT, type Recipe } from './types'
@@ -32,6 +34,8 @@ function optional(value: Obj, key: string, path: string, check: (v: unknown, pat
 const string = (v: unknown, path: string) => { if (typeof v !== 'string') fail('bad-value', path, 'expected a string') }
 const stringOrNull = (v: unknown, path: string) => { if (v !== null && typeof v !== 'string') fail('bad-value', path, 'expected a string or null') }
 const finite = (v: unknown, path: string) => { if (!isFiniteNumber(v)) fail('bad-value', path, 'expected a finite number') }
+const nonNegative = (v: unknown, path: string) => { if (!isFiniteNumber(v) || v < 0) fail('bad-value', path, 'expected a finite number ≥ 0') }
+const positive = (v: unknown, path: string) => { if (!isFiniteNumber(v) || v <= 0) fail('bad-value', path, 'expected a positive number') }
 const boolean = (v: unknown, path: string) => { if (typeof v !== 'boolean') fail('bad-value', path, 'expected true or false') }
 const plainObject = (v: unknown, path: string) => { if (!isObj(v)) fail('bad-value', path, 'expected an object') }
 const objectOrNull = (v: unknown, path: string) => { if (v !== null && !isObj(v)) fail('bad-value', path, 'expected an object or null') }
@@ -47,11 +51,18 @@ function layoutSpec(v: unknown, path: string) {
     })
   }
   optional(layout, 'design', path, (design, p) => {
-    if (typeof design === 'string') return
+    if (typeof design === 'string') {
+      try { parseDesign(design) } catch (e) {
+        if (e instanceof ComposeError) fail('bad-value', p, e.message)
+        throw e
+      }
+      return
+    }
     if (!Array.isArray(design)) fail('bad-value', p, 'expected a design string or an array of areas')
     ;(design as unknown[]).forEach((area, i) => {
       const a = object(area, join(p, i), ['t', 'l', 'b', 'r'])
       for (const side of ['t', 'l', 'b', 'r']) if (!isPositiveInteger(a[side])) fail('bad-value', join(join(p, i), side), 'expected a positive integer')
+      if ((a.t as number) > (a.b as number) || (a.l as number) > (a.r as number)) fail('bad-value', join(p, i), 'an area needs t ≤ b and l ≤ r')
     })
   })
   optional(layout, 'guides', path, (g, p) => { if (!['auto', 'collect', 'keep'].includes(g as string)) fail('bad-value', p, 'expected auto, collect or keep') })
@@ -74,6 +85,28 @@ function annotationSpec(v: unknown, path: string) {
     })
   })
 }
+
+/**
+ * The field checks `parseRecipe` applies to a note (its id's uniqueness is
+ * checked separately), a source-annotation patch and axis facts. Operations
+ * use the same checks, so every recipe they return can be saved and reopened.
+ */
+export function checkNote(v: unknown, path: string): void {
+  const note = object(v, path, ['id', 'text', 'x', 'y', 'xanchor', 'yanchor', 'font', 'bgcolor', 'bordercolor', 'borderwidth'])
+  string(note.text, join(path, 'text'))
+  finite(note.x, join(path, 'x'))
+  finite(note.y, join(path, 'y'))
+  for (const key of ['xanchor', 'yanchor', 'bgcolor', 'bordercolor']) optional(note, key, path, string)
+  optional(note, 'font', path, plainObject)
+  optional(note, 'borderwidth', path, finite)
+}
+export function checkAnnotationPatch(v: unknown, path: string): void {
+  const patch = object(v, path, ['text', 'x', 'y', 'ax', 'ay'])
+  optional(patch, 'text', path, string)
+  optional(patch, 'ax', path, finite)
+  optional(patch, 'ay', path, finite)
+}
+export { axisFacts as checkAxisFacts }
 
 function axisFacts(v: unknown, path: string) {
   const facts = object(v, path, ['type', 'categories', 'title'])
@@ -121,14 +154,8 @@ class Walk {
   }
 
   note(v: unknown, path: string) {
-    const note = object(v, path, ['id', 'text', 'x', 'y', 'xanchor', 'yanchor', 'font', 'bgcolor', 'bordercolor', 'borderwidth'])
-    this.claim(note.id, 'n', join(path, 'id'), 'note')
-    string(note.text, join(path, 'text'))
-    finite(note.x, join(path, 'x'))
-    finite(note.y, join(path, 'y'))
-    for (const key of ['xanchor', 'yanchor', 'bgcolor', 'bordercolor']) optional(note, key, path, string)
-    optional(note, 'font', path, plainObject)
-    optional(note, 'borderwidth', path, finite)
+    checkNote(v, path)
+    this.claim((v as Obj).id, 'n', join(path, 'id'), 'note')
   }
 
   notes(v: unknown, path: string) {
@@ -147,6 +174,10 @@ class Walk {
       this.claim(node.id, NODE_PREFIX[k], join(path, 'id'), k)
       layoutSpec(node.layout, join(path, 'layout'))
       if (!Array.isArray(node.children)) fail('bad-node', join(path, 'children'), 'expected an array of children')
+      const { nrow, ncol, design } = node.layout as Obj
+      if (design === undefined && nrow !== undefined && ncol !== undefined && (node.children as unknown[]).length > (nrow as number) * (ncol as number)) {
+        fail('bad-value', join(path, 'layout'), `${String(nrow)} × ${String(ncol)} cells cannot hold ${(node.children as unknown[]).length} children`)
+      }
       ;(node.children as unknown[]).forEach((child, i) => this.node(child, join(join(path, 'children'), i)))
     } else if (k === 'spacer') {
       strictKeys(node, ['kind', 'id'], path)
@@ -169,12 +200,7 @@ class Walk {
         optional(o, 'rangeFacts', q, axisFacts)
         optional(o, 'style', q, axisStyle)
       }))
-      optional(node, 'annotations', path, (a, p) => record(a, p, (patch, q) => {
-        const o = object(patch, q, ['text', 'x', 'y', 'ax', 'ay'])
-        optional(o, 'text', q, string)
-        optional(o, 'ax', q, finite)
-        optional(o, 'ay', q, finite)
-      }))
+      optional(node, 'annotations', path, (a, p) => record(a, p, checkAnnotationPatch))
       optional(node, 'traces', path, (t, p) => record(t, p, visibility))
       optional(node, 'shapes', path, (s, p) => record(s, p, visibility))
       optional(node, 'notes', path, (n, p) => this.notes(n, p))
@@ -227,10 +253,10 @@ export function parseRecipe(json: unknown): Recipe {
   optional(recipe, 'links', '', (l, p) => walk.links(l, p))
   optional(recipe, 'options', '', (o, p) => {
     const options = object(o, p, ['gap', 'margin', 'width', 'height'])
-    optional(options, 'gap', p, (g, q) => { const gap = object(g, q, ['x', 'y']); for (const k of ['x', 'y']) optional(gap, k, q, finite) })
-    optional(options, 'margin', p, (m, q) => { const margin = object(m, q, ['t', 'r', 'b', 'l']); for (const k of ['t', 'r', 'b', 'l']) optional(margin, k, q, finite) })
-    optional(options, 'width', p, finite)
-    optional(options, 'height', p, finite)
+    optional(options, 'gap', p, (g, q) => { const gap = object(g, q, ['x', 'y']); for (const k of ['x', 'y']) optional(gap, k, q, nonNegative) })
+    optional(options, 'margin', p, (m, q) => { const margin = object(m, q, ['t', 'r', 'b', 'l']); for (const k of ['t', 'r', 'b', 'l']) optional(margin, k, q, nonNegative) })
+    optional(options, 'width', p, positive)
+    optional(options, 'height', p, positive)
   })
   if ((recipe.nextId as number) <= walk.maxId) fail('bad-value', 'nextId', `must be greater than every id number (${walk.maxId})`)
   return json as Recipe

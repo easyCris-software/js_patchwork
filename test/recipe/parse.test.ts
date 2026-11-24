@@ -25,6 +25,19 @@ it.each([
   expect(() => parseRecipe({ ...createRecipe(['a']), ...patch })).toThrow(expect.objectContaining({ code, path }))
 })
 
+const comp = (layout: object, children: object[] = []) => ({ root: { kind: 'composition', id: 'g1', layout, children } })
+it.each([
+  ['ragged design', comp({ design: 'AB\nC' }), 'root.layout.design'],
+  ['non-rectangular design', comp({ design: 'AB\nBA' }), 'root.layout.design'],
+  ['inverted area', comp({ design: [{ t: 2, l: 1, b: 1, r: 1 }] }), 'root.layout.design[0]'],
+  ['grid too small for its children', { ...comp({ nrow: 1, ncol: 1 }, [{ kind: 'panel', id: 'p2', source: 'a' }, { kind: 'panel', id: 'p3', source: 'a' }]), nextId: 4 }, 'root.layout'],
+  ['negative margin', { options: { margin: { t: -5 } } }, 'options.margin.t'],
+  ['negative gap', { options: { gap: { x: -0.1 } } }, 'options.gap.x'],
+  ['zero width', { options: { width: 0 } }, 'options.width'],
+])('M1 fix: rejects a hand-edited %s at its path, before compose can fail without one', (_, patch, path) => {
+  expect(() => parseRecipe({ ...createRecipe(['a']), ...patch })).toThrow(expect.objectContaining({ code: 'bad-value', path }))
+})
+
 it('fails hand-edited recipes with a RecipeError and a path, never a TypeError', () => {
   for (const json of [null, 7, { format: 'js-patchwork.recipe' }, { ...createRecipe(['a']), root: null }, { ...createRecipe(['a']), links: [{ id: 'l9' }] }]) {
     expect(() => parseRecipe(json)).toThrow(RecipeError)
