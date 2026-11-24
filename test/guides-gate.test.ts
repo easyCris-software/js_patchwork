@@ -1,7 +1,7 @@
 // Guides plan, M1 gate fixes (reviewers A and B, 2026-11-24): each test reproduces a finding first.
 import { describe, expect, it } from 'vitest'
 import { barIdentity } from '../src/guides'
-import { compose, plot, wrap, type Figure } from '../src/index'
+import { column, compose, plot, row, wrap, type Figure } from '../src/index'
 
 describe('M1 gate: bars that look different never merge', () => {
   const z = [[1, 2], [3, 4]], scale = [[0, '#132B43'], [1, '#56B1F7']]
@@ -28,6 +28,28 @@ describe('M1 gate: bars that look different never merge', () => {
   it('collects a heatmap and a contour of the same scale as two bars', () => {
     const out = compose(wrap([plot({ data: [{ type: 'heatmap', z, colorscale: scale }] }), plot({ data: [{ type: 'contour', z, colorscale: scale }] })], { guides: 'collect' }), { width: 960, height: 640 })
     expect(out.data.filter(t => t.showscale !== false)).toHaveLength(2)
+  })
+})
+
+describe('M1 gate: nested groups keep the strip their parent granted', () => {
+  // showlegend: false, as the bench fixtures: no legend, so the plot area is the full 620 px at 700 wide.
+  const bar = (title: string): Figure => ({ data: [{ type: 'scatter', mode: 'markers', showlegend: false, x: [1, 2], y: [1, 2], marker: { color: [1, 2], showscale: true, colorbar: { title: { text: title } } } }] })
+  const plain = (): Figure => ({ data: [{ type: 'scatter', mode: 'markers', showlegend: false, x: [1, 2], y: [1, 2] }] })
+  const meta = (r: { layout: Record<string, unknown> }) => (r.layout.meta as { compose: { panels: Array<{ id: string; rect: { x1: number }; cell: { x1: number } }> } }).compose
+  it('does not cap again, inside a narrow nested group, a strip the root granted without crowding', () => {
+    // 'Miles per gallon': 30 + 2 × 10 + 0.6 × 14 × 16 = 184.4 px of a 620 px plot area (0.297, under the root's 35%).
+    const out = compose(row(plot(plain()), plot(plain()), column(plot(bar('Miles per gallon')), plot(plain()))), { width: 700, height: 450 })
+    expect(out.warnings.filter(w => w.code === 'guides-crowded')).toEqual([])
+    const [, , p3, p4] = meta(out).panels
+    expect(p3!.cell.x1 - p3!.rect.x1).toBeCloseTo(184.4 / 620, 9)
+    expect(p4!.rect.x1).toBeCloseTo(p3!.rect.x1, 9)
+  })
+  it('names the panels whose bars crowd a parent through nested groups', () => {
+    const nested = () => column(plot(bar('mpg')), plot(plain()))
+    const out = compose(row(nested(), nested(), nested(), nested()), { width: 600, height: 400 })
+    const crowded = out.warnings.filter(w => w.code === 'guides-crowded')
+    expect(crowded.length).toBeGreaterThan(0)
+    for (const w of crowded) expect(w.panels?.length, w.message).toBeGreaterThan(0)
   })
 })
 

@@ -175,6 +175,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     startsScope = false,
     /** The strips the parent's tracks leave at this group's right and bottom edges: its last strips are at least these. */
     minTrailing = ZERO,
+    /** Crowding warnings of the groups above whose capped strips include this group's bars. */
+    crowdsAbove: ReadonlyArray<{ warning: ComposeWarning; placedIndexes: number[] }> = [],
   ) => {
     const container = startsScope && scope !== undefined && node.children.length > 0 ? reserveScope(node, outer, scope) : outer
     const reserved = { r: outer.x1 - container.x1, b: container.y0 - outer.y0 }
@@ -196,19 +198,27 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     if (placement.dropped > 0) warnings.push(warning)
     const addTarget = (at: number) => (parent === null ? {} : { addTarget: { into: parent, at } })
 
-    // Track strips (guides plan, Task 5; aligned across nesting levels in Task 7). Strips may take at most 35%.
+    // Track strips (guides plan, Task 5; aligned across nesting levels in Task 7). This group's own strips may take
+    // at most 35% of it; the floor inherited from the parent was sized and capped there, so it is applied after
+    // the cap and never capped again (M1 gate, reviewers A7 and B1).
     const { cols, rows, withBars } = trackStripsOf(node, mode, placement)
-    if (cols.length > 0) cols[cols.length - 1] = Math.max(cols[cols.length - 1]!, minTrailing.r - reserved.r)
-    if (rows.length > 0) rows[rows.length - 1] = Math.max(rows[rows.length - 1]!, minTrailing.b - reserved.b)
     const cap = (values: number[], size: number) => {
       const total = values.reduce((sum, v) => sum + v, 0)
       if (total <= 0.35 * size) return false
       values.forEach((v, k) => { values[k] = v * (0.35 * size) / total })
       return true
     }
-    const capX = cap(cols, container.x1 - container.x0), capY = cap(rows, container.y1 - container.y0)
+    // The last column and row hold at least the inherited floor; only what exceeds it counts toward this cap.
+    const floor = { r: Math.max(0, minTrailing.r - reserved.r), b: Math.max(0, minTrailing.b - reserved.b) }
+    const last = (values: number[]) => values.length - 1
+    if (cols.length > 0) cols[last(cols)] = Math.max(0, cols[last(cols)]! - floor.r)
+    if (rows.length > 0) rows[last(rows)] = Math.max(0, rows[last(rows)]! - floor.b)
+    const capX = cap(cols, container.x1 - container.x0 - floor.r), capY = cap(rows, container.y1 - container.y0 - floor.b)
+    if (cols.length > 0) cols[last(cols)] = cols[last(cols)]! + floor.r
+    if (rows.length > 0) rows[last(rows)] = rows[last(rows)]! + floor.b
     const crowd = capX || capY ? { warning: crowdedWarning(), placedIndexes: [] as number[] } : undefined
     if (crowd) { warnings.push(crowd.warning); crowded.push(crowd) }
+    const crowds = crowd ? [...crowdsAbove, crowd] : crowdsAbove
     const trackStrips = { cols, rows }
 
     node.children.forEach((raw, i) => {
@@ -226,7 +236,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
           right: { x0: rect.x1, x1: cell.x1, y0: rect.y0, y1: rect.y1 },
           bottom: { x0: rect.x0, x1: rect.x1, y0: cell.y0, y1: rect.y0 },
         }
-        if (crowd && withBars.has(i)) crowd.placedIndexes.push(placed.length)
+        if (withBars.has(i)) for (const c of crowds) c.placedIndexes.push(placed.length)
         const scopeCrowd = scope === undefined ? undefined : scopeCrowds.get(scope)
         if (scopeCrowd && mode === 'collect' && barsOf(child).length > 0) scopeCrowd.placedIndexes.push(placed.length)
         slots.push({ kind: 'panel', id: null, parent, index: i, rect: cell, placed: placed.length })
@@ -240,7 +250,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
         const childMode = effectiveGuides(mode, child.layout.guides)
         const childScope = childMode !== 'collect' ? undefined : mode === 'collect' ? scope : ++scopes
         // A nested group fills its whole cell; its last strips line up with this track's strip.
-        walk(child, cell, childMode, childScope, { parent, index: i }, childMode === 'collect' && mode !== 'collect', { r: cell.x1 - rect.x1, b: rect.y0 - cell.y0 })
+        walk(child, cell, childMode, childScope, { parent, index: i }, childMode === 'collect' && mode !== 'collect', { r: cell.x1 - rect.x1, b: rect.y0 - cell.y0 }, crowds)
       }
     })
     // Declared areas or fixed-grid cells no child occupies are add-only vacancies.
