@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** js-patchwork draws each panel's continuous colour bar beside its own panel, with room set aside the way R patchwork sets it aside. Identical bars in a collected scope are shown once. In the editor, the legend and every colour bar can be dragged, and the dropped position is saved in the recipe.
+**Goal:** js-patchwork draws each panel's continuous colour bar beside its own panel, with room set aside the way R patchwork sets it aside. Identical bars in a collected scope are shown once. Each plot keeps its own legend beside it, as R patchwork does, and `guides: 'collect'` pools legends. In the editor, every legend and colour bar can be dragged, and the dropped position is saved in the recipe.
 
 **Division of labour:**
 - **Plotly** draws guides and drags them; its drag events are already correct on both bundles.
@@ -23,9 +23,9 @@ This works for any Plotly host, easyCris included.
     - places bars;
     - computes guide identity.
   - Room for a bar is added to its grid track before the weights are shared out, so the plotting areas keep their weights, as in patchwork.
-- **M2 (Tasks 8–9):** the legend position is stored and dragged.
-- **M3 (Tasks 10–12):** colour-bar positions are stored and dragged, plus `resetGuides()`, docs and the headed run.
-- **M4 is outlined only** and waits for the maintainer's go-ahead: per-panel discrete legends and shared colour scales.
+- **M2 (Tasks 8–11, amended after M1):** per-panel legends, as patchwork keeps them. Each legend stands in its plot's guide strip with that plot's colour bars, and collect scopes pool legends.
+- **M3 (Tasks 12–14):** legend and colour-bar positions are stored and dragged, plus `resetGuides()`, docs and the headed run.
+- **M4 is outlined only** and waits for the maintainer's go-ahead: shared colour scales.
 - Every milestone ends in the v0.2 gate.
 
 **Tech Stack:** As v0.2.
@@ -44,6 +44,7 @@ This works for any Plotly host, easyCris included.
   - by reading the code;
   - by measuring R's rendering.
 - The verdicts are in "Review merge" at the end.
+- The M2 amendment was reviewed again after M1; its verdicts are in "Plan review of the M2 amendment".
 
 ## Feature map: what Plotly already does, what we do, what this plan adds
 
@@ -56,13 +57,13 @@ The Plotly column was measured on 2026-11-24 in headless Chromium on 2.35.2 and 
 | Colour bar geometry | `x`, `y`, `xref` and `yref` (`paper` or `container`), anchors, `xpad` and `ypad` (10), `len` and `lenmode`, `thickness` (30 px) and `thicknessmode`, `orientation` (`v` or `h`), and `title.side` | Nothing is written | M1, Task 4 |
 | Room for guides | Auto-margin works only at the figure's outer edges: a bar at x=1.02 widened the right margin from 20 to 93 px, and a bar inside the plot area got nothing. There is never any room between panels. | No room. Plotly's auto-margin shrinks every panel. | M1, Task 5: room is added to the track, so the plotting areas keep their weights. In R, `p3_bar \| p1` has panels of 392 and 393 px. |
 | Collected guides | Not a Plotly concept. R patchwork drops a guide only when its whole drawn form is `all.equal` to an earlier one (`patchwork:::collapse_guides`). | Legend entries are deduplicated per scope. | M1, Task 6: the drawn representation is compared, conservatively. |
-| Figure legend position | `legend.x` and `legend.y` (no schema limits), `xref` and `yref`, anchors, orientation | Plotly's default (x=1.02). A source's `layout.legend` is dropped (`src/merge.ts:17`). | M2 |
-| Legend drag (`edits.legendPosition`) | `plotly_relayout {"legend.x", "legend.y"}` in page fractions, which can be negative, with the anchors unchanged | The flag is off. | M2, Task 9 |
-| Colour bar drag (`edits.colorbarPosition`) | `plotly_restyle [{"marker.colorbar.x", "marker.colorbar.y"}, [i]]`, or `colorbar.x` and `colorbar.y` for the heatmap family | The flag is off, and those restyle keys are ignored (`src/editor/map-events.ts:262`). | M3, Task 11 |
-| Several legends (`legend2`…) | Drawn as `g.legend` and `g.legend2`. Dragging `legend2` emits `legend2.x` and `legend2.y`. | Refused (`src/remap.ts:339`, `:371`, `:376`). | M4 (go-ahead needed) |
+| Legend per plot (R patchwork's default) | Several legends (`legend`, `legend2`, …), each placed by `x`/`y`; `trace.legend` and `shape.legend` route entries | One legend at the figure edge, holding every plot's entries, even with `guides: 'collect'`. A source's `layout.legend` is dropped (`src/merge.ts:17`). | M2 (Tasks 8–11) |
+| Legend drag (`edits.legendPosition`) | `plotly_relayout {"legend.x", "legend.y"}` (or `legend2.x`…) in page fractions, which can be negative, with the anchors unchanged | The flag is off. | M3, Task 13 |
+| Colour bar drag (`edits.colorbarPosition`) | `plotly_restyle [{"marker.colorbar.x", "marker.colorbar.y"}, [i]]`, or `colorbar.x` and `colorbar.y` for the heatmap family | The flag is off, and those restyle keys are ignored (`src/editor/map-events.ts:262`). | M3, Task 13 |
+| A source's own secondary legends (`legend2`…) | Drawn as `g.legend` and `g.legend2`. Dragging `legend2` emits `legend2.x` and `legend2.y`. | Refused (`src/remap.ts:358`, `:392`, `:396`). | Stays refused; compose assigns legend ids itself (M2) |
 | Shared colour scale (`coloraxis`) | One bar for many traces | Refused (`src/remap.ts:336`, `:370`). | M4 (go-ahead needed) |
 | Title text edits (`legendText`, `colorbarTitleText`) | Available | Off | Not planned |
-| Default overlap | Plotly's default legend and a default bar both sit at x=1.02 and overlap. | Happens via the loophole. | M1 removes it: bars sit in panel strips, and the legend stays outside. |
+| Default overlap | Plotly's default legend and a default bar both sit at x=1.02 and overlap. | Happens via the loophole. | M1 removes it: bars sit in panel strips. M2 puts each legend in its own plot's strip. |
 
 ## Design (amends the v0.2 spec in Task 1)
 
@@ -145,20 +146,33 @@ Then the legacy keys are removed. Only colour-bar hosts are touched.
 - **Representative.** The first trace in panel creation order whose bar draws after the recipe's visibility is applied. The others with the same identity get `showscale: false`. Hiding the representative hands the bar to the next visible one.
 - **Strip.** A `collect` scope's distinct bars stand in one strip on the scope's right. That strip is added before the scope's children are laid out, as a track strip is added at the top level.
 
-**Dragged positions (M2 and M3).** The maintainer chose that a dragged guide stays where it was dropped, as a page position.
+**Legends (M2, amended after M1).** The measurements behind each rule are at the top of M2.
+- **Each plot keeps its own legend beside it,** as R patchwork does by default, and a collect scope pools its plots' legends into one. Each is one Plotly legend: `legend`, `legend2`, … in creation order.
+- **Whether a plot shows a legend** is Plotly's own decision for that source drawn alone, with Plotly's counting ported exactly (Task 9). So a single-trace plot shows none, as it would alone.
+- **A collect scope** shows its legend when any of its plots lists an entry. It pools every listed entry, and identical entries merge, as today.
+- **Pies keep their own legends.** Each legend's pie-like traces get their own legend group, because Plotly de-duplicates slice labels across legends only within a group. A slice click stays figure-wide.
+- **Placement** follows R:
+  - a vertical legend stands in its plot's right strip, centred on the plot;
+  - with colour bars, the legend goes above them, with one left edge;
+  - a horizontal legend goes under the plot;
+  - a scope's legend stands in the scope's strip.
+- **Room:** a strip is as wide as its legend or its bars, whichever is wider, from a size estimate fitted to Plotly's drawn boxes. The figure-edge legend and M1's legend allowance go away.
+
+**Dragged positions (M3).** The maintainer chose that a dragged guide stays where it was dropped, as a page position.
 - **Legend:**
-  - `Recipe.legend?: { x: number; y: number }` (page fractions);
-  - applied as `layout.legend.x` and `layout.legend.y`;
-  - anchors are left to Plotly's defaults, which are the ones its drag used.
+  - `RecipePanel.legend` or, for a collect scope's legend, `RecipeComposition.legend`: `{ x: number; y: number; xanchor: 'left' | 'center' | 'right'; yanchor: 'top' | 'middle' | 'bottom' }`, with `x` and `y` in page fractions;
+  - the anchors are the ones the legend had when it was dragged, read from the live layout, because Plotly reports a drag against the current anchors. Compose writes `middle` or `top`, and Plotly's default is `auto`, so a legend redrawn without its anchors would jump by up to its height (M2 plan review, I5);
+  - applied to that legend's `x`, `y`, `xanchor` and `yanchor`;
+  - a dragged legend floats and gives up its strip room.
 - **Colour bar:**
-  - `RecipePanel.colorbars?: Record<string, { x: number; y: number }>`, keyed by the trace owner key;
-  - applied as `x`, `y`, `xref: 'paper'` and `yref: 'paper'`;
+  - `RecipePanel.colorbars?: Record<string, { x: number; y: number; xanchor: string; yanchor: string }>`, keyed by the trace owner key, with the anchors the bar had when dragged (compose anchors a horizontal bar at `yanchor: 'top'`);
+  - applied as `x`, `y`, the anchors, `xref: 'paper'` and `yref: 'paper'`;
   - a dragged bar floats: its strip is not reserved, and its `len` stays the automatic one.
 - **Floating bars are an internal parameter of `composeTree`, not a public `ComposeOptions` field.** The public surface is the recipe setters and the editor's `resetGuides()`.
 - **Bounds.**
   - In the editor, a drop is clamped so its anchor point stays inside the figure's container, using the live plot area.
   - `composeRecipe` also clamps a stored position to the container bounds it can compute from its own size and margins. A hand-edited `1e9` therefore can't put a guide off the page.
-- **Reset.** `resetGuides()` (history cause `reset-guides`) removes `legend` and every `colorbars` entry in one history step.
+- **Reset.** `resetGuides()` (history cause `reset-guides`) removes every stored legend and colour-bar position in one history step.
 - **Staleness.** A stored bar whose trace no longer resolves, or no longer draws a bar, is skipped with `stale-override`.
 
 **Unchanged.**
@@ -179,16 +193,16 @@ Everything in the v0.2 plan's Global Constraints applies:
 Additions:
 - **Branch:** `feat/v0.2`, as the maintainer chose on 2026-11-24.
 - **`ComposeWarningCode`** gains `guides-crowded`. **No new `RecipeError` codes.**
-- **Naming.** Data keys use Plotly's spelling (`colorbars`, matching Plotly's `colorbar`). Functions and prose use the repo's British spelling (`setColourBarPosition`, `visibleColourBars`), as `src/` already does with `COLOUR_BAR_BY_DEFAULT` beside `edits.colorbarPosition`. The README states the rule (Task 12).
+- **Naming.** Data keys use Plotly's spelling (`colorbars`, matching Plotly's `colorbar`). Functions and prose use the repo's British spelling (`setColourBarPosition`, `visibleColourBars`), as `src/` already does with `visibleColourBars` beside `edits.colorbarPosition`. The README states the rule (Task 14).
 - **New public names:**
   - `setLegendPosition`, `setColourBarPosition`;
-  - `Recipe.legend`, `RecipePanel.colorbars`;
-  - `PanelMeta.cell`;
+  - `RecipePanel.legend`, `RecipeComposition.legend`, `RecipePanel.colorbars`;
+  - `PanelMeta.cell`, `ComposeMeta.legends`;
   - the editor method `resetGuides(): CommandResult`, run through the editor's existing `run` guard, so it answers `not-ready` mid-render.
 - **New feature ids:**
-  - compose: `compose-colour-bars`, `compose-collected-colour-bars`;
+  - compose: `compose-colour-bars`, `compose-collected-colour-bars`, `compose-legends-per-panel`;
   - editor: `editor-legend-drag`, `editor-colorbar-drag`, `editor-reset-guides`.
-  - Coverage counts go from `[19, 34, 3]` to `[21, 37, 3]` as each id lands.
+  - Coverage counts go from `[19, 34, 3]` to `[22, 37, 3]` as each id lands.
 - **Fixture:** `test/fixtures/ggplotly-p3-bar.json`, generated once by `bench/r/ggplotly-fixture.R` and committed. Tests never run R for it.
 - **Parity acceptance is declared before the code (Task 2).** A declaration may change only through a ledgered Ruling explaining why the predeclared outcome was wrong. "Update to whatever was measured" is not allowed.
 
@@ -203,18 +217,26 @@ Additions:
    - a scalar `marker.color` with a `colorbar`.
 
    Getting one wrong either reserves an empty strip or lets a bar overlap the next panel. Test: Task 3, `matches the drawn colour bars for every case in the truth table` (render, both bundles).
-2. **R-generated figures on Plotly 4:** a string `title` vanishes. Test: Task 4, `shows ggplotly's bar title and ticks on both bundles`.
+2. **Which plots show a legend, and what each lists:**
+   - heatmap-only plots;
+   - single-entry plots, and one trace with `showlegend: true`;
+   - a hidden trace beside a shown one;
+   - shapes with `showlegend: true`;
+   - pies, including two pies with the same labels in two legends;
+   - `layout.showlegend: false`.
+
+   Getting it wrong draws an empty legend box with reserved room, hides a legend the plot had, or empties a pie's legend. Tests: Task 9, `matches Plotly's legend decision for every case in the table` and `lists both pies' slices, each in its own legend` (render, both bundles).
 3. **Equal weights with and without a bar.** `p3_bar | p1` must give equal plotting areas within 2 px, as R does (392 and 393 px). Test: Task 5, `keeps equal plotting areas when one panel has a bar` (render, both bundles).
-4. **Collection that merges different scales, or loses the bar when the representative is hidden.** Test: Task 6:
+4. **Collection that merges different scales or legends, or loses the bar when the representative is hidden.** A `keep` child inside a collect scope keeps its own legend (Task 9). Test: Task 6:
    - `keeps bars with different tick labels, ranges or directions apart`;
    - `hands the collected bar to the next visible trace`.
-5. **An inverted y in drag mapping.** It shows only when the top and bottom margins differ. Test: Tasks 9 and 11 drag with `options.margin { t: 90, b: 30 }` and check the stored position on the redrawn plot.
+5. **An inverted y in drag mapping.** It shows only when the top and bottom margins differ. Test: Task 13 drags with `options.margin { t: 90, b: 30, r: 200 }` and checks the redrawn position on both bundles.
 
 ---
 
 ## Milestones
 
-The 12 tasks run in three milestones, and M4 is outlined. Each milestone ends at the v0.2 plan's **gate** ("Milestones → The gate", steps 1–6, unchanged):
+The 14 tasks run in three milestones (M2 amended after M1 to put per-panel legends before dragging), and M4 is outlined. Each milestone ends at the v0.2 plan's **gate** ("Milestones → The gate", steps 1–6, unchanged):
 - two `feature-dev:code-reviewer` agents in parallel (A: bugs and failure modes; B: conformance);
 - triage;
 - Critical and Important findings fixed test-first;
@@ -226,9 +248,9 @@ The maintainer's standing authorization for gate fixes applies (2026-11-23).
 | Milestone | Tasks | What exists at the gate | Gate verification |
 |---|---|---|---|
 | **M1 — Colour bars drawn per panel** | 1–7 | spec amendment, predeclared acceptance, the detector, legacy titles, placement, track strips, collection, fixtures and walkthroughs | `npm test && npm run typecheck && npm run test:render`, then `npm run e2e` from a clean `bench/out` |
-| **M2 — Draggable legend** | 8–9 | `Recipe.legend`, `setLegendPosition`, the legend drag | `npm test && npm run typecheck && npm run test:render`, then `E2E_HEADLESS=1 npm run e2e` (catches registry and coverage mismatches before M3) |
-| **M3 — Draggable colour bars** | 10–12 | `RecipePanel.colorbars`, floating bars, bar drag, `resetGuides()`, docs, headed walkthroughs | as M2, then `npm run e2e` |
-| **M4 — Per-panel legends and shared colour scales** (outline) | 13–15 | Needs the maintainer's go-ahead after M3 | — |
+| **M2 — Per-panel legends** (amended after M1) | 8–11 | predeclared R legend placement, which plots show a legend, one Plotly legend per plot or collect scope, legend room and stacking with bars, test selectors, walkthrough | `npm test && npm run typecheck && npm run test:render`, then `npm run e2e` from a clean `bench/out` |
+| **M3 — Draggable guides** | 12–14 | stored legend and bar positions, floating guides, legend and bar drags, `resetGuides()`, docs, headed walkthroughs | as M2 |
+| **M4 — Shared colour scales** (outline) | 15–16 | Needs the maintainer's go-ahead after M3 | — |
 
 **The parity run is red from Task 2 until Task 7, by design.**
 - Task 2 declares the outcomes M1 must reach, and Task 7 is where they turn green.
@@ -293,7 +315,7 @@ The maintainer's standing authorization for gate fixes applies (2026-11-23).
   - layout: `ncol`, `nrow`, `widths`, `heights`.
 
   b's measurement showed the bar and its container as their only difference. `long-axis-labels` and `multi-cell-collect` are not among them and keep their `partial` declarations.
-- **Known limit, recorded in the report.** JS counts a legend and a bar as two containers, where R draws them in one guide box. No predeclared case mixes the two. M4's Task 15 must revisit this measure before predeclaring any legend case.
+- **Known limit, recorded in the report.** JS counts a legend and a bar as two containers, where R draws them in one guide box. No predeclared case mixes the two. M2's Task 8 replaces the measure with `guideContainers`.
 
 Steps:
 - [ ] **Step 1: Write the failing tests:**
@@ -448,163 +470,399 @@ Steps:
 
 ---
 
-## M2 — Draggable legend
+## M2 — Per-panel legends (amended 2026-11-24, after M1 and its plan review)
 
-### Task 8: `Recipe.legend` and `setLegendPosition`
+**Why this moved ahead of dragging.** After M1, the maintainer pointed out that js-patchwork pools every legend into one box at the figure's right edge, which is not what R patchwork does. This was checked on 2026-11-24.
+- **js-patchwork after M1:** one Plotly legend at the figure's right edge holds every plot's entries, whether or not the group collects.
+- **The same check found a sizing bug.** M1's legend allowance assumes that figure-edge legend, and it counts heatmaps although Plotly never lists them. In heatmap | heatmap, each bar strip came out 88 px where 78.8 px is needed.
+
+The milestone makes legends follow R:
+- each plot keeps its own legend beside it;
+- `guides: 'collect'` pools legends, as the user's choice;
+- M3 then makes every legend draggable.
+
+**R's placement, measured.** `bench/r/legend-boxes.R` ran on 2026-11-24 at 960 × 640 px. Its numbers are in device px, y down.
+
+| Case | R draws |
+|---|---|
+| `pA \| pB` (vs; gear) | Two guide boxes. Each legend is centred on its own panel (centres 303.4, panels 303.35). The left edges are 14.6 px right of each panel. The panels are 370.3 and 370.3 px wide. |
+| `(pA \| pB)` collected | One box at the right, the two legends stacked and centred as a group (303.4). The panels are 396.1 and 396.1 px wide. |
+| `(pA \| pA)` collected | One box, one legend |
+| `pA / pB` | Two boxes, each centred on its own panel. **Their left edges are equal (908.5).** |
+| `pLB \| p1` (a shape legend and an hp colour bar in one plot) | One box: the legend above the bar, both left edges at 451.8. The panels are 386.3 and 386.3 px wide. |
+| `pA` with `legend.position = "bottom"` `\| pB` | pA's legend is under its own panel, centred on it (248.9 vs 248.95). pB's legend is on the right. Both panels are 396.1 × 539.9 px. |
+| `(pA \| ((pB \| pC) keep))` collected | Three boxes: pB's beside its panel, and pC's and the scope's collected box **drawn over each other** at x 908.5, y 270.2–336.6 |
+
+**Plotly's legend rule, measured** on 2.35.2 and 4.3.0 (identical on both; the probe scripts are kept with the ledger).
+- **Every figure alone:**
+  - one listed trace shows no legend, and two show one;
+  - `[showlegend: false, scatter]` shows `[scatter]`, because the hidden trace still counts;
+  - one trace plus a shape with `showlegend: true` shows both;
+  - a shape with `showlegend: true` alone shows its legend;
+  - one trace with `showlegend: true` shows;
+  - a pie or funnelarea alone shows, and with `showlegend: false` it doesn't;
+  - `layout.showlegend: false` and `legend.visible: false` show none;
+  - `layout.showlegend: true` shows a single trace, and with nothing listable draws nothing;
+  - `visible: false` doesn't count, and `legendonly` does;
+  - a shape with `visible: false` doesn't count, and with `legendonly` it does;
+  - one trace in a legend group shows none, and two traces in one group show both.
+- **Types:**
+  - **listed by default:** scatter, scattergl, bar, histogram, box, violin, funnel, waterfall, candlestick, ohlc, pie, funnelarea;
+  - **listed only with `showlegend: true`, and not counted otherwise:** heatmap, contour, histogram2d, histogram2dcontour;
+  - **never listed, even when asked:** image, treemap, sunburst, icicle, sankey, parcoords, parcats, table, indicator.
+- **Several legends:**
+  - a secondary legend (`legend2`…) draws with a single entry, where `legend` needs two;
+  - with `layout.showlegend: true`, every legend that lists an entry draws, and one whose traces all have `showlegend: false` draws nothing;
+  - **`legend2.visible: false` hides every legend on 2.35.2** (it hides only `legend2` on 4.3.0), so compose never writes `visible`;
+  - double-clicking an entry isolates within that legend only, and leaves `showlegend: false` traces alone, wherever they are routed;
+  - in secondary legends Plotly names the entry text `legend2text` and the toggle `legend2toggle`, so selectors read `g.legend<N> text.legend<N>text`.
+- **Pies:**
+  - pie labels are de-duplicated across legends **within one legend group**. Two pies with the same labels in `legend` and `legend2` give `legend` [b, a] and draw no `legend2`;
+  - with a legend group of their own, each legend lists its labels: [b, a] and [a, b];
+  - a slice click still writes the figure-wide `layout.hiddenlabels`.
+
+  So each legend's pies get a group of their own, and a slice click still hides that label in every pie, as v0.2's `sliceVisibility` already records it.
+- **Size of the drawn box** (its `bg` rect), on both bundles. The text widths are of `M`, which is wide, and of lowercase letters:
+
+  | Font | Height for 1, 2, 4 and 8 entries | Width for 1, 8 and 24 `M`s | Width for 8 lowercase letters |
+  |---|---|---|---|
+  | 10 | 29, 48, 86, 162 | 55, 118, 262 | — |
+  | 12 | 29, 48, 86, 162 | 56, 132, 306 | 97 |
+  | 16 | 34, 58, 106, 201 | 60, 161, 392 | — |
+
+  - A title row adds 19 px at 12 px.
+  - A horizontal legend's entries are laid side by side, in one 29 px row.
+  - A legend whose box passes the plot area's edge pushes Plotly's auto-margin: at `x = 0.9`, a 24-character entry made the right margin 273 px instead of 20.
+
+### Task 8: Amend the spec; declare the legend acceptance first
 
 **Files:**
-- Modify: `src/recipe/types.ts`, `src/recipe/parse.ts` (the top-level whitelist at `:247`), `src/recipe/edits.ts`, `src/recipe/compose-recipe.ts` (before `applyLinks`), `src/recipe/index.ts`
-- Tests: `test/recipe/parse.test.ts`, `test/recipe/edits.test.ts`, `test/recipe/compose-recipe.test.ts`
+- Modify the spec, `docs/superpowers/specs/2026-11-23-js-patchwork-v0.2-editor-design.md`:
+  - lines 53 and 571: per-panel discrete legends move from v0.3 into v0.2;
+  - line 116: no `legend` at the recipe root. M3's stored positions sit on `RecipePanel.legend` and `RecipeComposition.legend`;
+  - line 298: `setLegendPosition(r, owner, at)`;
+  - line 402: the drag table maps `legend<N>.x|y` through `meta.legends`;
+  - a new "Legends" part of §6, holding this milestone's rules.
+- Create `bench/r/legend-boxes.R`, which prints the table above and credits patchwork. Its numbers are copied, with the date, into the new tests.
+- Modify:
+  - `bench/compare.ts`: `barContainers` becomes `export function guideContainers(boxes: readonly Rect[], cells: readonly Rect[]): number`.
+    - Two boxes join only when their centres fall in the same cell, or both fall in none (a collect scope's strip).
+    - Within that, they join when their left edges are within 2 px (stacked) or their top edges are within 2 px (side by side).
+    - This fixes the deferred M1 finding B11: stacked panels' guides no longer merge.
+  - `e2e/03-parity.e2e.ts:45`: `legends` = `guideContainers(legend boxes + bar fills, panel cells)`. A legend box is the `bg` rect of each `g.legend<N>`, and the cells are `meta.panels[].cell` in px.
+  - `bench/report.ts`: the guide-containers caveat is updated.
+  - `test/bench/guides-acceptance.test.ts`.
+- Create `test-render/legends.test.ts`, and `test-render/legend-figures.ts` (pA, pB, pC, pLB and p1 as Plotly figures).
+  - pA: two marker traces named `0` and `1`, with `legend.title.text: 'vs'`.
+  - pB: three traces, `3`, `4` and `5`, titled `gear`.
+  - pC: two traces titled `am`.
+  - pLB: two traces named `4` and `6` with numeric `marker.color`; the first has `marker.colorbar: { title: { text: 'hp' } }` and the second `marker.showscale: false`.
 
-**Interfaces:**
-- Produces: `Recipe.legend?: { x: number; y: number }`. Parse accepts any finite numbers; otherwise it is `bad-value` at `legend.x` or `legend.y`.
-- Produces: `export function setLegendPosition(r: Recipe, at: { x: number; y: number } | undefined): Recipe`
-- Produces: `composeRecipe` sets `layout.legend = { ...layout.legend, x, y }`, clamped to the container bounds computed from its size and margins (Design, Bounds).
+**Predeclared outcomes, from R** (render, both bundles, 960 × 640):
+1. `pA | pB`:
+   - two legends;
+   - each is right of its own plotting area and left of the next plotting area (or the figure edge);
+   - each is vertically centred on its plotting area within 2 px;
+   - the plotting areas are equally wide within 2 px.
+2. `(pA | pB)` collected:
+   - one legend with all **five** entries (2 vs + 3 gear), right of both plotting areas;
+   - it is centred on them within 2 px;
+   - the plotting areas are equally wide within 2 px.
 
-- [ ] **Step 1: Write the failing tests:**
-  - `parses a stored legend position and rejects a non-finite one with a path`;
-  - `setLegendPosition stores and clears the position without touching anything else` (deep-frozen);
-  - `composeRecipe applies the stored legend position`;
-  - `composeRecipe clamps an out-of-figure stored position` (a hand-edited `x: 1e9`).
-- [ ] **Step 2: Run** `npx vitest run test/recipe`. Expected: FAIL.
-- [ ] **Step 3: Implement** it.
-- [ ] **Step 4: Run** `npm test && npm run typecheck`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(recipe): store the legend's position`.
+   R draws two legend tables in one box; Plotly draws one legend for the box. The count of guide containers, 1, is what's compared.
+3. `(pA | pA)` collected: one legend with two entries.
+4. `pA / pB`: two legends, each centred on its own plotting area within 2 px, and `guideContainers` counts 2.
+5. `pLB | p1`:
+   - one guide strip: the legend above the colour bar;
+   - their left edges are within 2 px, and the legend's bottom is at or above the bar's top;
+   - the plotting areas are equally wide within 2 px.
+6. `pA` with `legend.orientation: 'h'` `| pB`:
+   - pA's legend is below its plotting area and below its x tick labels, and horizontally centred on it within 2 px;
+   - pB's legend is right of its plotting area;
+   - the two plotting areas are equal in width and in height within 2 px.
+7. `(pA | ((pB | pC) keep))` collected:
+   - three legends: pB's and pC's beside their own plotting areas, and pA's in the scope strip;
+   - **a declared deviation from R:** pA's legend starts at or right of pC's legend's right edge, where R draws the two over each other.
 
-### Task 9: Drag the legend in the editor
+**Predeclared, js-patchwork's own** (not from R):
+8. In `p1 | pLong` (two entries such as "Treatment group, high dose"), Plotly's right margin stays at the composed 20 px, so the estimated strip holds the drawn legend.
+9. In `heatmap | heatmap`, each bar strip is `guideStrip`'s 78.8 px within 1 px, with no legend allowance.
+10. The 41-case parity run keeps every declaration: 41 of 41, and with the upstream guide 18 match, 3 partial, 0 differs. No bench case draws a discrete legend: `bench/plots.ts:15` gives every trace `showlegend: false`.
+
+Steps:
+- [ ] **Step 1: Amend the spec** as listed, and commit it with the R script: `docs(spec): per-panel legends, measured against R`.
+- [ ] **Step 2: Write the failing tests:**
+  - `guideContainers puts a legend and a bar in one strip into one container`;
+  - `guideContainers keeps stacked panels' guides apart`;
+  - in `test-render/legends.test.ts`, outcomes 1–9:
+    - `gives each plot its own legend beside it`;
+    - `pools legends when the group collects`;
+    - `merges identical legends when collected`;
+    - `keeps stacked plots' legends apart`;
+    - `stacks a plot's legend above its colour bar`;
+    - `puts a horizontal legend under its plot`;
+    - `keeps a keep child's legends inside a collect scope`;
+    - `keeps the right margin when the last column's legend has long entries`;
+    - `sizes heatmap bar strips without a legend allowance`.
+- [ ] **Step 3: Run** `npx vitest run test/bench`, then `npm run test:render -- test-render/legends.test.ts`. Expected: FAIL. `guideContainers` doesn't exist yet, there is one legend at the figure edge, and the strips are 88 px.
+- [ ] **Step 4: Implement** `guideContainers` and the measurement change.
+- [ ] **Step 5: Run** `npx vitest run test/bench`. Expected: PASS. The render tests stay red until Task 10.
+- [ ] **Step 6: Commit** `test(legends): predeclare R's per-panel legend placement`.
+
+### Task 9: Which plots show a legend; one Plotly legend per plot or collect scope
 
 **Files:**
 - Modify:
-  - `src/editor/editor.ts` (`edits.legendPosition: true` at `:133`; `MapContext.pageBounds`);
-  - `src/editor/plotly-facts.ts`: `pageBounds(gd)` from `_size` and the element's client size, and its header comment (`:4-5`) lists the new reader so the "only reads" invariant stays true;
-  - `src/editor/map-events.ts`.
-- Tests: `test/editor/map-events.test.ts`, `test-render/checks/legend.ts`, `test-render/checks/index.ts`, `e2e/features.ts`, `e2e/99-coverage.e2e.ts` (editor count 35)
+  - `src/guides.ts`: `legendEntries` and `showsLegend`; `legendAllowance` is removed, along with its use in `plotPx`;
+  - `src/legend.ts`: export `legendKey`, which the size estimate in Task 10 uses to de-duplicate a scope's entries;
+  - `src/compose.ts`: owners, ids, routing, style, pie groups, `layout.showlegend` and `meta.legends`;
+  - `src/types.ts`: `LegendMeta` and `ComposeMeta.legends`.
+- `src/remap.ts` keeps refusing a source's own `trace.legend`, `shape.legend` and `layout.legend<N>`. Compose writes `legend` after remapping.
+- Every selector that assumed a single `g.legend` now reads every legend group, through one helper, `legendTexts`, in `test-render/checks/helpers.ts` (I3):
+  - `test-render/checks/helpers.ts:44` (`clickLegend`);
+  - `test-render/checks/legend.ts:8`;
+  - `test-render/render.test.ts:232-235`;
+  - `e2e/01-compose.e2e.ts:226-229` and `:280`.
+- Tests: `test/legends.cases.ts`, `test/legends.test.ts`, `test-render/legends.test.ts`, and the rewrites listed in Step 3.
 
 **Interfaces:**
-- Produces: `MapContext.pageBounds?(): { x0: number; x1: number; y0: number; y1: number }`, in paper fractions.
-- Produces: `mapEvent` maps relayout `legend.x`/`legend.y` to `setLegendPosition`, clamped, with cause `'legend'`. A missing coordinate is taken from the shown figure. `legend<N>.*` keys set `revert`.
+- Produces:
+  ```ts
+  export interface LegendEntries { texts: string[]; counted: number; listed: boolean }
+  export function legendEntries(figure: Figure, visible?: (index: number, trace: Trace) => unknown): LegendEntries
+  export function showsLegend(figure: Figure, visible?: (index: number, trace: Trace) => unknown): boolean
+  ```
+  They port Plotly's counting, exactly as measured above:
+  - **Counted:** each trace that isn't `visible: false` and whose type is listed by default counts 1, whatever its `showlegend`. An opt-in type counts 1 only with `showlegend: true`. A shown pie-like trace, or one with `showlegend: true`, counts 1 more. Each shape with `showlegend: true` that isn't `visible: false` counts 2.
+  - **Listed** (`texts`): the shown traces' names (`trace <i>` when unnamed), each pie's distinct labels, and the listed shapes' names.
+  - **Shows:** `legend.visible !== false` and something is listed, and then `layout.showlegend` when it is set, else `counted > 1`.
 
-- [ ] **Step 1: Write the failing tests:**
+  `visible` is the final visibility after the recipe's legend clicks.
+- Produces: `export interface LegendMeta { id: string; owner: { kind: 'panel'; panel: string } | { kind: 'scope'; composition: string | null; panels: string[] } }` and `ComposeMeta.legends: LegendMeta[]`.
+  - The field is additive.
+  - `panels` lists the scope's panel ids in creation order, so an unnamed scope is still identified.
+- Produces, in compose (all in creation order):
+  - **Owners.** A panel outside every collect scope owns a legend when `showsLegend` is true for its source. A collect scope owns one when any of its panels lists an entry. A source with `layout.showlegend: false` or `legend.visible: false` contributes none.
+  - **Ids:** `legend`, `legend2`, … in the order of each owner's first panel.
+  - **Routing.** An owner's traces and shapes get `legend: '<id>'`. Every other panel's traces and shapes get `showlegend: false`, **before** `collectLegends` runs, so a hidden first occurrence can't swallow a collected entry. A double-click isolates within one legend, and `showlegend: false` traces are left alone (measured), so no hidden legend id is needed.
+  - **Pies.** Each pie-like trace without a source legend group gets `legendgroup: 'js-patchwork:legend:<id>'`, so pies in different legends each list their labels (fixes C1).
+  - **Style.** The legend's style is `layout.legend` of the owner's first panel that has one, without `x`, `y`, `xref`, `yref`, `xanchor`, `yanchor` and `visible`. A scope legend keeps `title` only when every contributing panel has the same title text.
+  - **`layout.showlegend`** is always written: `true` when any legend exists, `false` otherwise.
+
+Until Task 10 places them, every legend sits at Plotly's default place and may overlap the others, as bars did between M1's Tasks 3 and 5.
+
+Steps:
+- [ ] **Step 1: Write the failing tests.**
   - **Unit:**
-    - `maps a legend drag to setLegendPosition`;
-    - `clamps a legend dropped outside the figure`;
-    - `reverts a drag of an unknown legend`.
-  - **Check `editor-legend-drag`,** both bundles, recipe `options.margin { t: 90, b: 30, r: 200 }`. The wide right margin keeps Plotly's auto-margin from resizing the plot area during the drag. In one session:
-    1. drag the legend's background by (−200, +80) px;
-    2. the recipe's `legend` equals the event's position;
-    3. the redrawn legend's box moved by (−200, +80) px within 6 px, which catches an inverted y;
-    4. undo restores Plotly's default;
-    5. redo restores the drop.
-  - **Then, separately:** save, `setRecipe` (which clears history), and the legend is redrawn at the stored position.
-- [ ] **Step 2: Run** `npx vitest run test/editor/map-events.test.ts`, then `npm run test:render`. Expected: FAIL.
+    - `implements the legend truth table`, with every measured case above in `test/legends.cases.ts`;
+    - `routes each plot's traces and shapes to its own legend, in creation order`;
+    - `hides the legend of a plot that would show none alone`;
+    - `gives a collect scope one legend pooling every listed entry`;
+    - `keeps a keep child's legend inside a collect scope`;
+    - `carries a source's legend style but not its position or visibility`;
+    - `keeps a scope legend's title only when its plots agree`;
+    - `gives each legend's pies their own legend group`;
+    - `records each legend's owner in meta.legends`;
+    - `always writes layout.showlegend`.
+  - **Render, both bundles:**
+    - `matches Plotly's legend decision for every case in the table`. Each case is drawn raw, alone, and the oracle is whether Plotly draws a legend and what it lists;
+    - `lists both pies' slices, each in its own legend`;
+    - `isolates within one plot's legend`, which double-clicks an entry of `legend2` and checks that only that legend's traces change.
+- [ ] **Step 2: Run** `npx vitest run test/legends.test.ts`, then the render file. Expected: FAIL.
+- [ ] **Step 3: Implement** it, and update the tests that pinned the pooled legend, each with a Ruling (I2):
+  - **`test/compose.test.ts`, "hides only the legend entries of a panel whose layout hides its legend":** B gets two traces. B alone has one, so it would show no legend.
+  - **`test/compose.test.ts`, "switches the legend on…":** two single-trace plots now give `layout.showlegend: false`.
+  - **`test/recipe/compose-recipe.test.ts`, "moves a duplicate across a keep/collect boundary on swap":** the bar trace gets `showlegend: true`, so the keep child still owns a legend. The expectations stay unchanged.
+  - **`e2e/01-compose.e2e.ts`, `compose-legend-keep`:** the same change, and it reads every legend.
+  - **The M1 allowance tests** (`test/guides-gate.test.ts:78-83`, and `test-render/guides.test.ts:123`, "clears the neighbour tick labels…"):
+    - the unit test goes with `legendAllowance`;
+    - the render test keeps its check that the bar clears the neighbour's tick labels, now with p1's legend in its own strip.
+  - **Unchanged:** the collected demo (`editor-legend-collected`), `compose-legend-collect`, and the collect tests at `test/compose.test.ts:31-35` and `test/recipe/compose-recipe.test.ts:64-72`. A scope pools every listed entry, so those stay as they are.
+- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render`. Expected: PASS, except Task 8's placement tests, which pass after Task 10.
+- [ ] **Step 5: Commit** `feat(legends): one legend per plot, as patchwork keeps them`.
+
+### Task 10: Legend placement and room
+
+**Files:**
+- Modify:
+  - `src/guides.ts`: `legendSize`, `placeLegend`, and `placeColourBars`, which now spans the strips;
+  - `src/compose.ts`: strips, frames, the cap and the warning;
+  - `test-render/checks/cards.ts:86-100` and `test-render/checks/text.ts:15-20` (I3).
+- Tests: `test/legends.test.ts`, `test-render/legends.test.ts`.
+
+**Interfaces:**
+- Produces: `export function legendSize(texts: readonly string[], style: Obj, maxWidth: number): { width: number; height: number }`, in px, fitted to the measured table:
+  - an entry is `max(19, 1.5 × font)` tall, where the font is `style.font.size` or 12;
+  - the box is `10 + entries × entry` tall, plus one row for a title;
+  - its width is the larger of `46 + 0.6 × font × the longest text` and `12 + 0.6 × the title font × the title's length`.
+
+  0.6 em is an average letter, so an all-capitals label can be underestimated: test 8 uses ordinary labels. A horizontal legend (`orientation: 'h'`) lays its entries out in rows no wider than `maxWidth`, the panel's width.
+- Changes: `placeColourBars` takes vertical bars' span from `frame.right.y0`–`y1`, and horizontal bars' span from `frame.bottom.x0`–`x1`. Every frame today sets those to the panel's span, so nothing moves. Compose can then give bars the part of a strip that a legend leaves.
+- Produces: `export function placeLegend(size: { width: number; height: number }, frame: GuideFrame, plot: { width: number; height: number }, horizontal: boolean, barsBelow: boolean): { legend: Obj; bars: GuideFrame; crowded: boolean }`. It follows R's measured placement:
+  - **A vertical legend:**
+    - `xref`/`yref` paper;
+    - `x` = the right strip's left edge + 10 px, `xanchor: 'left'`;
+    - alone, it is centred on the panel (`yanchor: 'middle'`);
+    - with vertical bars, it is at the panel's top (`yanchor: 'top'`), and the bars share the strip below it after a 10 px gap. That is R's legend above the bar, with one left edge.
+  - **A horizontal legend:** `x` = the panel's centre, `xanchor: 'center'`; `y` = the bottom strip's top edge, `yanchor: 'top'`; horizontal bars go below it.
+  - **`crowded`** is true when the legend is taller than the panel, or the bars would get less than a quarter of it. The legend is then anchored at the panel's top, the bars keep a quarter, and the panel gets `guides-crowded`. Plotly 4.3's `legend.maxheight` is left at its default, and 2.35.2 has none.
+- Strips: the right strip is the axis room plus the larger of the vertical legend's width + 20 px and the vertical bars' strip. The bottom strip is the axis room, plus the horizontal legend's height + 10 px, plus the horizontal bars' strip. A collect scope's strip is sized the same way, from its pooled entries, de-duplicated with `legendKey`, and its distinct bars.
+- **Cap (I6).** Legends count toward the 35% cap. A legend can't shrink, so a capped strip with a legend may overlap. The `guides-crowded` message becomes "Legends and colour bars need more room than 35% of their composition; their strips were narrowed and may overlap."
+
+Steps:
+- [ ] **Step 1: Write the failing tests.**
+  - **Unit:**
+    - `estimates a legend's size from the measured table`, with exact numbers: two one-letter entries give 53.2 × 48, and four at 16 px give `10 + 4 × 24` = 106 tall;
+    - `stacks a legend above its panel's bars in one strip`;
+    - `places a horizontal legend in the bottom strip`;
+    - `keeps equal plotting areas when one panel has a legend`;
+    - `warns when a legend is taller than its panel`;
+    - `warns when legends and bars pass the 35% cap`.
+  - **Render:**
+    - Task 8's outcomes;
+    - `holds the drawn legend in its estimate for ordinary labels` (both bundles);
+    - `redraws legends beside their plots after a resize`, which composes at 700 × 450 and at 960 × 640;
+    - `exports every legend to SVG`.
+  - **Editor checks (I3), each with a Ruling:**
+    - `editorCardsFollowResize` compares each card with its panel's `cell` in px (cards cover the plot and its guide strip, as M1 made them), and checks that the plotting area lies inside the card;
+    - `editorPanelNote` clicks at the plotting area's centre, from the axis offsets, instead of the card's.
+
+    Sources b and c each have two traces, so their cards now include a legend strip.
+- [ ] **Step 2: Run** them. Expected: FAIL.
 - [ ] **Step 3: Implement** it.
-- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(editor): drag the legend`.
+- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render`. Expected: PASS, including every Task 8 outcome on both bundles.
+- [ ] **Step 5: Commit** `feat(legends): place each legend beside its own plot, with room set aside`.
+
+### Task 11: The walkthrough and the headed run
+
+**Files:** `e2e/features.ts` (+ `compose-legends-per-panel`), `e2e/01-compose.e2e.ts` (the walkthrough) and `e2e/99-coverage.e2e.ts` (`[22, 34, 3]`).
+
+Steps:
+- [ ] **Step 1: Write the walkthrough** `compose-legends-per-panel`:
+  - it draws `pA | pB`, with two legends beside their plots;
+  - it draws the same group collected, with one legend;
+  - in the first drawing, it clicks an entry in each legend; each click toggles only that trace.
+- [ ] **Step 2: Run** `E2E_HEADLESS=1 npm run e2e -- e2e/01-compose.e2e.ts e2e/99-coverage.e2e.ts`. Expected: FAIL, because the feature id is not registered.
+- [ ] **Step 3: Register** the feature id and the coverage count.
+- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render`, then `npm run e2e` from a clean `bench/out`. Expected: PASS. Every parity declaration is unchanged: 41 of 41, and 18/3/0 with the upstream guide.
+- [ ] **Step 5: Commit** `test(legends): per-panel legend walkthrough`.
 
 **→ M2 gate.**
 
 ---
 
-## M3 — Draggable colour bars
+## M3 — Draggable guides: every legend and colour bar
 
-### Task 10: `RecipePanel.colorbars` and floating bars
-
-**Files:**
-- Modify: `src/recipe/types.ts`, `src/recipe/parse.ts` (the panel whitelist at `:188`), `src/recipe/edits.ts`, `src/recipe/index.ts` (export `setColourBarPosition`; `src/index.ts:6` re-exports it), `src/recipe/compose-recipe.ts`, `src/compose.ts` (an internal `composeTree` parameter only)
-- Tests: `test/recipe/*.test.ts`, `test/compose.test.ts`
-
-**Interfaces:**
-- Produces: `RecipePanel.colorbars?: Record<string, { x: number; y: number }>`, keyed by `ownerKey('trace', …)`.
-- Produces: `export function setColourBarPosition(r: Recipe, panel: string, key: string, at: { x: number; y: number } | undefined): Recipe`
-- Produces: `composeTree(top, options, allowEmptyRoot, internal?: { visibility?, floatingBars?: ReadonlyArray<{ panel: string; trace: number }> })`. `ComposeOptions` is unchanged.
-
-- [ ] **Step 1: Write the failing tests:**
-  - `parses stored bar positions per trace owner`;
-  - `setColourBarPosition stores and clears one bar`;
-  - `a stored bar floats: its track loses the strip and the bar sits at the stored position`;
-  - `skips a stored bar whose trace no longer resolves` (`stale-override`, no throw);
-  - `a dragged collected bar goes stale when its trace is hidden, and the next representative returns to the strip`;
-  - `clamps an out-of-figure stored bar position`;
-  - `does not add floatingBars to the public ComposeOptions` (a type-level test).
-- [ ] **Step 2: Run** `npx vitest run test/recipe test/compose.test.ts`. Expected: FAIL.
-- [ ] **Step 3: Implement** it.
-- [ ] **Step 4: Run** `npm test && npm run typecheck`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(recipe): store dragged colour bar positions`.
-
-### Task 11: Drag colour bars in the editor
+### Task 12: Stored legend and colour-bar positions
 
 **Files:**
 - Modify:
-  - `src/editor/editor.ts` (`edits.colorbarPosition: true`);
-  - `src/editor/map-events.ts` (restyle `colorbar.x|y`, `marker.colorbar.x|y` and `line.colorbar.x|y`, beside `:262`);
-  - `test-render/serve.ts` (`DemoRecipe` + `'bars'`), `examples/editor/index.html` (`?recipe=bars`), `e2e/harness.ts`.
-- Tests: `test/editor/map-events.test.ts`, `test-render/checks/legend.ts`, `test-render/checks/index.ts`, `e2e/features.ts`, `e2e/99-coverage.e2e.ts` (editor count 36)
+  - `src/recipe/types.ts` and `src/recipe/parse.ts` (whitelists at `:188` and `:175`);
+  - `src/recipe/edits.ts` and `src/recipe/index.ts`;
+  - `src/recipe/compose-recipe.ts`;
+  - `src/compose.ts`: the internal `ComposeInternal.floating`.
+- Tests: `test/recipe/*.test.ts`, `test/compose.test.ts`.
 
 **Interfaces:**
-- Produces: `mapEvent` maps those restyle keys to `setColourBarPosition`:
-  - the event's indices go through `meta.traces` to the owner key;
-  - scalar and array values are both accepted;
-  - positions are clamped, and the cause is `'colorbar'`.
-- In a collected scope only the representative is visible, so it is the one stored.
+- Produces:
+  - `RecipePanel.legend?: GuidePosition`, for a panel's own legend;
+  - `RecipeComposition.legend?: GuidePosition`, for the legend of the collect scope this group starts;
+  - `RecipePanel.colorbars?: Record<string, GuidePosition>`, keyed by trace owner key;
+  - `export interface GuidePosition { x: number; y: number; xanchor: 'left' | 'center' | 'right'; yanchor: 'top' | 'middle' | 'bottom' }`.
 
+  `x` and `y` are page fractions. Parse accepts finite numbers and those anchor names only.
+- Produces:
+  ```ts
+  export function setLegendPosition(r: Recipe, owner: string, at: GuidePosition | undefined): Recipe   // owner: a panel or composition id
+  export function setColourBarPosition(r: Recipe, panel: string, key: string, at: GuidePosition | undefined): Recipe
+  ```
+- Produces: `ComposeInternal.floating`, which lists the dragged legends and bars.
+  - A floating guide takes no strip room: its strip shrinks to what the rest of the strip needs.
+  - `composeRecipe` writes its stored position, clamped to the container bounds it can compute.
+  - A position whose owner no longer resolves, or no longer draws, is skipped with `stale-override`.
+  - Nothing is added to `ComposeOptions`.
+
+Steps:
 - [ ] **Step 1: Write the failing tests:**
-  - **Unit:**
-    - `maps a marker colour bar drag through meta.traces`;
-    - `maps a heatmap colour bar drag the same way`;
-    - `uses the event's own view to resolve trace indices`.
-  - **Check `editor-colorbar-drag`,** both bundles, recipe `bars` with `options.margin { t: 90, b: 30, r: 200 }`. In one session:
-    1. drag the bar by (−120, +60) px;
-    2. it is stored under the trace's owner key;
-    3. the redrawn bar moved by (−120, +60) px within 6 px;
-    4. its track lost the strip;
-    5. undo restores the automatic placement;
-    6. redo restores the drop.
-  - **Then, separately:** save and `setRecipe`, and the bar is at the stored position.
-- [ ] **Step 2: Run** `npx vitest run test/editor/map-events.test.ts`, then `npm run test:render`. Expected: FAIL.
+  - `parses stored legend and bar positions and rejects non-finite ones with a path`;
+  - `setLegendPosition and setColourBarPosition store and clear without touching anything else` (deep-frozen);
+  - `a dragged legend floats and its panel takes back the room`;
+  - `a dragged bar floats and its track loses the strip`;
+  - `clamps an out-of-figure stored position`;
+  - `skips a stored guide whose owner no longer resolves`;
+  - `a dragged collected bar goes stale when its trace is hidden, and the next representative returns to the strip`.
+- [ ] **Step 2: Run** `npx vitest run test/recipe test/compose.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** it.
-- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(editor): drag colour bars`.
+- [ ] **Step 4: Run** `npm test && npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(recipe): store dragged legend and colour-bar positions`.
 
-### Task 12: `resetGuides()`, docs and the headed run
+### Task 13: Drag legends and colour bars in the editor
 
 **Files:**
-- Modify: `src/editor/types.ts` (`Editor.resetGuides(): CommandResult`), `src/editor/editor.ts` (`resetGuides: () => run('reset-guides', …)`), `README.md`, `e2e/features.ts`, `e2e/99-coverage.e2e.ts` (`[21, 37, 3]`)
-- Tests: `test-render/checks/commands.ts`, `test-render/checks/index.ts`
+- Modify:
+  - `src/editor/editor.ts` (`edits.legendPosition` and `edits.colorbarPosition` at `:133`; `MapContext.pageBounds`);
+  - `src/editor/plotly-facts.ts`: `pageBounds(gd)` from `_size` and the element's client size, and its header comment (`:4-5`) lists the new reader;
+  - `src/editor/map-events.ts`:
+    - relayout `legend{N}.x|y` goes through `meta.legends` to `setLegendPosition`, with the anchors read from the live layout;
+    - restyle `colorbar.x|y`, `marker.colorbar.x|y` and `line.colorbar.x|y` go through `meta.traces` to `setColourBarPosition`;
+  - `test-render/serve.ts`, `examples/editor/index.html` and `e2e/harness.ts`: a `bars` demo recipe.
+- Tests: `test/editor/map-events.test.ts`, `test-render/checks/legend.ts`, `test-render/checks/index.ts`, `e2e/features.ts` (+ `editor-legend-drag`, `editor-colorbar-drag`), `e2e/99-coverage.e2e.ts` (`[22, 36, 3]`).
+
+Steps:
+- [ ] **Step 1: Write the failing tests.**
+  - **Unit:**
+    - `maps a legend2 drag to setLegendPosition for its owner`;
+    - `maps a marker colour bar drag through meta.traces`;
+    - `clamps a drop outside the figure`;
+    - `uses the event's own view`.
+  - **Checks, both bundles,** with `options.margin { t: 90, b: 30, r: 200 }` so auto-margin never resizes the plot area during a drag. Each runs in one session:
+    1. drag a panel's legend and, separately, a colour bar;
+    2. the redrawn guide moved by the dragged px within 6 px, which catches an inverted y;
+    3. its strip room is taken back;
+    4. undo restores the automatic place;
+    5. redo restores the drop.
+  - **Then, separately:** save and `setRecipe` (which clears history) keeps the positions.
+- [ ] **Step 2: Run** them. Expected: FAIL.
+- [ ] **Step 3: Implement** it.
+- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(editor): drag legends and colour bars`.
+
+### Task 14: `resetGuides()`, docs and the headed run
+
+**Files:**
+- Modify:
+  - `src/editor/types.ts` and `src/editor/editor.ts` (`resetGuides: () => run('reset-guides', …)`);
+  - `README.md`:
+    - per-panel legends and collecting;
+    - colour bars: which traces draw them, room and alignment, collection, legacy titles;
+    - axis-label room;
+    - dragging and reset;
+    - `PanelMeta.cell`;
+    - the naming rule (Plotly spelling in data keys, British spelling in functions, for example `visibleColourBars` beside `colorbars`);
+    - what stays unsupported;
+  - `e2e/features.ts` (+ `editor-reset-guides`) and `e2e/99-coverage.e2e.ts` (`[22, 37, 3]`).
+- Tests: `test-render/checks/commands.ts`, `test-render/checks/index.ts`.
 
 - [ ] **Step 1: Write the failing test.** Check `editor-reset-guides`:
   1. after a legend drag and a bar drag, `resetGuides()` returns `{ ok: true }` and clears both in one step;
-  2. one undo brings both back;
+  2. one undo restores them;
   3. called mid-render, it answers `not-ready`.
-- [ ] **Step 2: Run** `npm run test:render`. Expected: FAIL (`resetGuides` is not a function).
-- [ ] **Step 3: Implement** it, and write the README section:
-  - which traces draw bars;
-  - room and alignment;
-  - collection;
-  - dragging and reset;
-  - legacy-title normalization;
-  - guide space lines up across nesting levels, as in patchwork (a row below leaves a nested group's guide column empty);
-  - bars stand clear of their panel's own axis labels;
-  - `PanelMeta.cell` (the plotting area plus its strips; a card covers it) beside `PanelMeta.rect`;
-  - the naming rule (Plotly spelling in data keys, British spelling in functions);
-  - what stays unsupported.
-- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render && npm run e2e`. Expected: PASS, coverage included.
+- [ ] **Step 2: Run** `npm run test:render`. Expected: FAIL.
+- [ ] **Step 3: Implement** it, and write the README.
+- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render && npm run e2e`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(editor): reset guide positions; docs`.
 
 **→ M3 gate.** It is also the final review of this plan's changes: Reviewer B reviews `0f6180d..HEAD`.
 
 ---
 
-## M4 — Per-panel legends and shared colour scales (outline; needs the maintainer's go-ahead)
+## M4 — Shared colour scales (outline; needs the maintainer's go-ahead)
 
-- **Task 13, per-panel discrete legends.**
-  - Each panel outside a collect scope gets its own `legendN`, with `trace.legend` and `shape.legend` set to it.
-  - Collect scopes share one legend.
-  - Legends use the track-strip machinery.
-  - Lift the `legend<N>` refusals.
-  - The parity JS selector counts `[class^="legend"]`.
-  - Dragging stores `RecipePanel.legend`.
-- **Task 14, shared colour scales.** `coloraxis*` is renamed per panel and placed like a trace bar; identical colour axes merge in collect scopes.
-- **Task 15, the head-to-head.** Predeclare the legend-container outcomes first, as Task 2 does.
+- **Task 15.**
+  - A source's `coloraxis*` is renamed per panel (`coloraxis<N>`), and its bar is placed like a trace bar.
+  - Identical colour axes merge in collect scopes.
+  - Lift the `coloraxis` refusals at `src/remap.ts:336` and `:370`.
+- **Task 16, head-to-head.** If R cases with discrete legends are added, their outcomes are predeclared first, as Task 2 did.
 
 ---
 
@@ -618,9 +876,27 @@ Each of B's claims was re-checked before it was merged.
 | ggplotly's legacy string title disappears on Plotly 4. | Fixture rendered: Plotly 2 shows `mpg` and Plotly 4 shows none; the ticks 15–30 draw on both; a normalized copy restores `mpg` on Plotly 4. | **Agree.** Task 4. |
 | The identity would merge different scales, and the representative should be chosen after visibility. | Plan text and `compose-recipe.ts:70` (visibility applied after `composeTree`) confirmed. `patchwork:::collapse_guides` merges only `all.equal` guides. | **Agree.** Task 6. |
 | Acceptance before code: the JS fixture lacks the second title; bars are counted as containers; the upstream rows aren't gated; don't update declarations to whatever is measured. | `cases.ts:95`, `03-parity.e2e.ts:45` and `:129-130` confirmed. | **Agree, strongly.** Task 2 now comes before any compose change. |
-| Test undo and redo in one session, and reopen separately; use unequal margins. | `setRecipe` calls `history.reset` (`editor.ts:323`). | **Agree.** Tasks 9 and 11. |
-| Keep floating-guide layout internal to `composeTree`. | — | **Agree.** Task 10. |
+| Test undo and redo in one session, and reopen separately; use unequal margins. | `setRecipe` calls `history.reset` (`editor.ts:323`). | **Agree.** Task 13. |
+| Keep floating-guide layout internal to `composeTree`. | — | **Agree.** Task 12. |
 | "Define Equal sizes as equal card cells; a guide reduces the plotting area inside its card." | R `p3_bar \| p1` at 960 × 640: plotting areas of 392 and 393 px, with the bar in extra space. Shrinking inside the cell (this plan's first draft, and B's proposal) would make Plot 3 about 90 px narrower than R's. | **Disagree.** Strips are added to tracks before the weights are shared out, as in patchwork. Equal sizes still means equal plotting areas and stays independent of the sources, which meets B's underlying concern. Task 5. |
+
+## Plan review of the M2 amendment (feature-dev, 2026-11-24)
+
+One `feature-dev:code-reviewer` agent reviewed the amended M2, M3 and M4: RED, with 1 Critical and 8 Important findings. Each was checked by rendering on both bundles or by measuring R before it was fixed above.
+
+| Finding | Check | Verdict and fix |
+|---|---|---|
+| C1. Pie labels de-duplicated across legends empty a second pie's legend. | Measured: confirmed with one shared group. With a group per legend, each legend lists its labels. My first check said separate groups don't help, but it read secondary legends with the wrong selector (`legendtext` where Plotly writes `legend2text`), so it was wrong. | **Agree.** Each legend's pie-like traces get their own group (Task 9). The rule I first proposed, one figure-wide pie legend, is dropped, because it rested on that faulty check. |
+| I1. `showsLegend` as written was not Plotly's rule. | Measured 74 cases on both bundles. Confirmed: hidden traces count, shapes count, explicit `showlegend: true` counts, treemap, sunburst, icicle and image are never listed, and `layout.showlegend: true` with nothing listable draws nothing. Also found: heatmap, contour, histogram2d and histogram2dcontour list with `showlegend: true`. | **Agree.** The exact counting is ported, and every case is in the truth table (Task 9). |
+| I2. Single-entry fixtures and the scope rule were undecided. | Read each test. | **Agree.** A scope pools every listed entry. Each affected test is listed with its Ruling (Task 9, Step 3). |
+| I3. The selector fix came too late, and two editor checks would break unlisted. | `helpers.ts:44`; `cards.ts:86-100`; `text.ts:15-20` | **Agree.** The selectors move into Task 9, and the two checks are listed in Task 10. |
+| I4. A double-click in one legend would hide legendless plots. | Measured on both bundles: a double-click leaves `showlegend: false` traces visible, in the same legend or another. | **Not reproduced.** No hidden legend id is needed. Task 9's `isolates within one plot's legend` pins it. |
+| I5. A dragged legend would jump, because its anchors weren't stored. | Plotly's drag reports positions against the current anchors. | **Agree.** Stored positions carry their anchors (Design, Task 12). |
+| I6. Legend size was unbounded by the panel and the cap. | Measured Plotly's drawn sizes and its auto-margin (273 px for a spilling legend). | **Agree.** Size formulas fitted to the measurements, crowding rules and the margin test (Tasks 8 and 10). |
+| I7. The spec wasn't amended. | Spec lines 53, 116, 298, 402 and 571 | **Agree.** Task 8, Step 1. |
+| I8. Acceptance had no R evidence for a legend with bars, the bottom strip or a keep child, and stacked legends would count as one container. | `bench/r/legend-boxes.R`, measured | **Agree.** Seven R cases are predeclared, the keep case with a declared deviation; `guideContainers` clusters per cell; and "four entries" is corrected to five (Task 8). |
+
+The Minor findings were fixed too: the stale cross-references, the scope owner's `panels` list, and the order of hiding legendless plots before `collectLegends`.
 
 ## Plan review (feature-dev, 2026-11-24)
 
