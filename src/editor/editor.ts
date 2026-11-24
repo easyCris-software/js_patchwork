@@ -22,6 +22,15 @@ type Listeners = { [K in keyof EditorEvents]: Set<(payload: EditorEvents[K]) => 
 
 const newDocumentId = () => `doc-${Math.random().toString(36).slice(2)}`
 
+/** Deep equality of two recipes, ignoring key order. */
+function sameRecipe(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false
+  const ka = Object.keys(a).filter(k => (a as Record<string, unknown>)[k] !== undefined)
+  const kb = Object.keys(b).filter(k => (b as Record<string, unknown>)[k] !== undefined)
+  return ka.length === kb.length && ka.every(k => sameRecipe((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+}
+
 /**
  * An editor over a recipe, rendered into `element` with the host's Plotly.
  * The recipe is the source of truth: every edit (drag, text, zoom, legend
@@ -53,7 +62,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   plotDiv.style.cssText = 'width:100%;height:100%'
   const overlay = document.createElement('div')
   overlay.className = 'jsp-overlay'
-  overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none'
+  overlay.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;pointer-events:none'
   element.append(plotDiv, overlay)
 
   const renderer = new Renderer(plotly, plotDiv)
@@ -62,6 +71,12 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     select: (id, add) => api.select([id], { add }),
     add: (into, at) => emit('add', { into, at }),
   })
+  /** Drops selected panels the recipe no longer has, and announces the change. */
+  const pruneSelection = () => {
+    const panels = new Set(allPanels(history.current).map(p => p.id))
+    const kept = selection.filter(id => panels.has(id))
+    if (kept.length !== selection.length) { selection = kept; emit('selection', { ids: [...selection] }) }
+  }
   /** Redraws the cards for the confirmed view: positions, handle labels, selection. */
   const refreshOverlay = () => {
     const view = renderer.current
@@ -74,7 +89,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       if (owner.kind === 'panel-title') titles[owner.panel] = String(annotations[i]?.text ?? '')
     })
     const labels = Object.fromEntries(meta.panels.map(p => [p.id, `Panel ${tags[p.id] || p.id}${titles[p.id] ? `, ${titles[p.id]}` : ''}: select or move`]))
-    selection = selection.filter(id => meta.panels.some(p => p.id === id))
+    pruneSelection()
+    Object.assign(overlay.style, { left: `${plotDiv.offsetLeft}px`, top: `${plotDiv.offsetTop}px`, width: `${plotDiv.offsetWidth}px`, height: `${plotDiv.offsetHeight}px` })
     overlayApi.update({
       area: plotArea(plotDiv), slots: meta.slots, labels, selection,
       ...(view.recipe.root.children.length === 0 && { emptyRoot: view.recipe.root.id }),
@@ -89,11 +105,13 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       annotationText: true,
       axisTitleText: options.axisTitlePlaceholders ?? true,
     },
+    doubleClick: 'autosize',
+    modeBarButtonsToRemove: [...((userConfig.modeBarButtonsToRemove as string[] | undefined) ?? []), 'resetScale2d'],
   }
 
-  /** The element's pixel size: the figure's size unless the recipe fixes one. */
+  /** The plot's pixel size (the element's content box): the figure's size unless the recipe fixes one. */
   const size = () => {
-    const width = Math.round(element.clientWidth), height = Math.round(element.clientHeight)
+    const width = Math.round(plotDiv.clientWidth), height = Math.round(plotDiv.clientHeight)
     return { ...(width > 0 && { width }), ...(height > 0 && { height }) }
   }
   const compose = (recipe: Recipe, src: SourceMap): ComposeResult => composeRecipe(recipe, src, { ...options.composeOptions, ...size() })
@@ -111,6 +129,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     if (mapped.apply) {
       let next: Recipe
       try { next = mapped.apply(history.current); parseRecipe(next) } catch { render(); return }
+      if (sameRecipe(next, history.current)) { if (mapped.revert) render(); return }
       history.push(next, mapped.cause, mapped.coalesceKey === undefined ? {} : { coalesceKey: mapped.coalesceKey })
       emit('change', { recipe: history.current, cause: mapped.cause })
       render()
@@ -135,6 +154,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
 
   // ---- Rendering: one serialized queue; the latest state wins.
   let emittedGeneration = 0
+  let announced = new Set<string>() // compose warnings already emitted for this document
   let renderedSize = ''
   const render = () => {
     if (disposed) return
@@ -150,6 +170,9 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       emittedGeneration = view.generation
       install(view)
       refreshOverlay()
+      const current = new Set(view.figure.warnings.map(w => JSON.stringify(w)))
+      for (const w of view.figure.warnings) if (!announced.has(JSON.stringify(w))) emit('warning', w)
+      announced = current
       emit('render', { generation: view.generation, ms: performance.now() - started })
     }).catch(error => {
       if (disposed) return
@@ -160,7 +183,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
     if (!disposed && JSON.stringify(size()) !== renderedSize) render()
   })
-  resize?.observe(element)
+  resize?.observe(plotDiv)
   render()
 
   /** Each panel's source key and revision, to tell when a refresh invalidates point selections. */
@@ -176,6 +199,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       check()
       const next = fn(history.current)
       parseRecipe(next)
+      if (sameRecipe(next, history.current)) return
       history.push(next, cause)
       emit('change', { recipe: history.current, cause })
       render()
@@ -199,6 +223,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       parseRecipe(recipe)
       history.reset(recipe)
       selection = []
+      announced = new Set()
       documentId = newDocumentId()
       selectionEpoch = 0
       emit('selection', { ids: [] })

@@ -2,7 +2,7 @@ import type { AxisFacts } from '../recipe/types'
 
 /**
  * The only module that reads Plotly internals (`_fullLayout`), and only
- * `_size`, an axis's `type`, `_categories` and `title.text`.
+ * `_size`, an axis's `type` and `_categories`. Titles come from the input layout.
  */
 type GraphDiv = HTMLElement & { _fullLayout?: Record<string, any>; layout?: Record<string, any> }
 
@@ -22,7 +22,9 @@ export function liveAxisFacts(gd: HTMLElement, axisKey: string): AxisFacts | und
   if ((axis.type === 'category' || axis.type === 'multicategory') && Array.isArray(axis._categories)) {
     facts.categories = axis._categories.map((c: unknown) => (Array.isArray(c) ? [...c] : c))
   }
-  const title = axis.title?.text
+  // The title comes from the input layout: Plotly fills `_fullLayout` titles with its "Click to enter …" placeholder.
+  const input = (gd as GraphDiv).layout?.[axisKey]?.title
+  const title = typeof input === 'string' ? input : input?.text
   if (typeof title === 'string' && title.trim() !== '') facts.title = title
   return facts
 }

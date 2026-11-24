@@ -125,6 +125,7 @@ export function exerciseIndexedRelayout(page: Page, { initial, next }: { initial
 
 declare global {
   var __renderCount: number
+  var __createEditor: (element: HTMLElement, options: any) => any
   var __lastAdd: { into: string; at: number } | undefined
 }
 

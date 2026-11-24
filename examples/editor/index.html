@@ -55,6 +55,7 @@
       const recipe = deepFreeze(makeRecipe())
       const frozen = deepFreeze(makeSources())
       window.__api = api
+      window.__createEditor = createEditor
       window.__sources = frozen
       window.__pristine = makeSources()
       window.__reactCalls = 0

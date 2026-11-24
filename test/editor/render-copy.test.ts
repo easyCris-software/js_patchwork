@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { exportCopy, renderCopy, traceUid } from '../../src/editor/render-copy'
+import { copyOptions, exportCopy, renderCopy, traceUid } from '../../src/editor/render-copy'
 import { composeRecipe, createRecipe, swapNodes } from '../../src/index'
 import { deepFreeze } from '../helpers'
 import { sources } from '../recipe/fixtures'
@@ -46,4 +46,12 @@ it('copies typed arrays in mutable options and leaves the source buffer untouche
   const copied = (out.data[0]!.marker as { size: Float64Array }).size
   expect(copied).not.toBe(sizes); expect(copied).toBeInstanceOf(Float64Array); copied[0] = 9
   expect(Array.from(sizes)).toEqual([4, 5])
+})
+
+it('M3 fix: keeps Date values as Dates in owned copies', () => {
+  const when = new Date(Date.UTC(2026, 0, 2))
+  const copy = copyOptions({ shapes: [{ x0: when }], xaxis: { range: [when, when] } })
+  expect(copy.shapes[0]!.x0).toBeInstanceOf(Date); expect(copy.shapes[0]!.x0).not.toBe(when)
+  expect((copy.shapes[0]!.x0 as Date).getTime()).toBe(when.getTime())
+  expect((copy.xaxis.range[1] as Date).getTime()).toBe(when.getTime())
 })

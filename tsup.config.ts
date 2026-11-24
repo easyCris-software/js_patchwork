@@ -5,4 +5,6 @@ export default defineConfig({
   format: ['esm', 'cjs'],
   dts: true,
   clean: true,
+  // Shared chunks for CommonJS too, so both entries use one RecipeError and ComposeError class.
+  splitting: true,
 })

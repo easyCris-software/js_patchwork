@@ -10,6 +10,7 @@ import type { ComposeMeta, ComposeResult, Layout, Trace } from '../types'
  */
 export function copyOptions<T>(value: T): T {
   if (ArrayBuffer.isView(value)) return (value as unknown as { slice(): T }).slice()
+  if (value instanceof Date) return new Date(value.getTime()) as T
   if (Array.isArray(value)) return value.map(copyOptions) as T
   if (typeof value === 'object' && value !== null) {
     const out: Record<string, unknown> = {}
