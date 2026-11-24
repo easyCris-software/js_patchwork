@@ -13,6 +13,8 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'compose-panel-titles', area: 'compose', title: 'Panel titles clear the figure text' },
   { id: 'compose-legend-collect', area: 'compose', title: 'Collected legends' },
   { id: 'compose-legend-keep', area: 'compose', title: 'A child that keeps its legend' },
+  { id: 'compose-colour-bars', area: 'compose', title: 'Colour bars beside their own panel, with room set aside' },
+  { id: 'compose-collected-colour-bars', area: 'compose', title: 'Collected colour bars, shown once beside the scope' },
   { id: 'compose-secondary-axis', area: 'compose', title: 'Secondary axes inside their cell' },
   { id: 'compose-domain-traces', area: 'compose', title: 'Domain traces such as pies' },
   { id: 'compose-brackets', area: 'compose', title: 'Data-coordinate brackets' },

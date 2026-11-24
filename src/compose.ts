@@ -95,7 +95,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     const c = toNode(raw)
     return c.kind === 'panel' ? [c] : c.kind === 'composition' && effectiveGuides('collect', c.layout.guides) === 'collect' ? scopePanels(c) : []
   })
-  const reserveScope = (node: CompositionNode, container: Rect, scope: number): Rect => {
+  /** The strips a collect scope needs for its distinct bars. */
+  const scopeStripOf = (node: CompositionNode) => {
     const seen = new Set<string>(), distinct: Record<string, unknown>[] = []
     for (const panel of scopePanels(node)) {
       for (const e of barsOf(panel)) {
@@ -104,7 +105,50 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
         distinct.push(e.bar)
       }
     }
-    let { r, b } = stripsFor(distinct)
+    return stripsFor(distinct)
+  }
+  const ZERO = { r: 0, b: 0 }
+  /**
+   * A composition's track strips before capping: each column takes the widest right strip of the children ending
+   * in it, each row the tallest bottom strip. A panel brings its own strips (none inside a collect scope, whose
+   * bars stand in the scope's strip); a nested group brings its trailing strips, so guide space lines up across
+   * nesting levels as patchwork aligns it.
+   */
+  const trackStripsOf = (node: CompositionNode, mode: GuidesMode, placement: Placement) => {
+    const cols = new Array<number>(placement.ncol).fill(0), rows = new Array<number>(placement.nrow).fill(0)
+    const withBars = new Set<number>()
+    node.children.forEach((raw, i) => {
+      const child = toNode(raw), area = placement.areas[i]
+      if (area === undefined || child.kind === 'spacer') return
+      let s = ZERO
+      if (child.kind === 'panel') {
+        s = mode === 'collect' ? ZERO : stripOf(child)
+        if (s.r > 0 || s.b > 0) withBars.add(i)
+      } else {
+        const childMode = effectiveGuides(mode, child.layout.guides)
+        s = trailingOf(child, childMode, childMode === 'collect' && mode !== 'collect')
+      }
+      cols[area.r - 1] = Math.max(cols[area.r - 1]!, s.r)
+      rows[area.b - 1] = Math.max(rows[area.b - 1]!, s.b)
+    })
+    return { cols, rows, withBars }
+  }
+  const trailing = new Map<CompositionNode, { r: number; b: number }>()
+  /** The strips at a group's right and bottom edges: its scope strip, plus its last column's and last row's track strips. */
+  const trailingOf = (node: CompositionNode, mode: GuidesMode, startsScope: boolean): { r: number; b: number } => {
+    let t = trailing.get(node)
+    if (t !== undefined) return t
+    t = ZERO
+    if (node.children.length > 0) {
+      const own = startsScope ? scopeStripOf(node) : ZERO
+      const { cols, rows } = trackStripsOf(node, mode, placeChildren(node.layout, node.children.length))
+      t = { r: own.r + (cols[cols.length - 1] ?? 0), b: own.b + (rows[rows.length - 1] ?? 0) }
+    }
+    trailing.set(node, t)
+    return t
+  }
+  const reserveScope = (node: CompositionNode, container: Rect, scope: number): Rect => {
+    let { r, b } = scopeStripOf(node)
     const w = container.x1 - container.x0, h = container.y1 - container.y0
     if (r > 0.35 * w || b > 0.35 * h) {
       r = Math.min(r, 0.35 * w); b = Math.min(b, 0.35 * h)
@@ -126,8 +170,14 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const dropped: { node: PanelNode; occurrence: number; warning: ComposeWarning }[] = []
   let occurrence = 0
   let scopes = 0
-  const walk = (node: CompositionNode, outer: Rect, mode: GuidesMode, scope: number | undefined, at?: { parent: string | null; index: number }, startsScope = false) => {
+  const walk = (
+    node: CompositionNode, outer: Rect, mode: GuidesMode, scope: number | undefined, at?: { parent: string | null; index: number },
+    startsScope = false,
+    /** The strips the parent's tracks leave at this group's right and bottom edges: its last strips are at least these. */
+    minTrailing = ZERO,
+  ) => {
     const container = startsScope && scope !== undefined && node.children.length > 0 ? reserveScope(node, outer, scope) : outer
+    const reserved = { r: outer.x1 - container.x1, b: container.y0 - outer.y0 }
     const count = node.children.length
     const parent = node.id ?? null
     const empty = count === 0 && allowEmptyRoot
@@ -146,19 +196,10 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     if (placement.dropped > 0) warnings.push(warning)
     const addTarget = (at: number) => (parent === null ? {} : { addTarget: { into: parent, at } })
 
-    // Track strips: a column takes the widest right strip among the direct panel children ending in it, a row the
-    // tallest bottom strip. Nested groups keep their strips inside their own tracks. Strips may take at most 35%.
-    const cols = new Array<number>(placement.ncol).fill(0), rows = new Array<number>(placement.nrow).fill(0)
-    const withBars = new Set<number>()
-    node.children.forEach((raw, i) => {
-      const child = toNode(raw), area = placement.areas[i]
-      if (area === undefined || child.kind !== 'panel') return
-      // Inside a collect scope, a panel's bars stand in the scope's strip, not beside the panel.
-      const s = mode === 'collect' ? { r: 0, b: 0 } : stripOf(child)
-      if (s.r > 0 || s.b > 0) withBars.add(i)
-      cols[area.r - 1] = Math.max(cols[area.r - 1]!, s.r)
-      rows[area.b - 1] = Math.max(rows[area.b - 1]!, s.b)
-    })
+    // Track strips (guides plan, Task 5; aligned across nesting levels in Task 7). Strips may take at most 35%.
+    const { cols, rows, withBars } = trackStripsOf(node, mode, placement)
+    if (cols.length > 0) cols[cols.length - 1] = Math.max(cols[cols.length - 1]!, minTrailing.r - reserved.r)
+    if (rows.length > 0) rows[rows.length - 1] = Math.max(rows[rows.length - 1]!, minTrailing.b - reserved.b)
     const cap = (values: number[], size: number) => {
       const total = values.reduce((sum, v) => sum + v, 0)
       if (total <= 0.35 * size) return false
@@ -198,7 +239,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
         }
         const childMode = effectiveGuides(mode, child.layout.guides)
         const childScope = childMode !== 'collect' ? undefined : mode === 'collect' ? scope : ++scopes
-        walk(child, rect, childMode, childScope, { parent, index: i }, childMode === 'collect' && mode !== 'collect')
+        // A nested group fills its whole cell; its last strips line up with this track's strip.
+        walk(child, cell, childMode, childScope, { parent, index: i }, childMode === 'collect' && mode !== 'collect', { r: cell.x1 - rect.x1, b: rect.y0 - cell.y0 })
       }
     })
     // Declared areas or fixed-grid cells no child occupies are add-only vacancies.

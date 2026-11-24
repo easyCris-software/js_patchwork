@@ -230,6 +230,49 @@ describe.each(['plotly2', 'plotly4'] as const)('composition walkthroughs with %s
     await page.waitForFunction(() => (document.getElementById('chart') as any)._fullData.every((t: any) => t.visible === 'legendonly'), undefined, { timeout: 5000 })
   })
 
+  // Guides plan, Task 7: per-panel colour bars, with room set aside as patchwork does.
+  walk('compose-colour-bars', async page => {
+    for (const barFirst of [true, false]) {
+      const out = await page.evaluate(async ({ W, H, barFirst }) => {
+        const { __api: api, __e2e: e } = window as any
+        const bar = { data: [{ type: 'scatter', mode: 'markers', x: [110, 93, 175, 62], y: [2.6, 2.3, 3.4, 3.2], marker: { color: [21, 22.8, 18.7, 24.4], showscale: true, colorbar: { title: { text: 'mpg' } } } }] }
+        const kids = barFirst ? [bar, e.fig()] : [e.fig(), bar]
+        const gd = await e.draw(api.compose(api.row(...kids), { width: W, height: H }))
+        const s = gd._fullLayout._size
+        const px = (r: any) => ({ left: s.l + r.x0 * s.w, right: s.l + r.x1 * s.w })
+        const groups = Array.from(gd.querySelectorAll('.infolayer g.colorbar')) as Element[]
+        return {
+          plots: [0, 1].map(k => e.axisBox(gd, k)),
+          cells: e.panels(gd).map((p: any) => px(p.cell)),
+          fills: groups.map(g => e.box(g.querySelector('.cbfills') ?? g)),
+        }
+      }, { W, H, barFirst })
+      const own = barFirst ? 0 : 1
+      expect(out.fills).toHaveLength(1)
+      near(out.plots[0]!.width, out.plots[1]!.width, 2) // equal plotting areas, as R draws them
+      expect(out.fills[0]!.left).toBeGreaterThan(out.plots[own]!.left + out.plots[own]!.width)
+      expect(out.fills[0]!.left + out.fills[0]!.width).toBeLessThanOrEqual(out.cells[own]!.right + 1)
+    }
+  })
+
+  walk('compose-collected-colour-bars', async page => {
+    const out = await page.evaluate(async ({ W, H }) => {
+      const { __api: api, __e2e: e } = window as any
+      const bar = (title: string) => ({ data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: [3, 1, 2], marker: { color: [10, 20, 30], showscale: true, colorbar: { title: { text: title }, len: 1 } } }] })
+      // As R's collect-multiple-null: two bars titled alike collect into one; a differently titled one stands beside it.
+      const gd = await e.draw(api.compose(api.wrap([e.fig(), bar('mpg'), bar('mpg'), bar('another')], { guides: 'collect' }), { width: W, height: H }))
+      const groups = Array.from(gd.querySelectorAll('.infolayer g.colorbar')) as Element[]
+      return {
+        fills: groups.map(g => e.box(g.querySelector('.cbfills') ?? g)),
+        titles: groups.map(g => g.querySelector('.cbtitle text')?.textContent ?? ''),
+        plotRight: Math.max(...e.panels(gd).map((_: unknown, k: number) => { const b = e.axisBox(gd, k); return b.left + b.width })),
+      }
+    }, { W, H })
+    expect(out.titles.sort()).toEqual(['another', 'mpg'])
+    near(out.fills[0]!.left, out.fills[1]!.left, 2) // one strip
+    for (const f of out.fills) expect(f.left).toBeGreaterThan(out.plotRight)
+  })
+
   walk('compose-legend-keep', async page => {
     const out = await page.evaluate(async ({ W, H }) => {
       const { __api: api, __e2e: e } = window as any

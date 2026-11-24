@@ -233,7 +233,7 @@ The full design, its truth table and its measurements are in `docs/superpowers/p
 
 **Placement.** Each drawn bar is placed beside its own panel, in a strip that is added to the panel's grid track **before** the weights are shared out, as patchwork does. So weights keep sizing the plotting areas, and Equal sizes keeps meaning equal plotting areas. Further rules:
 - Strips are measured against the plot area.
-- A nested group's strips stay inside the group.
+- A nested group's trailing strips (on its last column and last row) join its parent's tracks. Guide space therefore lines up across nesting levels, as patchwork aligns it. In `((p1 / p2) | p3_bar) / p4`, p4's panels end where p3's panel ends, and the guide column stays empty below (amended in the guides plan's Task 7, from R's measurement).
 - Strips are capped at 35% of a composition, with warning `guides-crowded`.
 - A panel's slot (its card) covers its plot and its strip.
 

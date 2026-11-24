@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { areaRects } from '../src/geometry'
 import { guideStrip } from '../src/guides'
-import { compose, plot, row, wrap, type ComposeMeta, type Figure } from '../src/index'
+import { column, compose, plot, row, wrap, type ComposeMeta, type Figure } from '../src/index'
 
 const barFigure = (title = 'mpg'): Figure => ({
   data: [{ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color: [1, 2], showscale: true, colorbar: { title: { text: title } } } }],
@@ -67,6 +67,15 @@ describe('compose reserves bar room', () => {
     const strips = m.panels.reduce((sum, p) => sum + (p.cell.x1 - p.rect.x1), 0)
     expect(strips).toBeCloseTo(0.35, 9)
     for (const p of m.panels) expect(width(p.rect)).toBeGreaterThan(0)
+  })
+  it('aligns a row below with the plotting areas above, leaving a nested group strip empty (as R does)', () => {
+    // ((p1 / p2) | p3_bar) / p4: R ends p4's panels where p3's panel ends; the guide column stays empty below.
+    const out = compose(column(row(column(plot(plain()), plot(plain())), plot(barFigure())), plot(plain())), { width: 960, height: 640 })
+    const [p1, , p3, p4] = meta(out).panels
+    expect(p3!.cell.x1 - p3!.rect.x1).toBeGreaterThan(0.05)
+    expect(p4!.rect.x1).toBeCloseTo(p3!.rect.x1, 9)
+    expect(p4!.cell.x1).toBeCloseTo(p3!.cell.x1, 9)
+    expect(width(p1!.rect)).toBeCloseTo(width(p3!.rect), 9)
   })
   it('leaves a floating (source-positioned) bar out of the strips', () => {
     const floating: Figure = { data: [{ ...barFigure().data[0]!, marker: { color: [1, 2], showscale: true, colorbar: { x: 0.9, y: 0.5 } } }] }
