@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { collectLegends, effectiveGuides, isCollectedGroup } from '../src/legend'
 import type { Trace } from '../src/types'
 
-const bar = (name: string, color: unknown): Trace => ({ type: 'bar', name, marker: { color } })
+// Every fixture has a point: Plotly drops a trace without data, and so does collection (M2 review L2).
+const bar = (name: string, color: unknown): Trace => ({ type: 'bar', x: [1], y: [1], name, marker: { color } })
 const hidden = (out: Trace[][]) => out.flat().filter(t => t.showlegend === false)
 
 it('lets a collecting parent collect from auto children but not keep children', () => {
@@ -19,12 +20,12 @@ it('hides duplicate legend entries among collecting panels and links them', () =
   expect(a).not.toHaveProperty('legendgroup'); expect(b).not.toHaveProperty('showlegend')
 })
 it('collects outlined bars when the outline matches, and keeps different outlines apart', () => {
-  const outlined = (width: unknown) => ({ type: 'bar', name: 'Treated', marker: { color: 'red', line: { color: '#000000', width } } })
+  const outlined = (width: unknown) => ({ type: 'bar', x: [1], y: [1], name: 'Treated', marker: { color: 'red', line: { color: '#000000', width } } })
   const same = collectLegends([{ traces: [outlined(1)], mode: 'collect' }, { traces: [outlined(1)], mode: 'collect' }])
   expect(same[1]![0]).toMatchObject({ showlegend: false })
   const differ = collectLegends([{ traces: [outlined(1)], mode: 'collect' }, { traces: [outlined(2)], mode: 'collect' }])
   expect(hidden(differ)).toEqual([])
-  const partial = { type: 'bar', name: 'Treated', marker: { color: 'red', line: { width: 1 } } }
+  const partial = { type: 'bar', x: [1], y: [1], name: 'Treated', marker: { color: 'red', line: { width: 1 } } }
   const half = collectLegends([{ traces: [partial], mode: 'collect' }, { traces: [{ ...partial }], mode: 'collect' }])
   expect(hidden(half)).toEqual([])
 })
@@ -68,7 +69,7 @@ describe('collection boundaries', () => {
   })
   it('skips automatic colours, slice legends and hidden traces', () => {
     const cases: Trace[] = [
-      { type: 'bar', name: 'T' },
+      { type: 'bar', x: [1], y: [1], name: 'T' },
       { type: 'pie', name: 'T', marker: { colors: ['red'] } },
       { ...bar('T', 'red'), visible: 'legendonly' },
       { ...bar('T', 'red'), visible: false },
@@ -82,15 +83,15 @@ describe('collection boundaries', () => {
     }
   })
   it('keeps a line-only and a marker-only scatter apart', () => {
-    const line: Trace = { type: 'scatter', mode: 'lines', name: 'T', line: { color: 'red' } }
-    const marks: Trace = { type: 'scatter', mode: 'markers', name: 'T', marker: { color: 'red' } }
+    const line: Trace = { type: 'scatter', x: [1], y: [1], mode: 'lines', name: 'T', line: { color: 'red' } }
+    const marks: Trace = { type: 'scatter', x: [1], y: [1], mode: 'markers', name: 'T', marker: { color: 'red' } }
     expect(hidden(collectLegends([{ traces: [line], mode: 'collect' }, { traces: [marks], mode: 'collect' }]))).toEqual([])
     expect(hidden(collectLegends([{ traces: [line], mode: 'collect' }, { traces: [{ ...line }], mode: 'collect' }]))).toHaveLength(1)
   })
   it('keeps scatters apart when their outlines, fills or per-point styles differ', () => {
-    const marks = (extra: Record<string, unknown>): Trace => ({ type: 'scatter', mode: 'markers', name: 'T', marker: { color: 'red', ...extra } })
+    const marks = (extra: Record<string, unknown>): Trace => ({ type: 'scatter', x: [1], y: [1], mode: 'markers', name: 'T', marker: { color: 'red', ...extra } })
     expect(hidden(collectLegends([{ traces: [marks({})], mode: 'collect' }, { traces: [marks({ line: { color: 'black', width: 3 } })], mode: 'collect' }]))).toEqual([])
-    const line = (extra: Record<string, unknown>): Trace => ({ type: 'scatter', mode: 'lines', name: 'T', line: { color: 'red' }, ...extra })
+    const line = (extra: Record<string, unknown>): Trace => ({ type: 'scatter', x: [1], y: [1], mode: 'lines', name: 'T', line: { color: 'red' }, ...extra })
     expect(hidden(collectLegends([{ traces: [line({})], mode: 'collect' }, { traces: [line({ fill: 'tozeroy' })], mode: 'collect' }]))).toEqual([])
     const sized = marks({ size: [1, 2] })
     expect(hidden(collectLegends([{ traces: [sized], mode: 'collect' }, { traces: [{ ...sized }], mode: 'collect' }]))).toEqual([])

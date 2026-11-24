@@ -2,9 +2,9 @@ import { AxisAllocator } from './axes'
 import { ComposeError } from './errors'
 import { areaRects, FULL_RECT, resolveGap } from './geometry'
 import {
-  axisRoom, barIdentity, barOf, guideStrip, isSourcePositioned, LEGEND_GAP, legendEntries, legendSize, normalizeBar, PIE_LIKE, placeColourBars, placeLegend,
+  axisRoom, barIdentity, barOf, guideStrip, isSourcePositioned, LEGEND_GAP, legendEntries, legendSize, listsEntry, normalizeBar, PIE_LIKE, placeColourBars, placeLegend,
   showsLegend, visibleColourBars,
-  type BarHost, type GuideFrame,
+  type BarHost, type GroupTitle, type GuideFrame,
 } from './guides'
 import { collectLegends, effectiveGuides, groupId, namespaceLegendGroup } from './legend'
 import { mergeFigureSettings } from './merge'
@@ -107,18 +107,19 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
    * plot), the legend's pie group, or a collected group linking duplicates. Groups make Plotly draw it grouped.
    */
   const legendPlan = (nodes: readonly PanelNode[], scope: boolean): LegendPlan => {
-    const style = legendStyleOf(nodes, scope), members = scope ? nodes.filter(contributes) : nodes
+    const style = legendStyleOf(nodes, scope), members = scope ? nodes.filter(contributes) : nodes, pooled = scope && pools(style)
     const lists = members.map(node => legendEntries(node.figure, visibleIn(node)))
     const uses = new Map<string, number>()
     for (const entries of lists) for (const key of entries.keys) if (key != null) uses.set(key, (uses.get(key) ?? 0) + 1)
-    const seen = new Set<string>(), texts: string[] = [], groups: Array<string | null> = []
+    const seen = new Set<string>(), texts: string[] = [], groups: Array<string | null> = [], titles: Array<GroupTitle | null> = []
     lists.forEach((entries, m) => entries.texts.forEach((text, k) => {
       const key = entries.keys[k] ?? null, source = entries.groups[k] ?? null, pie = key?.startsWith('pie:') === true
-      if (key !== null && (scope || pie)) { if (seen.has(key)) return; seen.add(key) }
+      if (key !== null && (pooled || pie)) { if (seen.has(key)) return; seen.add(key) }
       texts.push(text)
-      groups.push(source !== null ? `source:${m}:${source}` : pie ? 'pie' : scope && key !== null && uses.get(key)! > 1 ? `collected:${key}` : null)
+      groups.push(source !== null ? `source:${m}:${source}` : pie ? 'pie' : pooled && key !== null && uses.get(key)! > 1 ? `collected:${key}` : null)
+      titles.push(entries.titles[k] ?? null)
     }))
-    return { style, size: legendSize(texts, style, plotPx.width, groups), horizontal: style.orientation === 'h' }
+    return { style, size: legendSize(texts, style, plotPx.width, groups, titles), horizontal: style.orientation === 'h' }
   }
   const ownLegends = new Map<PanelNode, LegendPlan | null>()
   /** A plot's own legend outside every collect scope: when Plotly would show one for it alone. */
@@ -154,10 +155,15 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   // A collect scope's bars stand in one strip on its right (and bottom), set aside before its children are laid out.
   const scopeFrames = new Map<number, GuideFrame>()
   const scopeCrowds = new Map<number, { warning: ComposeWarning; placedIndexes: number[] }>()
-  const scopePanels = (node: CompositionNode): PanelNode[] => node.children.flatMap(raw => {
-    const c = toNode(raw)
-    return c.kind === 'panel' ? [c] : c.kind === 'composition' && effectiveGuides('collect', c.layout.guides) === 'collect' ? scopePanels(c) : []
-  })
+  /** A collect scope's plots: only those its designs give an area (M2 review L3), through nested collecting groups. */
+  const scopePanels = (node: CompositionNode): PanelNode[] => {
+    const areas = placeChildren(node.layout, node.children.length).areas
+    return node.children.flatMap((raw, i) => {
+      const c = toNode(raw)
+      if (areas[i] === undefined) return []
+      return c.kind === 'panel' ? [c] : c.kind === 'composition' && effectiveGuides('collect', c.layout.guides) === 'collect' ? scopePanels(c) : []
+    })
+  }
   /** A collect scope's guides: its distinct bars, the widest axis labels of its panels, and its pooled legend. */
   const scopeGuides = new Map<CompositionNode, { distinct: Record<string, unknown>[]; room: { right: number; bottom: number }; legend: LegendPlan | undefined }>()
   const scopeGuidesOf = (node: CompositionNode) => {
@@ -396,33 +402,6 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     remapped[i] = remapPanel(p.node.figure, p.rect, alloc, ids[i] as string, p.frame, (index, trace) => finalVisible(p.node.id, index, trace))
   }
 
-  // Collected bars: per scope, in creation order, the first drawn bar of each identity stands in the scope strip;
-  // the others are hidden. A bar whose identity cannot be established is unique and always stands.
-  const scopeEntries = new Map<number, Array<{ i: number; index: number; host: BarHost; bar: Record<string, unknown>; identity: string | undefined }>>()
-  for (const i of order) {
-    const p = placed[i]!
-    if (p.mode !== 'collect' || p.scope === undefined) continue
-    const list = scopeEntries.get(p.scope) ?? []
-    for (const e of barsOf(p.node)) list.push({ i, index: e.index, host: e.host, bar: e.bar, identity: barIdentity(e.trace, e.host) })
-    scopeEntries.set(p.scope, list)
-  }
-  const patchHost = (e: { i: number; index: number; host: BarHost }, patch: Record<string, unknown>) => {
-    const list = remapped[e.i]!.traces, trace = list[e.index]!
-    const container = e.host === '' ? undefined : trace[e.host]
-    list[e.index] = e.host === '' ? { ...trace, ...patch } : { ...trace, [e.host]: { ...(typeof container === 'object' && container !== null ? container : {}), ...patch } }
-  }
-  for (const [scope, entries] of scopeEntries) {
-    const frame = scopeFrames.get(scope)
-    if (frame === undefined) continue
-    const seen = new Set<string>(), standing: typeof entries = []
-    for (const e of entries) {
-      if (e.identity !== undefined && seen.has(e.identity)) { patchHost(e, { showscale: false }); continue }
-      if (e.identity !== undefined) seen.add(e.identity)
-      standing.push(e)
-    }
-    const bars = placeColourBars(standing.map(e => e.bar), frame)
-    standing.forEach((e, k) => patchHost(e, { colorbar: bars[k] }))
-  }
   for (const i of order) warnings.push(...remapped[i]!.warnings)
 
   // Legends (guides plan, M2 Task 9). A plot outside every collect scope owns a legend when Plotly would show one
@@ -478,7 +457,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     options.onModeConflict ?? 'refuse',
   )
   warnings.push(...merged.warnings)
-  const traces = collectLegends(order.map(i => ({ traces: remapped[i]!.traces, mode: placed[i]!.mode, scope: placed[i]!.scope })))
+  const pooledScope = (scope: number | undefined) => scope === undefined || pools(scopeLegends.get(scope)?.plan.style ?? {})
+  const traces = collectLegends(order.map(i => ({ traces: remapped[i]!.traces, mode: placed[i]!.mode, scope: placed[i]!.scope, pool: pooledScope(placed[i]!.scope) })))
   // Plotly lists a pie label once across every legend of one legend group, so each legend's pies get a group of
   // their own (measured on both bundles); a source's own group is already per panel. Slice clicks stay figure-wide.
   order.forEach((i, rank) => {
@@ -488,6 +468,53 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
       if (PIE_LIKE.has(t.type ?? 'scatter') && groupId(t.legendgroup) === undefined) list[k] = { ...t, legendgroup: `js-patchwork:legend:${id}` }
     })
   })
+
+  // Collected bars (M1; M2 review F4), on the routed and collected traces: per scope, in creation order, a drawn bar
+  // stands in the scope strip unless an earlier standing bar draws the same guide and stays drawn whenever this
+  // one's trace is drawn. That holds when no legend click can hide the earlier bar's trace, or when the clicks that
+  // hide it hide this one too (one legend group, toggled as a group). Otherwise a click could leave this trace
+  // drawn with no bar, in the editor and in a figure drawn with Plotly alone. A bar whose identity cannot be
+  // established is unique and always stands.
+  const rankOf = new Map(order.map((i, rank) => [i, rank] as const))
+  const composed = (e: { i: number; index: number }) => traces[rankOf.get(e.i)!]![e.index]!
+  /** Legend groups holding an item a click can hide (an entry of its own, a trace's or a listed shape's). */
+  const clickableGroups = new Set<string>()
+  if (legends.length > 0) {
+    order.forEach((i, rank) => {
+      for (const t of traces[rank]!) { const g = groupId(t.legendgroup); if (g !== undefined && listsEntry(t)) clickableGroups.add(g) }
+      for (const s of remapped[i]!.shapes) {
+        const g = groupId(namespaceLegendGroup(s, rank).legendgroup)
+        if (g !== undefined && s.showlegend === true && s.visible !== false) clickableGroups.add(g)
+      }
+    })
+  }
+  const hideable = (t: Trace) => legends.length > 0 && (listsEntry(t) || clickableGroups.has(groupId(t.legendgroup) ?? ''))
+  const staysWith = (earlier: Trace, later: Trace, style: Layout) =>
+    !hideable(earlier) || (groupId(earlier.legendgroup) !== undefined && groupId(earlier.legendgroup) === groupId(later.legendgroup) && pools(style))
+  const scopeEntries = new Map<number, Array<{ i: number; index: number; host: BarHost; bar: Record<string, unknown>; identity: string | undefined }>>()
+  for (const i of order) {
+    const p = placed[i]!
+    if (p.mode !== 'collect' || p.scope === undefined) continue
+    const list = scopeEntries.get(p.scope) ?? []
+    for (const e of barsOf(p.node)) list.push({ i, index: e.index, host: e.host, bar: e.bar, identity: barIdentity(e.trace, e.host) })
+    scopeEntries.set(p.scope, list)
+  }
+  const patchHost = (e: { i: number; index: number; host: BarHost }, patch: Record<string, unknown>) => {
+    const list = traces[rankOf.get(e.i)!]!, trace = list[e.index]!
+    const container = e.host === '' ? undefined : trace[e.host]
+    list[e.index] = e.host === '' ? { ...trace, ...patch } : { ...trace, [e.host]: { ...(typeof container === 'object' && container !== null ? container : {}), ...patch } }
+  }
+  for (const [scope, entries] of scopeEntries) {
+    const frame = scopeFrames.get(scope)
+    if (frame === undefined) continue
+    const style = scopeLegends.get(scope)?.plan.style ?? {}, standing: typeof entries = []
+    for (const e of entries) {
+      const merged = e.identity !== undefined && standing.some(s => s.identity === e.identity && staysWith(composed(s), composed(e), style))
+      if (merged) patchHost(e, { showscale: false }); else standing.push(e)
+    }
+    const bars = placeColourBars(standing.map(e => e.bar), frame)
+    standing.forEach((e, k) => patchHost(e, { colorbar: bars[k] }))
+  }
 
   // Decorations: each panel's own, then panel titles, tags, subtitle and caption.
   const tags = assignTags(top, top.annotation)
@@ -589,6 +616,11 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
 }
 
 const isObj = (v: unknown): v is Layout => typeof v === 'object' && v !== null && !Array.isArray(v)
+/**
+ * Whether a scope's legend pools identical entries into one: not when it toggles items one by one
+ * (`groupclick: 'toggleitem'`), where one pooled entry would hide only its first plot's trace (M2 review F3).
+ */
+const pools = (style: Layout) => style.groupclick !== 'toggleitem'
 /** A source legend's keys that compose decides itself: its place, and `visible`. */
 const LEGEND_PLACE_KEYS = ['x', 'y', 'xref', 'yref', 'xanchor', 'yanchor', 'visible']
 /** A legend style's title text, whether written as `{ text }` or as a string. */

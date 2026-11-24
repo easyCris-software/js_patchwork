@@ -55,4 +55,14 @@ export const TRUTH_TABLE: ReadonlyArray<{ name: string; trace: Trace; hosts: Bar
   { name: 'parcats line showscale:true', trace: { type: 'parcats', dimensions: [{ values: ['a', 'b', 'a', 'b'] }, { values: ['c', 'd', 'd', 'c'] }], line: { color: n, showscale: true } }, hosts: ['line'] },
   { name: 'box', trace: { type: 'box', y: n }, hosts: [] },
   { name: 'pie', trace: { type: 'pie', values: n }, hosts: [] },
+  // A trace with no data is dropped by Plotly and draws no bar (M2 review L2, measured on both bundles).
+  { name: 'heatmap z:[]', trace: { type: 'heatmap', z: [] }, hosts: [] },
+  { name: 'heatmap z:[[]]', trace: { type: 'heatmap', z: [[]] }, hosts: [] },
+  { name: 'heatmap all nulls', trace: { type: 'heatmap', z: [[null], [null]] }, hosts: [] },
+  { name: 'heatmap one number among nulls', trace: { type: 'heatmap', z: [[null, 1]] }, hosts: [''] },
+  { name: 'heatmap 1-D z with x and y', trace: { type: 'heatmap', z: [1, 2], x: [1, 2], y: [1, 1] }, hosts: [''] },
+  { name: 'heatmap 1-D z without y', trace: { type: 'heatmap', z: [1, 2], x: [1, 2] }, hosts: [] },
+  { name: 'contour z:[]', trace: { type: 'contour', z: [] }, hosts: [] },
+  { name: 'histogram2d without y', trace: { type: 'histogram2d', x: n }, hosts: [] },
+  { name: 'scatter markers + colorbar{}, no points', trace: { type: 'scatter', mode: 'markers', x: [], y: [], marker: { color: [], colorbar: {} } }, hosts: [] },
 ]

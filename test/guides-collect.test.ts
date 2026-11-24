@@ -5,8 +5,10 @@ import { compose, composeRecipe, parseRecipe, plot, row, wrap, type ComposeMeta,
 import { ownerKey } from '../src/recipe/sources'
 
 type Obj = Record<string, unknown>
+// Unlisted, as ggplotly writes colour-mapped traces: a bar a legend click could hide on its own is never shared
+// (M2 review F4; test/guides-review pins the listed case).
 const scatterBar = (marker: Obj, extra: Obj = {}): Figure => ({
-  data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: [1, 2, 3], ...extra, marker: { color: [10, 20, 30], showscale: true, colorbar: { title: { text: 'mpg' } }, ...marker } }],
+  data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: [1, 2, 3], showlegend: false, ...extra, marker: { color: [10, 20, 30], showscale: true, colorbar: { title: { text: 'mpg' } }, ...marker } }],
 })
 const meta = (r: ComposeResult) => (r.layout.meta as { compose: ComposeMeta }).compose
 /** Each drawn bar of a composed figure: the trace index, its panel and its bar. */

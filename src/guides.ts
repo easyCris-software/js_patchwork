@@ -1,3 +1,4 @@
+import { dropsForNoData, pieLength } from './data'
 import { groupId, legendKey } from './legend'
 import type { Rect, Trace } from './types'
 
@@ -40,7 +41,7 @@ const containerDraws = (container: unknown) => isObj(container) && (container.sh
  * visibility (after a recipe's legend clicks); a hidden or legend-only trace draws no bar.
  */
 export function visibleColourBars(trace: Trace, visible: unknown = trace.visible): BarHost[] {
-  if (visible === false || visible === 'legendonly') return []
+  if (visible === false || visible === 'legendonly' || dropsForNoData(trace)) return []
   const type = typeof trace.type === 'string' ? trace.type : 'scatter'
   const hosts: BarHost[] = []
   if (ON_BY_DEFAULT.has(type)) {
@@ -117,6 +118,18 @@ export function placeColourBars(bars: readonly Obj[], frame: GuideFrame): Obj[] 
 const LISTED = new Set(['scatter', 'scattergl', 'bar', 'histogram', 'box', 'violin', 'funnel', 'waterfall', 'candlestick', 'ohlc', 'pie', 'funnelarea'])
 /** Types Plotly lists only when the trace says `showlegend: true`; otherwise they do not count. */
 const LISTED_WHEN_ASKED = new Set(['heatmap', 'contour', 'histogram2d', 'histogram2dcontour'])
+/** Whether Plotly lists a trace of this type, given its `showlegend`. */
+const typeLists = (type: string, showlegend: unknown) => (LISTED.has(type) ? showlegend !== false : LISTED_WHEN_ASKED.has(type) && showlegend === true)
+
+/**
+ * Whether a trace has an entry of its own in the legend it is routed to, when that legend is drawn: its type
+ * lists it, it is not `visible: false`, and Plotly does not drop it for lack of data.
+ */
+export function listsEntry(trace: Trace): boolean {
+  if (trace.visible === false || dropsForNoData(trace)) return false
+  return typeLists(typeof trace.type === 'string' ? trace.type : 'scatter', trace.showlegend)
+}
+
 /** Pie-like types: a shown one counts twice, and its legend lists its slice labels. */
 export const PIE_LIKE: ReadonlySet<string> = new Set(['pie', 'funnelarea'])
 
@@ -132,6 +145,18 @@ export interface LegendEntries {
   keys: Array<string | null>
   /** Per text, the source's legend group, or null. */
   groups: Array<string | null>
+  /** Per text, its legend group title (`legendgrouptitle` with text), or null. */
+  titles: Array<GroupTitle | null>
+}
+
+/** A legend group's heading: its text, and its own font size when it sets one. */
+export interface GroupTitle { text: string; size?: number }
+/** An item's `legendgrouptitle`, when it has text. */
+const groupTitleOf = (item: Obj): GroupTitle | null => {
+  const heading = item.legendgrouptitle
+  if (!isObj(heading) || typeof heading.text !== 'string' || heading.text === '') return null
+  const size = isObj(heading.font) ? heading.font.size : undefined
+  return typeof size === 'number' && Number.isFinite(size) ? { text: heading.text, size } : { text: heading.text }
 }
 
 /**
@@ -142,12 +167,12 @@ export interface LegendEntries {
  * (a recipe's legend clicks); `legendonly` counts.
  */
 export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, visible?: (index: number, trace: Trace) => unknown): LegendEntries {
-  const texts: string[] = [], keys: Array<string | null> = [], groups: Array<string | null> = []
+  const texts: string[] = [], keys: Array<string | null> = [], groups: Array<string | null> = [], titles: Array<GroupTitle | null> = []
   let counted = 0, listed = false
   figure.data.forEach((trace, index) => {
-    if ((visible ? visible(index, trace) : trace.visible) === false) return
+    if ((visible ? visible(index, trace) : trace.visible) === false || dropsForNoData(trace)) return
     const type = typeof trace.type === 'string' ? trace.type : 'scatter'
-    const shown = LISTED.has(type) ? trace.showlegend !== false : LISTED_WHEN_ASKED.has(type) && trace.showlegend === true
+    const shown = typeLists(type, trace.showlegend)
     if (LISTED.has(type) || shown) counted++
     if (!shown) return
     listed = true
@@ -156,10 +181,11 @@ export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, 
       texts.push(typeof trace.name === 'string' || typeof trace.name === 'number' ? String(trace.name) : `trace ${index}`)
       keys.push(legendKey(trace))
       groups.push(groupId(trace.legendgroup) ?? null)
+      titles.push(groupTitleOf(trace))
       return
     }
-    const labels = Array.isArray(trace.labels) ? trace.labels : Array.isArray(trace.values) ? trace.values.map((_, k) => k) : []
-    for (const label of new Set(labels.map(String))) { texts.push(label); keys.push(`pie:${label}`); groups.push(groupId(trace.legendgroup) ?? null) }
+    const labels = (Array.isArray(trace.labels) ? trace.labels : Array.isArray(trace.values) ? trace.values.map((_, k) => k) : []).slice(0, pieLength(trace))
+    for (const label of new Set(labels.map(String))) { texts.push(label); keys.push(`pie:${label}`); groups.push(groupId(trace.legendgroup) ?? null); titles.push(groupTitleOf(trace)) }
   })
   const shapes = Array.isArray(figure.layout?.shapes) ? figure.layout.shapes : []
   for (const shape of shapes) {
@@ -169,8 +195,9 @@ export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, 
     texts.push(typeof shape.name === 'string' ? shape.name : 'shape')
     keys.push(null)
     groups.push(groupId(shape.legendgroup) ?? null)
+    titles.push(groupTitleOf(shape))
   }
-  return { texts, counted, listed, keys, groups }
+  return { texts, counted, listed, keys, groups, titles }
 }
 
 /**
@@ -199,8 +226,17 @@ export const LEGEND_GAP = 10
  * has one, Plotly draws the legend grouped (M2 gate, measured on both bundles): every group, and every entry
  * without one, is a block; a vertical legend adds `tracegroupgap` (10 px by default) between blocks, and a
  * horizontal one lays the blocks side by side, each block's entries stacked.
+ *
+ * `titles` (aligned with `texts`) gives each entry's legend group title, or null (M2 review L1, measured on both
+ * bundles). A block with a title on any member, or an entry with one outside any group, gets a heading row of
+ * `max(16, 1.3 × size) + 3` px, `18 + 0.6 × size × its length` wide, at the title's own size, else
+ * `style.grouptitlefont.size`, else Plotly's `round(1.1 × font)`. A vertical legend stacks the headings; a
+ * horizontal one puts each block's heading above its entries, or a lone entry's heading beside it as an item of
+ * its own. Plotly rounds the box up, and so does this estimate when it holds headings.
  */
-export function legendSize(texts: readonly string[], style: Obj, maxWidth: number, groups: ReadonlyArray<string | null> = []): { width: number; height: number } {
+export function legendSize(
+  texts: readonly string[], style: Obj, maxWidth: number, groups: ReadonlyArray<string | null> = [], titles: ReadonlyArray<GroupTitle | null> = [],
+): { width: number; height: number } {
   const font = fontSize(style.font, 12)
   const title = isObj(style.title) ? style.title : typeof style.title === 'string' ? { text: style.title } : {}
   const titleText = typeof title.text === 'string' ? title.text : ''
@@ -209,38 +245,51 @@ export function legendSize(texts: readonly string[], style: Obj, maxWidth: numbe
   const titleWidth = titleText === '' ? 0 : 12 + 0.6 * titleSize * titleText.length
   const entry = (text: string) => 46 + 0.6 * font * text.length
   const titleRow = titleText === '' ? 0 : Math.max(19, 1.5 * titleSize)
+  const headingSize = (heading: GroupTitle) => heading.size ?? fontSize(style.grouptitlefont, Math.round(1.1 * font))
+  const headingRow = (heading: GroupTitle | null | undefined) => (heading ? Math.max(16, 1.3 * headingSize(heading)) + 3 : 0)
+  const headingWidth = (heading: GroupTitle | null | undefined) => (heading ? 18 + 0.6 * headingSize(heading) * heading.text.length : 0)
+  const headed = titles.some(t => t)
+  const done = (box: { width: number; height: number }) => (headed ? { width: box.width, height: Math.ceil(box.height - 1e-9) } : box)
   if (groups.some(g => g !== null && g !== undefined)) {
-    const blocks: string[][] = [], byGroup = new Map<string, string[]>()
+    const blocks: Array<{ texts: string[]; title: GroupTitle | null }> = [], byGroup = new Map<string, { texts: string[]; title: GroupTitle | null }>()
     texts.forEach((text, k) => {
-      const group = groups[k]
-      if (group === null || group === undefined) { blocks.push([text]); return }
+      const group = groups[k], heading = titles[k] ?? null
+      if (group === null || group === undefined) { blocks.push({ texts: [text], title: heading }); return }
       const block = byGroup.get(group)
-      if (block) block.push(text); else { const fresh = [text]; byGroup.set(group, fresh); blocks.push(fresh) }
+      if (block) { block.texts.push(text); block.title ??= heading } else { const fresh = { texts: [text], title: heading }; byGroup.set(group, fresh); blocks.push(fresh) }
     })
+    const blockWidth = (block: { texts: string[]; title: GroupTitle | null }) => Math.max(headingWidth(block.title), ...block.texts.map(entry))
     if (style.orientation !== 'h') {
       const gap = finite(style.tracegroupgap, 10)
-      const widest = texts.reduce((most, text) => Math.max(most, entry(text)), 46)
-      return { width: Math.max(widest, titleWidth), height: 10 + texts.length * row + gap * (blocks.length - 1) + titleRow }
+      const widest = blocks.reduce((most, block) => Math.max(most, blockWidth(block)), 46)
+      const headings = blocks.reduce((sum, block) => sum + headingRow(block.title), 0)
+      return done({ width: Math.max(widest, titleWidth), height: 10 + texts.length * row + gap * (blocks.length - 1) + titleRow + headings })
     }
-    let height = 0, lineWidth = titleWidth, lineRows = 0, widest = 0
+    let height = 0, lineWidth = titleWidth, lineHeight = 0, widest = 0
     for (const block of blocks) {
-      const w = block.reduce((most, text) => Math.max(most, entry(text)), 0)
-      if (lineWidth > 0 && lineWidth + w > maxWidth) { widest = Math.max(widest, lineWidth); height += lineRows * row; lineWidth = 0; lineRows = 0 }
-      lineWidth += w; lineRows = Math.max(lineRows, block.length)
+      const w = blockWidth(block), h = headingRow(block.title) + block.texts.length * row
+      if (lineWidth > 0 && lineWidth + w > maxWidth) { widest = Math.max(widest, lineWidth); height += lineHeight; lineWidth = 0; lineHeight = 0 }
+      lineWidth += w; lineHeight = Math.max(lineHeight, h)
     }
-    return { width: Math.max(widest, lineWidth), height: 10 + height + Math.max(lineRows * row, titleRow) }
+    return done({ width: Math.max(widest, lineWidth), height: 10 + height + Math.max(lineHeight, titleRow) })
   }
   if (style.orientation === 'h') {
-    let rows = 1, line = titleWidth, widest = 0
-    for (const text of texts) {
-      const w = entry(text)
-      if (line > 0 && line + w > maxWidth) { widest = Math.max(widest, line); rows++; line = 0 }
-      line += w
+    const base = Math.max(row, titleText === '' ? 0 : Math.max(19, 1.5 * titleSize))
+    let height = 0, line = titleWidth, lineHeight = base, widest = 0
+    const place = (w: number, h: number) => {
+      if (line > 0 && line + w > maxWidth) { widest = Math.max(widest, line); height += lineHeight; line = 0; lineHeight = base }
+      line += w; lineHeight = Math.max(lineHeight, h)
     }
-    return { width: Math.max(widest, line), height: 10 + rows * Math.max(row, titleText === '' ? 0 : Math.max(19, 1.5 * titleSize)) }
+    texts.forEach((text, k) => {
+      const heading = titles[k]
+      if (heading) place(headingWidth(heading), headingRow(heading))
+      place(entry(text), row)
+    })
+    return done({ width: Math.max(widest, line), height: 10 + height + lineHeight })
   }
-  const widest = texts.reduce((most, text) => Math.max(most, entry(text)), 46)
-  return { width: Math.max(widest, titleWidth), height: 10 + texts.length * row + (titleText === '' ? 0 : Math.max(19, 1.5 * titleSize)) }
+  const widest = texts.reduce((most, text, k) => Math.max(most, entry(text), headingWidth(titles[k])), 46)
+  const headings = titles.reduce((sum, heading) => sum + headingRow(heading), 0)
+  return done({ width: Math.max(widest, titleWidth), height: 10 + texts.length * row + titleRow + headings })
 }
 
 /**
@@ -312,7 +361,10 @@ function drawing(trace: Trace, host: BarHost): unknown {
  * What a bar draws, as a comparable key, or undefined when that cannot be established (then the bar is unique
  * and never merged). Two bars collect only when they would draw the same guide, in the spirit of patchwork's
  * `all.equal` on guide grobs: orientation, size, the effective colour scale (with `reversescale`), the range
- * (explicit `cmin`/`cmax` or `zmin`/`zmax`, else the data's), the tick specification and the title.
+ * (explicit `cmin`/`cmax` or `zmin`/`zmax`, else the data's), the tick specification and the title. Every other
+ * setting of the bar except its place (`labelalias`, `tickformatstops`, any key added later) must match too,
+ * whatever its key order (M2 review F2). A histogram2d's automatic range comes from its bins, not its data, so it
+ * is never established (M2 review F1).
  */
 export function barIdentity(trace: Trace, host: BarHost): string | undefined {
   const container = host === '' ? trace : trace[host]
@@ -323,17 +375,29 @@ export function barIdentity(trace: Trace, host: BarHost): string | undefined {
   if (typeof container[min] === 'number' && typeof container[max] === 'number' && container[auto] !== true) {
     range = [container[min], container[max]]
   } else {
+    if (host === '' && BINNED.has(typeof trace.type === 'string' ? trace.type : 'scatter')) return undefined
     const data = extent(host === '' ? trace.z : container.color ?? container.colors)
     if (data === undefined) return undefined
     range = [data[0], data[1], container[mid] ?? null]
   }
   const type = typeof trace.type === 'string' ? trace.type : 'scatter'
   const title = isObj(bar.title) ? bar.title : {}
-  return JSON.stringify([
+  const rest = Object.keys(bar).filter(k => !IDENTITY_KEYS.has(k)).sort().map(k => [k, bar[k]])
+  return stableJson([
     drawing(trace, host), bar.orientation ?? 'v', bar.len ?? 1, bar.lenmode ?? 'fraction', bar.thickness ?? 30, bar.thicknessmode ?? 'pixels',
     container.colorscale ?? `default:${type}:${host}`, container.reversescale === true, container.autocolorscale ?? null, range,
-    TICK_KEYS.map(k => bar[k] ?? null), STYLE_KEYS.map(k => bar[k] ?? null), title.text ?? null, title.font ?? null, title.side ?? null,
+    TICK_KEYS.map(k => bar[k] ?? null), STYLE_KEYS.map(k => bar[k] ?? null), title.text ?? null, title.font ?? null, title.side ?? null, rest,
   ])
+}
+
+/** Types whose colour range is computed from their bins. */
+const BINNED = new Set(['histogram2d', 'histogram2dcontour'])
+/** A bar's keys its identity reads above, and its place, which compose sets. */
+const IDENTITY_KEYS = new Set(['orientation', 'len', 'lenmode', 'thickness', 'thicknessmode', ...TICK_KEYS, ...STYLE_KEYS, 'title', 'x', 'y', 'xref', 'yref', 'xanchor', 'yanchor'])
+/** JSON with every object's keys sorted, so two settings that differ only in key order compare equal. */
+function stableJson(value: unknown): string {
+  const sorted = (v: unknown): unknown => (Array.isArray(v) ? v.map(sorted) : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v)
+  return JSON.stringify(sorted(value))
 }
 
 const fontSize = (font: unknown, fallback: number) => finite(isObj(font) ? font.size : undefined, fallback)

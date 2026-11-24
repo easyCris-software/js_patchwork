@@ -1,3 +1,4 @@
+import { dropsForNoData } from './data'
 import type { GuidesMode, Trace } from './types'
 
 const COLLECTED_PREFIX = 'js-patchwork:collected:'
@@ -33,7 +34,7 @@ const isScalarColour = (value: unknown) => typeof value === 'string' && value !=
  * trace's legend entry cannot be safely shared (spec §8's conservative subset).
  */
 export function legendKey(trace: Trace): string | null {
-  if (trace.showlegend === false || (trace.visible !== undefined && trace.visible !== true)) return null
+  if (trace.showlegend === false || (trace.visible !== undefined && trace.visible !== true) || dropsForNoData(trace)) return null
   if (trace.legendgroup !== undefined || typeof trace.name !== 'string' || trace.name === '') return null
   if (trace.opacity !== undefined) return null
   const marker = isObj(trace.marker) ? trace.marker : {}
@@ -72,10 +73,11 @@ export function legendKey(trace: Trace): string | null {
 /**
  * Per panel, its traces with existing legend groups namespaced to the panel
  * and, within each collecting scope, duplicate entries hidden and linked to
- * the first visible one. Untouched traces keep their original objects.
+ * the first visible one. A panel with `pool: false` keeps its entries apart.
+ * Untouched traces keep their original objects.
  */
 export function collectLegends(
-  panels: ReadonlyArray<{ traces: Trace[]; mode: GuidesMode; scope?: number }>,
+  panels: ReadonlyArray<{ traces: Trace[]; mode: GuidesMode; scope?: number; pool?: boolean }>,
 ): Trace[][] {
   const out = panels.map((panel, index) =>
     panel.traces.map(trace => namespaceLegendGroup(trace, index)),
@@ -83,7 +85,7 @@ export function collectLegends(
   const firstByKey = new Map<string, { panel: number; trace: number; group: string }>()
   let sets = 0
   panels.forEach((panel, p) => {
-    if (panel.mode !== 'collect') return
+    if (panel.mode !== 'collect' || panel.pool === false) return
     panel.traces.forEach((trace, t) => {
       const key = legendKey(trace)
       if (key === null) return
