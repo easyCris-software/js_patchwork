@@ -14,9 +14,17 @@ it("M3 fix: never reports Plotly's placeholder as an axis title", () => {
   expect(liveRange(gd({}, { xaxis: { range: [2, 7] } }), 'xaxis')).toEqual([2, 7])
 })
 
-it('M5 fix: measures a drawn annotation as fractions of the plotting area', () => {
-  const drawn = gd({ _size: { l: 60, t: 40, w: 800, h: 500 }, annotations: [{ _xsize: 80, _ysize: 20 }, {}] })
+it('M5 gate fix: measures a drawn annotation from its box on the page, reading only _size from _fullLayout', () => {
+  const boxes: Record<string, { width: number; height: number }> = { '0': { width: 80, height: 20 } }
+  const drawn = {
+    // Private per-annotation fields are deliberately wrong: the size must come from the drawn box.
+    _fullLayout: { _size: { l: 60, t: 40, w: 800, h: 500 }, annotations: [{ _xsize: 999, _ysize: 999 }] },
+    querySelector(selector: string) {
+      const index = /^\.infolayer \.annotation\[data-index="(\d+)"\] \.annotation-text-g$/.exec(selector)?.[1]
+      const box = index === undefined ? undefined : boxes[index]
+      return box ? { getBoundingClientRect: () => box } : null
+    },
+  } as unknown as HTMLElement
   expect(liveAnnotationSize(drawn, 0)).toEqual({ width: 0.1, height: 0.04 })
   expect(liveAnnotationSize(drawn, 1)).toBeUndefined()
-  expect(liveAnnotationSize(drawn, 5)).toBeUndefined()
 })
