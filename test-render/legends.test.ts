@@ -2,7 +2,7 @@
 // 2026-11-24 at 960 x 640 px) before the code that has to meet it.
 import { describe, expect, it } from 'vitest'
 import { guideContainers } from '../bench/compare'
-import { legendEntries, showsLegend } from '../src/guides'
+import { legendEntries, legendSize, showsLegend } from '../src/guides'
 import { LEGEND_TABLE } from '../test/legends.cases'
 import { column, compose, row, wrap, type ComposeResult } from '../src/index'
 import { heat, p1, pA, pB, pC, pLB, pLong } from './legend-figures'
@@ -18,16 +18,18 @@ type Measured = {
   marginR: number
 }
 
-/** Draws a composed figure at 960 x 640 and measures, in px (y down), each panel, each legend and each colour bar's fill. */
-async function measure(page: import('playwright-core').Page, figure: ComposeResult): Promise<Measured> {
-  return page.evaluate(async f => {
+/** Draws a composed figure (at 960 x 640 by default) and measures, in px (y down), each panel, each legend and each colour bar's fill. */
+async function measure(page: import('playwright-core').Page, figure: ComposeResult, size = { width: 960, height: 640 }): Promise<Measured> {
+  return page.evaluate(async ([f, at]) => {
     const gd = document.getElementById('chart') as any
-    gd.style.width = '960px'; gd.style.height = '640px'
-    await (window as any).Plotly.newPlot(gd, f.data, { ...f.layout, width: 960, height: 640 })
+    gd.style.width = `${at.width}px`; gd.style.height = `${at.height}px`
+    await (window as any).Plotly.newPlot(gd, f.data, { ...f.layout, width: at.width, height: at.height })
     const fl = gd._fullLayout, size = fl._size, svg = gd.querySelector('.main-svg').getBoundingClientRect()
     const box = (el: Element) => { const r = el.getBoundingClientRect(); return { x0: r.left - svg.left, x1: r.right - svg.left, y0: r.top - svg.top, y1: r.bottom - svg.top } }
     const px = (c: Box) => ({ x0: size.l + c.x0 * size.w, x1: size.l + c.x1 * size.w, y0: size.t + (1 - c.y1) * size.h, y1: size.t + (1 - c.y0) * size.h })
     const panels = (f.layout.meta as any).compose.panels.map((p: any) => {
+      // A domain-only panel (a pie) has no axes: its plotting area is its rect.
+      if (p.axes.x.length === 0) { const plot = px(p.rect); return { id: p.id, plot, cell: px(p.cell), xLabelsBottom: plot.y1 } }
       const xa = fl[p.axes.x[0].replace(/^x/, 'xaxis')], ya = fl[p.axes.y[0].replace(/^y/, 'yaxis')]
       const labels = Array.from(gd.querySelectorAll(`.xaxislayer-above .${xa._id}tick text, .infolayer .g-${xa._id}title`)).map(t => box(t as Element))
       return {
@@ -41,7 +43,7 @@ async function measure(page: import('playwright-core').Page, figure: ComposeResu
       .map(({ g, id }) => ({ id, box: box(g.querySelector('.bg') ?? g), entries: Array.from(g.querySelectorAll(`.traces text.${id}text`)).map(t => t.textContent ?? '') }))
     const fills = Array.from(gd.querySelectorAll('.infolayer g.colorbar')).map(g => box((g as Element).querySelector('.cbfills') ?? (g as Element)))
     return { panels, legends, fills, marginR: size.r }
-  }, figure as any) as Promise<Measured>
+  }, [figure as any, size] as const) as Promise<Measured>
 }
 
 const width = (b: Box) => b.x1 - b.x0, height = (b: Box) => b.y1 - b.y0
@@ -207,5 +209,56 @@ describe.each(['plotly2', 'plotly4'])('legend decisions with %s', bundle => {
     await page.waitForFunction(() => (document.getElementById('chart') as any)._fullData.some((t: any) => t.visible === 'legendonly'), undefined, { timeout: 5000 })
     const visible = await page.evaluate(() => (document.getElementById('chart') as any)._fullData.map((t: any) => `${t.name}:${t.visible}`))
     expect(visible).toEqual(['a1:true', 'a2:true', 'lone:true', 'c1:true', 'c2:legendonly'])
+  }))
+})
+
+// ---- Task 10: the size estimate against Plotly's drawn boxes, resizing, export.
+
+describe.each(['plotly2', 'plotly4'])('legend room with %s', bundle => {
+  const open = (check: (page: import('playwright-core').Page) => Promise<void>) =>
+    openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, check)
+
+  it('holds the drawn legend in its estimate for ordinary labels', () => open(async page => {
+    const pie = { data: [{ type: 'pie', labels: ['Control group', 'Low dose', 'High dose'], values: [1, 2, 3] }] }
+    for (const [name, figure] of [['pA', pA()], ['pB', pB()], ['pLong', pLong()], ['pie', pie], ['pA at 16 px', pA({ font: { size: 16 } })]] as const) {
+      const composed = draw([figure])
+      const m = await measure(page, composed)
+      expect(m.legends, name).toHaveLength(1)
+      const drawn = m.legends[0]!.box
+      const estimate = legendSize(legendEntries(figure).texts, composed.layout.legend as Record<string, unknown>, 880)
+      expect(width(drawn), `${name} width`).toBeLessThanOrEqual(estimate.width + 1)
+      expect(height(drawn), `${name} height`).toBeLessThanOrEqual(estimate.height + 1)
+      expect(estimate.width, `${name} width is not wildly over`).toBeLessThan(1.5 * width(drawn))
+    }
+  }))
+
+  it('redraws legends beside their plots after a resize', () => open(async page => {
+    for (const size of [{ width: 700, height: 450 }, { width: 960, height: 640 }]) {
+      const m = await measure(page, compose(row(pA(), pB()), size), size)
+      const [a, b] = m.panels
+      const la = legendOf(m, 'vs 0'), lb = legendOf(m, 'gear 3')
+      expect(la.box.x0, `${size.width}`).toBeGreaterThanOrEqual(a!.plot.x1)
+      expect(la.box.x1, `${size.width}`).toBeLessThanOrEqual(b!.plot.x0)
+      expect(lb.box.x0, `${size.width}`).toBeGreaterThanOrEqual(b!.plot.x1)
+      expect(m.marginR, `${size.width}`).toBe(20)
+    }
+  }))
+
+  it('exports every legend to SVG', () => open(async page => {
+    const f = draw(row(pA(), pB()))
+    const exported = await page.evaluate(async f => {
+      const gd = document.getElementById('chart') as any
+      await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+      const url = await (window as any).Plotly.toImage(gd, { format: 'svg', width: 960, height: 640 })
+      const svg = new DOMParser().parseFromString(decodeURIComponent(url.slice(url.indexOf(',') + 1)), 'image/svg+xml')
+      return (Array.from(svg.querySelectorAll('.infolayer > g')) as Element[])
+        .map(g => (g.getAttribute('class') ?? '').split(' ')[0]!)
+        .filter(id => /^legend\d*$/.test(id))
+        .map(id => ({ id, entries: Array.from(svg.querySelectorAll(`.infolayer > g.${id} .traces text.${id}text`)).map(t => t.textContent) }))
+    }, f as any)
+    expect(exported).toEqual([
+      { id: 'legend', entries: ['vs 0', 'vs 1'] },
+      { id: 'legend2', entries: ['gear 3', 'gear 4', 'gear 5'] },
+    ])
   }))
 })

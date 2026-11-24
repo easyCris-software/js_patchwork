@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender } from '../serve'
-import { applyOp, command, dragZoom, recordWarnings, warnings, xRange } from './helpers'
+import { applyOp, command, dragZoom, plotBox, recordWarnings, warnings, xRange } from './helpers'
 
 /** Matches C's appearance to A without touching C's series colours. */
 export async function editorMatchAppearance(page: Page) {
@@ -20,7 +20,8 @@ export async function editorMatchAppearance(page: Page) {
 /** Evens widths after setTrackSizes([2,1,1]). */
 export async function editorEqualSizes(page: Page) {
   await applyOp(page, 'setTrackSizes', 'g1', { widths: [2, 1, 1] })
-  const widths = () => page.evaluate(() => ['p2', 'p3', 'p4'].map(id => document.querySelector(`.jsp-card[data-slot-id="${id}"]`)!.getBoundingClientRect().width))
+  // Equal widths evens the plotting areas, as patchwork's weights do; cards also hold the guide strips (M1, M2).
+  const widths = () => Promise.all(['p2', 'p3', 'p4'].map(async id => (await plotBox(page, id)).width))
   const uneven = await widths()
   expect(uneven[0]! - uneven[1]!).toBeGreaterThan(50)
   expect(await command(page, ['p2', 'p3', 'p4'], 'Equal widths')).toEqual({ ok: true, warnings: [] })

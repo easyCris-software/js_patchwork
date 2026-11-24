@@ -8,6 +8,13 @@ export type Check = (page: Page) => Promise<void>
 export const handle = (id: string) => `.jsp-card[data-slot-id="${id}"] .jsp-handle`
 export const rootIds = () => window.__editor.recipe.root.children.map((c: { id: string }) => c.id) as string[]
 export const cardBox = async (page: Page, id: string) => (await page.locator(`.jsp-card[data-slot-id="${id}"]`).boundingBox())!
+/** A panel's plotting area in page px, from its first axes. Since M1 a card also covers the panel's guide strip. */
+export const plotBox = (page: Page, id: string) => page.evaluate(id => {
+  const gd = document.querySelector('.jsp-plot') as any, fl = gd._fullLayout, g = gd.getBoundingClientRect()
+  const panel = gd.layout.meta.compose.panels.find((p: any) => p.id === id)
+  const xa = fl[`xaxis${panel.axes.x[0].slice(1)}`], ya = fl[`yaxis${panel.axes.y[0].slice(1)}`]
+  return { x: g.left + xa._offset, y: g.top + ya._offset, width: xa._length, height: ya._length }
+}, id)
 export const editorBox = async (page: Page) => (await page.locator('#editor').boundingBox())!
 export const recipeJson = (page: Page) => page.evaluate(() => JSON.stringify(__editor.recipe))
 

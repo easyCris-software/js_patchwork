@@ -72,8 +72,9 @@ describe.each(['plotly2', 'plotly4'])('M3 gate fixes with %s', bundle => {
       const out = Array.from(host.querySelectorAll('.jsp-card[data-slot-id^="p"]')).map(card => {
         const id = card.getAttribute('data-slot-id')!
         const panel = gd.layout.meta.compose.panels.find((p: any) => p.id === id), xa = gd._fullLayout[`xaxis${panel.axes.x[0].slice(1)}`]
-        const r = card.getBoundingClientRect(), g = gd.getBoundingClientRect()
-        return Math.abs(r.left - g.left - xa._offset) + Math.abs(r.width - xa._length) + Math.abs(r.top - g.top - (gd._fullLayout._size.t))
+        const r = card.getBoundingClientRect(), g = gd.getBoundingClientRect(), size = gd._fullLayout._size
+        // A card is its panel's cell: its plot and its guide strip (guides plan, M1 and M2).
+        return Math.abs(r.left - g.left - xa._offset) + Math.abs(r.width - (panel.cell.x1 - panel.cell.x0) * size.w) + Math.abs(r.top - g.top - size.t)
       })
       const width = editor.figure.layout.width
       editor.destroy(); host.remove()

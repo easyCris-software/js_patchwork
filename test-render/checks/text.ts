@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender, clickText, dragHandle } from '../serve'
-import { addTextAt, cardBox, editorBox, recordWarnings, textCentre, typeInto, warnings } from './helpers'
+import { addTextAt, cardBox, editorBox, plotBox, recordWarnings, textCentre, typeInto, warnings } from './helpers'
 
 /** Labels B's secondary axis by clicking its placeholder; the source stays unchanged. */
 export async function editorAxisTitle(page: Page) {
@@ -13,7 +13,8 @@ export async function editorAxisTitle(page: Page) {
 
 /** A click inside a plot in add-text mode adds a note to that panel, in panel-local coordinates; clicking it edits it. */
 export async function editorPanelNote(page: Page) {
-  const b = await cardBox(page, 'p3')
+  // Clicks at a point of the plotting area: since M2, p3's card also holds its legend strip.
+  const b = await plotBox(page, 'p3')
   await addTextAt(page, b.x + b.width * 0.5, b.y + b.height * 0.4)
   const notes = await page.evaluate(() => __api.findPanel(__editor.recipe, 'p3').notes)
   expect(notes).toHaveLength(1); expect(notes[0].text).toBe('Text')

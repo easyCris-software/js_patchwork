@@ -18,7 +18,9 @@ it('maps note text, note drags in panel-local coordinates, and an emptied note t
   const { recipe } = addNote(createRecipe(['a', 'b']), 'p3', { text: 'Text', x: 0.5, y: 0.5 }), ctx = context(recipe)
   const i = ownerIndex(ctx, { kind: 'panel-note', panel: 'p3', note: 'n4' }), rect = panelRect(ctx, 'p3')
   const moved = mapEvent(relayout({ [`annotations[${i}].x`]: rect.x0 + 0.25 * (rect.x1 - rect.x0), [`annotations[${i}].y`]: rect.y1 }), ctx)
-  expect(findPanel(moved.apply!(recipe), 'p3').notes![0]).toMatchObject({ x: 0.25, y: 1 })
+  // p3 has a legend strip (guides plan, M2), so its rect is not round and the round trip is exact to float precision.
+  const note = findPanel(moved.apply!(recipe), 'p3').notes![0]!
+  expect(note.x).toBeCloseTo(0.25, 12); expect(note.y).toBeCloseTo(1, 12)
   expect(findPanel(mapEvent(relayout({ [`annotations[${i}].text`]: '' }), ctx).apply!(recipe), 'p3').notes).toBeUndefined()
 })
 it('reverts layout-placed text moves and tag edits, warning on tags', () => {

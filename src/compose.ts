@@ -2,7 +2,8 @@ import { AxisAllocator } from './axes'
 import { ComposeError } from './errors'
 import { areaRects, FULL_RECT, resolveGap } from './geometry'
 import {
-  axisRoom, barIdentity, barOf, guideStrip, isSourcePositioned, legendEntries, normalizeBar, PIE_LIKE, placeColourBars, showsLegend, visibleColourBars,
+  axisRoom, barIdentity, barOf, guideStrip, isSourcePositioned, LEGEND_GAP, legendEntries, legendSize, normalizeBar, PIE_LIKE, placeColourBars, placeLegend,
+  showsLegend, visibleColourBars,
   type BarHost, type GuideFrame,
 } from './guides'
 import { collectLegends, effectiveGuides, groupId, namespaceLegendGroup } from './legend'
@@ -22,8 +23,13 @@ const TITLE_BAND = 30, SUBTITLE_BAND = 20, CAPTION_BAND = 30
 /** Plotly's default annotation font size, and the subtitle's lift above the plot area. */
 const DEFAULT_TITLE_SIZE = 12, SUBTITLE_SHIFT = 24
 
-/** A placed panel: its plotting area (`rect`), its cell (`rect` plus its strips) and the frame its bars use. */
-interface Placed { node: PanelNode; occurrence: number; rect: Rect; cell: Rect; frame: GuideFrame; mode: GuidesMode; scope: number | undefined }
+/**
+ * A placed panel: its plotting area (`rect`), its cell (`rect` plus its strips), the frame its bars use and, when it
+ * owns one, its legend's place.
+ */
+interface Placed { node: PanelNode; occurrence: number; rect: Rect; cell: Rect; frame: GuideFrame; legend?: Layout; mode: GuidesMode; scope: number | undefined }
+/** A legend to draw: its style, its estimated size in px, and whether it is horizontal (guides plan, M2). */
+interface LegendPlan { style: Layout; size: { width: number; height: number }; horizontal: boolean }
 /** A slot as the walk finds it; a panel slot's id is filled in once every panel id is known. */
 type PendingSlot = SlotMeta & { placed?: number }
 
@@ -72,27 +78,72 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const barsOf = (node: PanelNode) => node.figure.data.flatMap((trace, index) =>
     visibleColourBars(trace, finalVisible(node.id, index, trace)).map(host => ({ trace, index, host, bar: normalizeBar(barOf(trace, host) ?? {}) })))
     .filter(e => !isSourcePositioned(e.bar))
+
+  // Legends (guides plan, M2): a plot's own legend, or a collect scope's pooled one, with its style and size.
+  const visibleIn = (node: PanelNode) => (index: number, trace: Trace) => finalVisible(node.id, index, trace)
+  /** Whether a plot adds entries to its collect scope's legend: its source shows legends, and it lists something. */
+  const contributes = (node: PanelNode) => {
+    const layout = node.figure.layout ?? {}
+    return layout.showlegend !== false && !(isObj(layout.legend) && layout.legend.visible === false) && legendEntries(node.figure, visibleIn(node)).listed
+  }
   /**
-   * Strips in paper units for a set of bars: right for the vertical ones, bottom for the horizontal ones. Each
-   * strip first leaves `room` (px) for the panel's own axis labels on that side (`roomR`, `roomB`), then the bars.
+   * A legend's style is the first source legend among its plots (tree order), without its place (compose places
+   * it) or `visible` (on plotly.js 2.35.2 a hidden secondary legend hides every legend). A scope keeps a title only
+   * when its contributing plots agree on it.
    */
-  const stripsFor = (bars: Record<string, unknown>[], room = { right: 0, bottom: 0 }) => {
-    const v = bars.filter(b => b.orientation !== 'h'), h = bars.filter(b => b.orientation === 'h')
-    const roomR = v.length > 0 ? room.right / plotPx.width : 0, roomB = h.length > 0 ? room.bottom / plotPx.height : 0
-    return {
-      r: v.length > 0 ? guideStrip(v, 'v', plotPx) / plotPx.width + roomR : 0,
-      b: h.length > 0 ? guideStrip(h, 'h', plotPx) / plotPx.height + roomB : 0,
-      roomR, roomB,
+  const legendStyleOf = (nodes: readonly PanelNode[], scope: boolean): Layout => {
+    const base = nodes.map(n => n.figure.layout?.legend).find(isObj)
+    const style: Layout = {}
+    if (base !== undefined) for (const [k, v] of Object.entries(base)) if (!LEGEND_PLACE_KEYS.includes(k)) style[k] = v
+    if (scope && style.title !== undefined) {
+      const titles = nodes.filter(contributes).map(n => titleText(n.figure.layout?.legend))
+      if (!titles.every(t => t !== undefined && t === titles[0])) delete style.title
     }
+    return style
+  }
+  /** A legend's plan; its texts merge pie labels, and in a scope also collected entries, as they will draw. */
+  const legendPlan = (nodes: readonly PanelNode[], scope: boolean): LegendPlan => {
+    const style = legendStyleOf(nodes, scope), seen = new Set<string>(), texts: string[] = []
+    for (const node of scope ? nodes.filter(contributes) : nodes) {
+      const entries = legendEntries(node.figure, visibleIn(node))
+      entries.texts.forEach((text, k) => {
+        const key = entries.keys[k]
+        if (key != null && (scope || key.startsWith('pie:'))) { if (seen.has(key)) return; seen.add(key) }
+        texts.push(text)
+      })
+    }
+    return { style, size: legendSize(texts, style, plotPx.width), horizontal: style.orientation === 'h' }
+  }
+  const ownLegends = new Map<PanelNode, LegendPlan | null>()
+  /** A plot's own legend outside every collect scope: when Plotly would show one for it alone. */
+  const ownLegendOf = (node: PanelNode): LegendPlan | undefined => {
+    let plan = ownLegends.get(node)
+    if (plan === undefined) ownLegends.set(node, plan = showsLegend(node.figure, visibleIn(node)) ? legendPlan([node], false) : null)
+    return plan ?? undefined
+  }
+
+  /**
+   * Strips in paper units for a set of bars and a legend: right for the vertical ones, bottom for the horizontal
+   * ones. Each strip first leaves `room` (px) for the panel's own axis labels on that side (`roomR`, `roomB`). A
+   * vertical legend and vertical bars share the right strip, so it is as wide as the wider; a horizontal legend
+   * stands above horizontal bars in the bottom strip, so their heights add up.
+   */
+  const stripsFor = (bars: Record<string, unknown>[], room = { right: 0, bottom: 0 }, legend?: LegendPlan) => {
+    const v = bars.filter(b => b.orientation !== 'h'), h = bars.filter(b => b.orientation === 'h')
+    const right = Math.max(legend !== undefined && !legend.horizontal ? legend.size.width + 2 * LEGEND_GAP : 0, v.length > 0 ? guideStrip(v, 'v', plotPx) : 0)
+    const bottom = (legend?.horizontal === true ? legend.size.height + LEGEND_GAP * (h.length > 0 ? 2 : 1) : 0) + (h.length > 0 ? guideStrip(h, 'h', plotPx) : 0)
+    const roomR = right > 0 ? room.right / plotPx.width : 0, roomB = bottom > 0 ? room.bottom / plotPx.height : 0
+    return { r: right > 0 ? right / plotPx.width + roomR : 0, b: bottom > 0 ? bottom / plotPx.height + roomB : 0, roomR, roomB }
   }
   const strips = new Map<PanelNode, ReturnType<typeof stripsFor>>()
   const stripOf = (node: PanelNode) => {
     let s = strips.get(node)
-    if (s === undefined) strips.set(node, s = stripsFor(barsOf(node).map(e => e.bar), axisRoom(node.figure)))
+    if (s === undefined) strips.set(node, s = stripsFor(barsOf(node).map(e => e.bar), axisRoom(node.figure), ownLegendOf(node)))
     return s
   }
   const crowded: Array<{ warning: ComposeWarning; placedIndexes: number[] }> = []
-  const crowdedWarning = () => ({ code: 'guides-crowded' as const, message: 'Colour bars need more room than 35% of their composition; their strips were narrowed and may overlap.', panels: [] as string[] })
+  const crowdedWarning = () => ({ code: 'guides-crowded' as const, message: 'Legends and colour bars need more room than 35% of their composition; their strips were narrowed and may overlap.', panels: [] as string[] })
+  const tallWarning = () => ({ code: 'guides-crowded' as const, message: 'A legend needs more height than its plot leaves it; it is anchored at the plot\'s top and may overlap what is below.', panels: [] as string[] })
 
   // A collect scope's bars stand in one strip on its right (and bottom), set aside before its children are laid out.
   const scopeFrames = new Map<number, GuideFrame>()
@@ -101,11 +152,15 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     const c = toNode(raw)
     return c.kind === 'panel' ? [c] : c.kind === 'composition' && effectiveGuides('collect', c.layout.guides) === 'collect' ? scopePanels(c) : []
   })
-  /** The strips a collect scope needs for its distinct bars, beyond the widest axis labels of its panels. */
-  const scopeStripOf = (node: CompositionNode) => {
+  /** A collect scope's guides: its distinct bars, the widest axis labels of its panels, and its pooled legend. */
+  const scopeGuides = new Map<CompositionNode, { distinct: Record<string, unknown>[]; room: { right: number; bottom: number }; legend: LegendPlan | undefined }>()
+  const scopeGuidesOf = (node: CompositionNode) => {
+    let guides = scopeGuides.get(node)
+    if (guides !== undefined) return guides
     const seen = new Set<string>(), distinct: Record<string, unknown>[] = []
     const room = { right: 0, bottom: 0 }
-    for (const panel of scopePanels(node)) {
+    const panels = scopePanels(node)
+    for (const panel of panels) {
       const own = axisRoom(panel.figure)
       room.right = Math.max(room.right, own.right); room.bottom = Math.max(room.bottom, own.bottom)
       for (const e of barsOf(panel)) {
@@ -114,8 +169,13 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
         distinct.push(e.bar)
       }
     }
-    return stripsFor(distinct, room)
+    scopeGuides.set(node, guides = { distinct, room, legend: panels.some(contributes) ? legendPlan(panels, true) : undefined })
+    return guides
   }
+  /** The strips a collect scope needs for its distinct bars and its legend, beyond the widest axis labels of its panels. */
+  const scopeStripOf = (node: CompositionNode) => { const g = scopeGuidesOf(node); return stripsFor(g.distinct, g.room, g.legend) }
+  /** Each collect scope's legend: its plan and its place. */
+  const scopeLegends = new Map<number, { plan: LegendPlan; at: Layout }>()
   const ZERO = { r: 0, b: 0 }
   /**
    * A composition's track strips before capping: each column takes the widest right strip of the children ending
@@ -166,12 +226,23 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
       warnings.push(crowd.warning); crowded.push(crowd); scopeCrowds.set(scope, crowd)
     }
     const area = { x0: container.x0, x1: container.x1 - r, y0: container.y0 + b, y1: container.y1 }
-    // The bars stand beyond the axis labels of the scope's panels.
-    scopeFrames.set(scope, {
+    // The guides stand beyond the axis labels of the scope's panels; a legend comes first, its bars below it.
+    let frame: GuideFrame = {
       panel: area,
       right: { x0: Math.min(area.x1 + roomR, container.x1), x1: container.x1, y0: area.y0, y1: area.y1 },
       bottom: { x0: area.x0, x1: area.x1, y0: container.y0, y1: Math.max(area.y0 - roomB, container.y0) },
-    })
+    }
+    const { distinct, legend } = scopeGuidesOf(node)
+    if (legend !== undefined) {
+      const placedLegend = placeLegend(legend.size, frame, plotPx, legend.horizontal, distinct.some(bar => (bar.orientation === 'h') === legend.horizontal))
+      frame = placedLegend.bars
+      scopeLegends.set(scope, { plan: legend, at: placedLegend.legend })
+      if (placedLegend.crowded && !scopeCrowds.has(scope)) {
+        const crowd = { warning: tallWarning(), placedIndexes: [] as number[] }
+        warnings.push(crowd.warning); crowded.push(crowd); scopeCrowds.set(scope, crowd)
+      }
+    }
+    scopeFrames.set(scope, frame)
     return area
   }
 
@@ -246,16 +317,26 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
       if (child.kind === 'panel') {
         // The panel's bars stand beyond its own axis labels on that side (M1 gate, reviewers A2 and B4).
         const own = mode === 'collect' ? undefined : stripOf(child)
-        const frame: GuideFrame = {
+        let frame: GuideFrame = {
           panel: rect,
           right: { x0: Math.min(rect.x1 + (own?.roomR ?? 0), cell.x1), x1: cell.x1, y0: rect.y0, y1: rect.y1 },
           bottom: { x0: rect.x0, x1: rect.x1, y0: cell.y0, y1: Math.max(rect.y0 - (own?.roomB ?? 0), cell.y0) },
         }
+        // The plot's own legend stands in its strip, before its bars (guides plan, M2).
+        const legendPlanned = mode === 'collect' ? undefined : ownLegendOf(child)
+        let legend: Layout | undefined
+        if (legendPlanned !== undefined) {
+          const below = barsOf(child).some(e => (e.bar.orientation === 'h') === legendPlanned.horizontal)
+          const placedLegend = placeLegend(legendPlanned.size, frame, plotPx, legendPlanned.horizontal, below)
+          frame = placedLegend.bars
+          legend = placedLegend.legend
+          if (placedLegend.crowded) { const crowd = { warning: tallWarning(), placedIndexes: [placed.length] }; warnings.push(crowd.warning); crowded.push(crowd) }
+        }
         if (withBars.has(i)) for (const c of crowds) c.placedIndexes.push(placed.length)
         const scopeCrowd = scope === undefined ? undefined : scopeCrowds.get(scope)
-        if (scopeCrowd && mode === 'collect' && barsOf(child).length > 0) scopeCrowd.placedIndexes.push(placed.length)
+        if (scopeCrowd && mode === 'collect' && (barsOf(child).length > 0 || contributes(child))) scopeCrowd.placedIndexes.push(placed.length)
         slots.push({ kind: 'panel', id: null, parent, index: i, rect: cell, placed: placed.length })
-        placed.push({ node: child, occurrence: occurrence++, rect, cell, frame, mode, scope })
+        placed.push({ node: child, occurrence: occurrence++, rect, cell, frame, ...(legend && { legend }), mode, scope })
       } else if (child.kind === 'spacer') {
         slots.push({ kind: 'spacer', id: child.id ?? null, parent, index: i, rect: cell, ...addTarget(i) })
       } else {
@@ -340,15 +421,11 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
 
   // Legends (guides plan, M2 Task 9). A plot outside every collect scope owns a legend when Plotly would show one
   // for it alone; a collect scope owns one when any of its plots lists an entry. Ids follow creation order.
-  const visibleIn = (p: Placed) => (index: number, trace: Trace) => finalVisible(p.node.id, index, trace)
-  const legendStyle = (p: Placed) => p.node.figure.layout?.legend
-  const contributes = (p: Placed) => p.node.figure.layout?.showlegend !== false && !(isObj(legendStyle(p)) && (legendStyle(p) as Layout).visible === false)
-    && legendEntries(p.node.figure, visibleIn(p)).listed
   const ownerOf = (i: number) => { const p = placed[i]!; return p.mode === 'collect' && p.scope !== undefined ? `scope:${p.scope}` : `panel:${i}` }
   const drawn = new Map<string, boolean>()
   for (const i of order) {
     const p = placed[i]!, owner = ownerOf(i)
-    drawn.set(owner, owner.startsWith('panel:') ? showsLegend(p.node.figure, visibleIn(p)) : (drawn.get(owner) ?? false) || contributes(p))
+    drawn.set(owner, owner.startsWith('panel:') ? ownLegendOf(p.node) !== undefined : (drawn.get(owner) ?? false) || contributes(p.node))
   }
   const legendIds = new Map<string, string>()
   const legends: LegendMeta[] = []
@@ -475,18 +552,14 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   if (options.height !== undefined) layout.height = options.height
   layout.showlegend = legends.length > 0
   for (const legend of legends) {
-    // A legend's style is its owner's first source legend, without the place (compose places it) or `visible`
-    // (on plotly.js 2.35.2 a hidden secondary legend hides every legend). A scope keeps a title its plots agree on.
-    const members = legend.owner.kind === 'panel' ? [legend.owner.panel] : legend.owner.panels
-    const sources = members.map(id => placed[ids.indexOf(id)]!)
-    const base = sources.map(legendStyle).find(isObj)
-    const style: Layout = {}
-    if (base !== undefined) for (const [k, v] of Object.entries(base)) if (!LEGEND_PLACE_KEYS.includes(k)) style[k] = v
-    if (legend.owner.kind === 'scope' && style.title !== undefined) {
-      const titles = sources.filter(contributes).map(p => titleText(legendStyle(p)))
-      if (!titles.every(t => t !== undefined && t === titles[0])) delete style.title
+    // Each legend: its style, and the place its strip gives it.
+    if (legend.owner.kind === 'panel') {
+      const p = placed[ids.indexOf(legend.owner.panel)]!
+      layout[legend.id] = { ...ownLegendOf(p.node)?.style, ...p.legend }
+    } else {
+      const scope = placed[ids.indexOf(legend.owner.panels[0]!)]!.scope!, entry = scopeLegends.get(scope)
+      layout[legend.id] = { ...entry?.plan.style, ...entry?.at }
     }
-    layout[legend.id] = style
   }
   const meta: ComposeMeta = {
     version: '0.2',

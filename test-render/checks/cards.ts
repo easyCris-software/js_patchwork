@@ -82,15 +82,19 @@ export async function editorAddRemoveReplace(page: Page) {
   expect(await page.evaluate(() => __tagOwner('A'))).toBe('p3')
 }
 
-/** Cards stay on their plots after a resize and a legend-widened margin. */
+/**
+ * Cards stay on their plots after a resize: each card is its panel's cell (its plot and its guide strip, guides
+ * plan M1 and M2), and holds its plotting area.
+ */
 export async function editorCardsFollowResize(page: Page) {
   const check = () => page.evaluate(() => Array.from(document.querySelectorAll('.jsp-card[data-slot-id^="p"]')).map(card => {
-    const gd = document.querySelector('.jsp-plot') as any, id = card.getAttribute('data-slot-id')!
+    const gd = document.querySelector('.jsp-plot') as any, id = card.getAttribute('data-slot-id')!, size = gd._fullLayout._size
     const panel = gd.layout.meta.compose.panels.find((p: any) => p.id === id), xa = gd._fullLayout[`xaxis${panel.axes.x[0].slice(1)}`]
     const r = card.getBoundingClientRect(), g = gd.getBoundingClientRect()
     const ya = gd._fullLayout[`yaxis${panel.axes.y[0].slice(1)}`]
-    return Math.max(Math.abs(r.left - g.left - xa._offset), Math.abs(r.width - xa._length),
-      Math.abs(r.top - g.top - ya._offset), Math.abs(r.height - ya._length))
+    const cell = { left: size.l + panel.cell.x0 * size.w, top: size.t + (1 - panel.cell.y1) * size.h, width: (panel.cell.x1 - panel.cell.x0) * size.w, height: (panel.cell.y1 - panel.cell.y0) * size.h }
+    const outside = Math.max(0, r.left - g.left - xa._offset, g.left + xa._offset + xa._length - r.right, r.top - g.top - ya._offset, g.top + ya._offset + ya._length - r.bottom)
+    return Math.max(Math.abs(r.left - g.left - cell.left), Math.abs(r.width - cell.width), Math.abs(r.top - g.top - cell.top), Math.abs(r.height - cell.height), outside)
   }))
   const first = await check()
   expect(first).toHaveLength(3)

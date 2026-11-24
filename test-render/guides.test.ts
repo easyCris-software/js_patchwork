@@ -121,12 +121,16 @@ describe.each(['plotly2', 'plotly4'])('bar room with %s', bundle => {
   }))
 
   it('clears the neighbour tick labels when the neighbour shows its own legend', () => open(async page => {
-    // M1 gate (reviewers A4 and B3) checked this against a figure-edge legend; since M2 the legend stands in p1's
-    // own strip and takes nothing from the plot area, and the bar must still clear p1's tick labels.
-    const m = await measure(page, compose(row(plot(PLOTS.p3_bar), plot(P1_LEGEND)), { width: 960, height: 640 }))
-    const [p3, p1] = m.panels
-    expect(m.bars[0]!.x1).toBeLessThanOrEqual(p3!.cell.x1 + 1)
+    // M1 gate (reviewers A4 and B3) checked this against a figure-edge legend. Since M2 the legend stands in p1's
+    // own strip. This legend is so wide that the two strips pass the 35% cap (M2 plan review, I6): compose warns,
+    // the strips are narrowed, and the bar must still clear p1's tick labels.
+    const figure = compose(row(plot(PLOTS.p3_bar), plot(P1_LEGEND)), { width: 960, height: 640 })
+    expect(figure.warnings).toContainEqual(expect.objectContaining({ code: 'guides-crowded', panels: ['panel-1', 'panel-2'] }))
+    const m = await measure(page, figure)
+    const [, p1] = m.panels
     expect(m.bars[0]!.x1).toBeLessThan(p1!.ticksLeft)
+    // The narrowed legend strip cannot hold this legend, so it runs past the plot area and Plotly's auto-margin
+    // grows: what the warning announces. Legends that fit keep the margin (test-render/legends.test.ts).
   }))
 
   /** Renders a composed figure at 960 × 640; returns the bar fill box and the boxes of the matched axis labels. */

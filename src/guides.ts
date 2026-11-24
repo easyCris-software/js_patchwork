@@ -1,3 +1,4 @@
+import { legendKey } from './legend'
 import type { Rect, Trace } from './types'
 
 type Obj = Record<string, unknown>
@@ -82,10 +83,11 @@ const finite = (v: unknown, fallback: number) => (typeof v === 'number' && Numbe
 
 /**
  * Places a panel's drawn colour bars, in paper coordinates. Vertical bars stand in the right strip, stacked
- * from the top in equal shares of the panel height and centred in their share; horizontal bars sit under the
- * panel, side by side. A fraction `len` is scaled to the share; `lenmode: 'pixels'` keeps its length. A bar
- * placed by its source is mapped from the source paper into the panel (Plotly defaults fill a missing
- * coordinate). Inputs are never mutated.
+ * from the top in equal shares of the strip's height and centred in their share; horizontal bars sit under the
+ * panel, side by side across the bottom strip's width. Every frame spans its strips along the panel, except where
+ * a legend takes part of one (guides plan, M2). A fraction `len` is scaled to the share; `lenmode: 'pixels'` keeps
+ * its length. A bar placed by its source is mapped from the source paper into the panel (Plotly defaults fill a
+ * missing coordinate). Inputs are never mutated.
  */
 export function placeColourBars(bars: readonly Obj[], frame: GuideFrame): Obj[] {
   const { panel, right, bottom } = frame
@@ -104,10 +106,10 @@ export function placeColourBars(bars: readonly Obj[], frame: GuideFrame): Obj[] 
     }
     if (horizontal(bar)) {
       const k = kh++
-      return { ...bar, ...refs, x: lerp(panel.x0, panel.x1, (k + 0.5) / nh), xanchor: 'center', y: bottom.y1, yanchor: 'top', ...length(bar, w, nh) }
+      return { ...bar, ...refs, x: lerp(bottom.x0, bottom.x1, (k + 0.5) / nh), xanchor: 'center', y: bottom.y1, yanchor: 'top', ...length(bar, bottom.x1 - bottom.x0, nh) }
     }
     const k = kv++
-    return { ...bar, ...refs, x: right.x0, xanchor: 'left', y: lerp(panel.y0, panel.y1, (nv - k - 0.5) / nv), yanchor: 'middle', ...length(bar, h, nv) }
+    return { ...bar, ...refs, x: right.x0, xanchor: 'left', y: lerp(right.y0, right.y1, (nv - k - 0.5) / nv), yanchor: 'middle', ...length(bar, right.y1 - right.y0, nv) }
   })
 }
 
@@ -126,6 +128,8 @@ export interface LegendEntries {
   counted: number
   /** Whether any trace or shape is actually shown in the legend. */
   listed: boolean
+  /** Per text, what makes it the same entry as another (collected entries and pie labels merge), or null. */
+  keys: Array<string | null>
 }
 
 /**
@@ -136,7 +140,7 @@ export interface LegendEntries {
  * (a recipe's legend clicks); `legendonly` counts.
  */
 export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, visible?: (index: number, trace: Trace) => unknown): LegendEntries {
-  const texts: string[] = []
+  const texts: string[] = [], keys: Array<string | null> = []
   let counted = 0, listed = false
   figure.data.forEach((trace, index) => {
     if ((visible ? visible(index, trace) : trace.visible) === false) return
@@ -146,9 +150,13 @@ export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, 
     if (!shown) return
     listed = true
     if (PIE_LIKE.has(type) || trace.showlegend === true) counted++
-    if (!PIE_LIKE.has(type)) { texts.push(typeof trace.name === 'string' || typeof trace.name === 'number' ? String(trace.name) : `trace ${index}`); return }
+    if (!PIE_LIKE.has(type)) {
+      texts.push(typeof trace.name === 'string' || typeof trace.name === 'number' ? String(trace.name) : `trace ${index}`)
+      keys.push(legendKey(trace))
+      return
+    }
     const labels = Array.isArray(trace.labels) ? trace.labels : Array.isArray(trace.values) ? trace.values.map((_, k) => k) : []
-    for (const label of new Set(labels.map(String))) texts.push(label)
+    for (const label of new Set(labels.map(String))) { texts.push(label); keys.push(`pie:${label}`) }
   })
   const shapes = Array.isArray(figure.layout?.shapes) ? figure.layout.shapes : []
   for (const shape of shapes) {
@@ -156,8 +164,9 @@ export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, 
     counted += 2
     listed = true
     texts.push(typeof shape.name === 'string' ? shape.name : 'shape')
+    keys.push(null)
   }
-  return { texts, counted, listed }
+  return { texts, counted, listed, keys }
 }
 
 /**
@@ -170,6 +179,72 @@ export function showsLegend(figure: { data: readonly Trace[]; layout?: Obj }, vi
   const entries = legendEntries(figure, visible)
   if (!entries.listed) return false
   return typeof layout.showlegend === 'boolean' ? layout.showlegend : entries.counted > 1
+}
+
+/** The gap, in px, between a guide strip's edge and a legend, and between a legend and the bars below it. */
+export const LEGEND_GAP = 10
+
+/**
+ * A legend's drawn box, in px, estimated from Plotly's drawn boxes (guides plan, M2: measured on both bundles).
+ * An entry row is `max(19, 1.5 × font)` tall (font: `style.font.size`, 12 by default), and the box is 10 px plus
+ * its rows, plus one row for a title. An entry is `46 + 0.6 × font × its length` wide, a title `12 + 0.6 × its
+ * font × its length`; 0.6 em is an average letter, so a label in capitals can be wider. A horizontal legend
+ * (`orientation: 'h'`) lays its entries side by side, after a title, in rows no wider than `maxWidth`.
+ */
+export function legendSize(texts: readonly string[], style: Obj, maxWidth: number): { width: number; height: number } {
+  const font = fontSize(style.font, 12)
+  const title = isObj(style.title) ? style.title : typeof style.title === 'string' ? { text: style.title } : {}
+  const titleText = typeof title.text === 'string' ? title.text : ''
+  const titleSize = fontSize(title.font, font)
+  const row = Math.max(19, 1.5 * font)
+  const titleWidth = titleText === '' ? 0 : 12 + 0.6 * titleSize * titleText.length
+  const entry = (text: string) => 46 + 0.6 * font * text.length
+  if (style.orientation === 'h') {
+    let rows = 1, line = titleWidth, widest = 0
+    for (const text of texts) {
+      const w = entry(text)
+      if (line > 0 && line + w > maxWidth) { widest = Math.max(widest, line); rows++; line = 0 }
+      line += w
+    }
+    return { width: Math.max(widest, line), height: 10 + rows * Math.max(row, titleText === '' ? 0 : Math.max(19, 1.5 * titleSize)) }
+  }
+  const widest = texts.reduce((most, text) => Math.max(most, entry(text)), 46)
+  return { width: Math.max(widest, titleWidth), height: 10 + texts.length * row + (titleText === '' ? 0 : Math.max(19, 1.5 * titleSize)) }
+}
+
+/**
+ * Places a legend in its guide strip, in paper coordinates, following R's measured placement (guides plan, M2).
+ * A vertical legend starts `LEGEND_GAP` px into the right strip: alone, it is centred on the panel; with bars
+ * below it (`barsBelow`), it sits at the panel's top and the bars share the strip below it after a gap. A
+ * horizontal legend is centred under the panel, at the top of the bottom strip, with horizontal bars below it.
+ * Returns the legend's place, the frame left for the bars, and whether it is crowded: taller than the panel, or
+ * leaving the bars less than a quarter of it (then it is anchored at the top and the bars keep a quarter).
+ */
+export function placeLegend(
+  size: { width: number; height: number }, frame: GuideFrame, plot: { width: number; height: number }, horizontal: boolean, barsBelow: boolean,
+): { legend: Obj; bars: GuideFrame; crowded: boolean } {
+  const { panel, right, bottom } = frame
+  const refs = { xref: 'paper', yref: 'paper' }
+  const gx = LEGEND_GAP / plot.width, gy = LEGEND_GAP / plot.height, h = size.height / plot.height
+  if (horizontal) {
+    const top = bottom.y1 - gy
+    return {
+      legend: { ...refs, x: (panel.x0 + panel.x1) / 2, xanchor: 'center', y: top, yanchor: 'top' },
+      bars: { ...frame, bottom: { ...bottom, y1: top - h - gy } },
+      crowded: false,
+    }
+  }
+  const x = right.x0 + gx, span = panel.y1 - panel.y0
+  if (!barsBelow) {
+    if (h <= span) return { legend: { ...refs, x, xanchor: 'left', y: (panel.y0 + panel.y1) / 2, yanchor: 'middle' }, bars: frame, crowded: false }
+    return { legend: { ...refs, x, xanchor: 'left', y: panel.y1, yanchor: 'top' }, bars: frame, crowded: true }
+  }
+  const below = right.y1 - h - gy, least = right.y0 + 0.25 * span
+  return {
+    legend: { ...refs, x, xanchor: 'left', y: panel.y1, yanchor: 'top' },
+    bars: { ...frame, right: { ...right, y1: Math.max(below, least) } },
+    crowded: below < least,
+  }
 }
 
 /**
