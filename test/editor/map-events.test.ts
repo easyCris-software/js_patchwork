@@ -105,3 +105,25 @@ it("maps Plotly's own subtitle placeholder to the recipe's subtitle", () => {
   const out = mapEvent(relayout({ 'title.subtitle.text': 'New sub' }), ctx)
   expect(out.cause).toBe('figure-title'); expect(out.apply!(ctx.recipe).annotation).toEqual({ subtitle: 'New sub' })
 })
+
+it('M5 fix: stores a dragged auto-anchored paper annotation so the next compose anchors it where it was dropped', () => {
+  const s = { ...sources(), n: { data: [{ x: [1], y: [1] }], layout: { annotations: [{ name: 'mid', xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, text: 'Mid', showarrow: false }] } } }
+  const r = createRecipe(['a', 'n']), base = context(r, s)
+  const i = ownerIndex(base, { kind: 'source', panel: 'p3', index: 0 }), rect = panelRect(base, 'p3')
+  const cw = rect.x1 - rect.x0, ch = rect.y1 - rect.y0
+  // The rendered box is 0.1 of the cell wide and 0.04 tall; Plotly reports the dragged centre (the pinned anchor).
+  const ctx: MapContext = { ...base, annotationSize: () => ({ width: 0.1 * cw, height: 0.04 * ch }) }
+  const drop = (lx: number, ly: number) => {
+    const next = mapEvent(relayout({ [`annotations[${i}].x`]: rect.x0 + lx * cw, [`annotations[${i}].y`]: rect.y0 + ly * ch }), ctx).apply!(r)
+    const shown = (composeRecipe(next, s).layout.annotations as any[])[i]
+    const centre = (v: number, anchor: string, size: number) => (anchor === 'left' || anchor === 'bottom' ? v + size / 2 : anchor === 'right' || anchor === 'top' ? v - size / 2 : v)
+    return [(centre(shown.x, shown.xanchor, 0.1 * cw) - rect.x0) / cw, (centre(shown.y, shown.yanchor, 0.04 * ch) - rect.y0) / ch]
+  }
+  for (const [lx, ly] of [[0.9, 0.85], [0.1, 0.15], [0.5, 0.5], [0.3, 0.7]] as const) {
+    const [cx, cy] = drop(lx, ly)
+    expect(cx).toBeCloseTo(lx, 9); expect(cy).toBeCloseTo(ly, 9)
+  }
+  // Without a measured size, the dropped point is stored as it is.
+  const plain = mapEvent(relayout({ [`annotations[${i}].x`]: rect.x0 + 0.9 * cw }), base).apply!(r)
+  expect(findPanel(plain, 'p3').annotations).toEqual({ 'name:mid': { x: expect.closeTo(0.9, 9) } })
+})

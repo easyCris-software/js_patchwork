@@ -2,7 +2,8 @@ import type { AxisFacts } from '../recipe/types'
 
 /**
  * The only module that reads Plotly internals (`_fullLayout`), and only
- * `_size`, an axis's `type` and `_categories`. Titles come from the input layout.
+ * `_size`, an axis's `type` and `_categories`, and an annotation's drawn
+ * `_xsize` and `_ysize`. Titles come from the input layout.
  */
 type GraphDiv = HTMLElement & { _fullLayout?: Record<string, any>; layout?: Record<string, any> }
 
@@ -27,6 +28,15 @@ export function liveAxisFacts(gd: HTMLElement, axisKey: string): AxisFacts | und
   const title = typeof input === 'string' ? input : input?.text
   if (typeof title === 'string' && title.trim() !== '') facts.title = title
   return facts
+}
+
+/** The size Plotly drew annotation `index` at, as fractions of the plotting area. */
+export function liveAnnotationSize(gd: HTMLElement, index: number): { width: number; height: number } | undefined {
+  const full = (gd as GraphDiv)._fullLayout
+  const drawn = full?.annotations?.[index], size = full?._size
+  const w = Number(drawn?._xsize), h = Number(drawn?._ysize), pw = Number(size?.w), ph = Number(size?.h)
+  if (!(w > 0) || !(h > 0) || !(pw > 0) || !(ph > 0)) return undefined
+  return { width: w / pw, height: h / ph }
 }
 
 /** The range Plotly filled into the live layout on render. */

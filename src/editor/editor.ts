@@ -11,7 +11,7 @@ import { commands, type CommandContext, type CommandOutcome } from './commands'
 import { History } from './history'
 import { createOverlay } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
-import { liveAxisFacts, plotArea } from './plotly-facts'
+import { liveAnnotationSize, liveAxisFacts, plotArea } from './plotly-facts'
 import { exportCopy, renderCopy } from './render-copy'
 import { Renderer, type View } from './renderer'
 import { EditorError, type CommandResult, type Editor, type EditorEvents, type EditorOptions } from './types'
@@ -143,7 +143,11 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   const onPlotlyEvent = (view: View, event: PlotlyEvent) => {
     // Ignore events from a superseded view, during a transition, after a document change or disposal.
     if (disposed || renderer.transitioning || renderer.current?.generation !== view.generation || view.document !== documentId) return
-    const ctx = { recipe: view.recipe, figure: view.figure, sources: view.sources, facts: (out: string) => liveAxisFacts(plotDiv, keyFromAxisId(out)) }
+    const ctx = {
+      recipe: view.recipe, figure: view.figure, sources: view.sources,
+      facts: (out: string) => liveAxisFacts(plotDiv, keyFromAxisId(out)),
+      annotationSize: (index: number) => liveAnnotationSize(plotDiv, index),
+    }
     let mapped
     try { mapped = mapEvent(event, ctx) } catch { render(); return }
     for (const w of mapped.warnings) emit('warning', w)

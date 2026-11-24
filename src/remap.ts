@@ -46,6 +46,25 @@ function coordinate(value: unknown): number | undefined {
   const n = Number(value)
   return Number.isFinite(n) ? n : undefined
 }
+/**
+ * Plotly anchors an auto (or unset) paper annotation without an arrow by the third of the page it sits in:
+ * left below 1/3, right above 2/3, else centre (measured from the top for y). Moved into a cell its paper
+ * position changes, so `placed` gets the side Plotly picks at the annotation's own position in `source`.
+ */
+function pinAutoAnchors(source: Obj, placed: Obj): Obj {
+  if (source.showarrow !== false) return placed
+  const out = { ...placed }
+  const auto = (anchor: unknown) => anchor === undefined || anchor === 'auto'
+  if (source.xref === 'paper' && auto(source.xanchor)) {
+    const x = coordinate(source.x) ?? 0.5
+    out.xanchor = x < 1 / 3 ? 'left' : x > 2 / 3 ? 'right' : 'center'
+  }
+  if (source.yref === 'paper' && auto(source.yanchor)) {
+    const fromTop = 1 - (coordinate(source.y) ?? 0.5)
+    out.yanchor = fromTop < 1 / 3 ? 'top' : fromTop > 2 / 3 ? 'bottom' : 'middle'
+  }
+  return out
+}
 const axisNumber = (id: string) => (id.length === 1 ? 1 : Number(id.slice(1)))
 const byNumber = (a: string, b: string) => axisNumber(a) - axisNumber(b)
 const traceType = (trace: Trace) => trace.type ?? 'scatter'
@@ -249,7 +268,7 @@ export function remapPanel(figure: Figure, rect: Rect, alloc: AxisAllocator, pan
     for (const key of ['axref', 'ayref']) if (parseAxisRef(item[key])) out[key] = remapRef(item[key])
     return out
   }
-  const outAnnotations = resolvedAnnotations.map(a => placeDecoration(a, { x: 0.5, y: 0.5 }))
+  const outAnnotations = resolvedAnnotations.map(a => pinAutoAnchors(a, placeDecoration(a, { x: 0.5, y: 0.5 })))
   const annotationOwners: AnnotationOwner[] = resolvedAnnotations.map((_, index) => ({ kind: 'source', panel: panelId, index }))
   if (figure.data.length === 0) {
     // Axis layout alone does not register a subplot alongside another panel's data.

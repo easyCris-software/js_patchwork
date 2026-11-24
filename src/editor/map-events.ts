@@ -21,6 +21,8 @@ export interface MapContext {
   sources: SourceMap
   /** Live facts of an output axis, measured by the editor. */
   facts(outputAxis: string): AxisFacts | undefined
+  /** The drawn size of composed annotation `index`, as fractions of the plotting area; measured by the editor. */
+  annotationSize?(index: number): { width: number; height: number } | undefined
 }
 
 export interface MappedEvent {
@@ -38,6 +40,23 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const ANNOTATION = /^annotations\[(\d+)\]\.(text|x|y|ax|ay)$/
 const SHAPE = /^shapes\[(\d+)\]\.visible$/
 const AXIS = /^([xy]axis\d*)\.(range(?:\[([01])\])?|autorange|title\.text|title)$/
+
+const isAutoAnchor = (anchor: unknown) => anchor === undefined || anchor === 'auto'
+
+/**
+ * Where to store a dropped auto-anchored paper annotation, in cell-local units: its centre when that lies in
+ * the middle third, else its edge on that side, so compose's thirds rule (remap's `pinAutoAnchors`) anchors it
+ * exactly where it was dropped. `at` is the dropped position of the side `anchor` the render pinned; `size` is
+ * the box's local width or height.
+ */
+function storedAutoPosition(at: number, anchor: unknown, size: number, letter: 'x' | 'y'): number {
+  const half = size / 2
+  const [low, high] = letter === 'x' ? ['left', 'right'] : ['bottom', 'top']
+  const centre = anchor === low ? at + half : anchor === high ? at - half : at
+  if (letter === 'x') return centre < 1 / 3 ? centre - half : centre > 2 / 3 ? centre + half : centre
+  const fromTop = 1 - centre
+  return fromTop < 1 / 3 ? centre + half : fromTop > 2 / 3 ? centre - half : centre
+}
 
 /**
  * Turns one Plotly event into one recipe edit, using the owner table and
@@ -121,6 +140,16 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
         // Paper coordinates were mapped into the cell at compose time; data coordinates and pixel offsets stay as they are.
         if (edit.x !== undefined) patch.x = shown.xref === 'paper' && typeof edit.x === 'number' ? (edit.x - rect.x0) / (rect.x1 - rect.x0) : edit.x
         if (edit.y !== undefined) patch.y = shown.yref === 'paper' && typeof edit.y === 'number' ? (edit.y - rect.y0) / (rect.y1 - rect.y0) : edit.y
+        // Compose pins an auto-anchored paper annotation without an arrow to a side by its position; store the
+        // dropped box so the next compose picks the side that keeps it where it was dropped.
+        const raw = isObj(items[owner.index]) ? (items[owner.index] as Obj) : {}
+        const size = moved && raw.showarrow === false ? ctx.annotationSize?.(i) : undefined
+        if (size && typeof patch.x === 'number' && shown.xref === 'paper' && isAutoAnchor(raw.xanchor)) {
+          patch.x = storedAutoPosition(patch.x, shown.xanchor, size.width / (rect.x1 - rect.x0), 'x')
+        }
+        if (size && typeof patch.y === 'number' && shown.yref === 'paper' && isAutoAnchor(raw.yanchor)) {
+          patch.y = storedAutoPosition(patch.y, shown.yanchor, size.height / (rect.y1 - rect.y0), 'y')
+        }
         if (typeof edit.ax === 'number') patch.ax = edit.ax
         if (typeof edit.ay === 'number') patch.ay = edit.ay
         if (moved) note('move-text')

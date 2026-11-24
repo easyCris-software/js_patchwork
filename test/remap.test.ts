@@ -268,3 +268,19 @@ it('discovers source axes the way remapPanel allocates them', () => {
     .toEqual({ x: ['x'], y: ['y', 'y2'] })
   expect(discoverAxes({ data: [] })).toEqual({ x: ['x'], y: ['y'] })
 })
+
+it('M5 fix: pins an auto-anchored paper annotation without an arrow to the side Plotly picks at its own position, so it looks the same in its cell', () => {
+  const at = (x: number, y: number, extra: Record<string, unknown> = {}) => ({ xref: 'paper', yref: 'paper', x, y, text: 'T', showarrow: false, ...extra })
+  const f = fig({}, { annotations: [
+    at(0.5, 0.5), at(0.9, 0.1), at(0.2, 0.8), at(1 / 3, 2 / 3), at(0.9, 0.9, { xanchor: 'auto', yanchor: 'auto' }),
+    at(0.9, 0.9, { xanchor: 'left', yanchor: 'bottom' }),
+    { xref: 'paper', yref: 'paper', x: 0.9, y: 0.9, text: 'arrow' }, // an arrow keeps Plotly's centre: nothing to pin
+    { xref: 'x', yref: 'paper', x: 2, y: 0.9, text: 'data x', showarrow: false },
+  ] })
+  const r = remapPanel(f, cell, used(), 'p2')
+  const anchors = r.annotations.map(a => [a.xanchor, a.yanchor])
+  expect(anchors).toEqual([
+    ['center', 'middle'], ['right', 'bottom'], ['left', 'top'], ['center', 'middle'], ['right', 'top'],
+    ['left', 'bottom'], [undefined, undefined], [undefined, 'top'],
+  ])
+})
