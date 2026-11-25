@@ -27,17 +27,22 @@ export function pageBounds(gd: HTMLElement): { l: number; t: number; w: number; 
 }
 
 /**
- * Each drawn legend's box in px, by legend id (`legend`, `legend2`, …): the size of its background rect, which
- * Plotly sizes to its entries (v0.3 Task 18). A legend Plotly did not draw is absent.
+ * Each drawn legend's size in px, by legend id (`legend`, `legend2`, …) (v0.3 Task 18): the drawn background's width,
+ * which includes a scrollbar Plotly's laid-out `_width` leaves out (agent B: 102 against 92 px), and the larger of
+ * the drawn height and the laid-out `_height`, which a scrolled legend's background does not show (plotly.js 3.1 and
+ * later cap it at `maxheight`; final review I2). A legend Plotly did not draw is absent.
  */
 export function legendBoxes(gd: HTMLElement): Map<string, { width: number; height: number }> {
   const boxes = new Map<string, { width: number; height: number }>()
+  const layout = (gd as GraphDiv)._fullLayout ?? {}
   for (const group of Array.from(gd.querySelectorAll('.infolayer > g'))) {
     const id = (group.getAttribute('class') ?? '').split(' ')[0] ?? ''
     if (!/^legend\d*$/.test(id)) continue
     const bg = group.querySelector('rect.bg')
     if (bg === null) continue
-    const width = Number(bg.getAttribute('width')), height = Number(bg.getAttribute('height'))
+    const full = layout[id] ?? {}
+    const drawnHeight = Number(bg.getAttribute('height')), laidOut = Number(full._height)
+    const width = Number(bg.getAttribute('width')), height = Number.isFinite(laidOut) ? Math.max(drawnHeight, laidOut) : drawnHeight
     if (Number.isFinite(width) && Number.isFinite(height) && width > 0) boxes.set(id, { width, height })
   }
   return boxes

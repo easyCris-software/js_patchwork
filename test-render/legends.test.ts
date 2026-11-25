@@ -362,6 +362,34 @@ describe.each(['plotly2', 'plotly4'])('a legend drawn wider than its estimate wi
     expect(refreshed.renders, 'one render, then one correction').toBe(4)
   }, { recipe: 'wide' }))
 
+  it('gives a wrapped horizontal legend its drawn height, unscrolled (final review I2)', () => withEditor(bundle, async page => {
+    await settle(page)
+    const seen = await page.evaluate(() => {
+      const gd = document.querySelector('.jsp-plot') as any, size = gd._fullLayout._size, legend = gd._fullLayout.legend
+      const svg = gd.querySelector('.main-svg').getBoundingClientRect(), bg = gd.querySelector('.infolayer .legend .bg').getBoundingClientRect()
+      const own = (window as any).__editor.figure.layout.meta.compose.panels.find((p: any) => p.id === 'p2')
+      return { full: legend._height as number, shown: (legend._effHeight ?? legend._height) as number, bottom: bg.bottom - svg.top, cellBottom: size.t + (1 - own.cell.y0) * size.h, renders: window.__renderCount }
+    })
+    expect(seen.shown, 'the whole legend shows: no scroll').toBeGreaterThanOrEqual(seen.full - 1)
+    expect(seen.bottom, 'within its cell').toBeLessThanOrEqual(seen.cellBottom + 1)
+    expect(seen.renders, 'one render, then one correction').toBe(2)
+  }, { recipe: 'wrapped' }))
+
+  it('gives a scrolling legend room for its scrollbar (agent B)', () => withEditor(bundle, async page => {
+    await settle(page)
+    const seen = await look(page)
+    // Plotly's laid-out width leaves out the scrollbar (92 px against a 102 px drawn box, both bundles): the room
+    // planned must hold the drawn box, scrollbar and all.
+    const planned = await page.evaluate(() => ({
+      estimate: (window as any).__editor.figure.layout.meta.compose.legends[0].estimate.width as number,
+      drawn: Number(document.querySelector('.jsp-plot .infolayer .legend .bg')!.getAttribute('width')),
+    }))
+    expect(planned.drawn, 'the planned room holds the drawn box').toBeLessThanOrEqual(planned.estimate + 1)
+    expect(seen.legend.x1, 'the legend and its scrollbar fit the strip').toBeLessThanOrEqual(seen.stripRight + 1)
+    const hits = seen.ticks.filter(t => t.x0 < seen.legend.x1 && t.x1 > seen.legend.x0 && t.y0 < seen.legend.y1 && t.y1 > seen.legend.y0)
+    expect(hits, 'no neighbour tick label under the legend').toEqual([])
+  }, { recipe: 'scrolling' }))
+
   /** The drawn legend box, its strip's right edge, the neighbour's y tick labels and the render count. */
   async function look(page: import('playwright-core').Page) {
     return page.evaluate(() => {

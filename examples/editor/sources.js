@@ -84,6 +84,29 @@ export function pieSources() {
 }
 
 /**
+ * A horizontal legend of twelve short names and one long one, beside a plain plot (final review I2): Plotly lays a
+ * wrapped horizontal legend out in columns as wide as its widest item, so it draws taller than estimated.
+ */
+export function wrappedLegendSources() {
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'a much longer series name here']
+  return {
+    w: { data: names.map((name, k) => ({ type: 'scatter', mode: 'markers', x: [1, 2], y: [k, k + 1], name })), layout: { legend: { orientation: 'h' } } },
+    o: { data: [{ type: 'scatter', x: [1, 2], y: [1, 2] }] },
+  }
+}
+
+/**
+ * A vertical legend of 60 entries, which scrolls, beside a plot with y tick labels (agent B): Plotly's laid-out width
+ * leaves out the scrollbar the drawn box includes.
+ */
+export function scrollingLegendSources() {
+  return {
+    n: { data: Array.from({ length: 60 }, (_, k) => ({ type: 'scatter', mode: 'markers', x: [1, 2], y: [k, k + 1], name: `entry ${k}` })) },
+    o: { data: [{ type: 'scatter', x: [1, 2], y: [1000000, 2000000] }] },
+  }
+}
+
+/**
  * A legend of 14 bold wide glyphs per label, which the estimate measures at the regular weight, beside a plot whose
  * y tick labels it would cover (v0.3 Task 18: the editor measures the drawn legend and gives it its room).
  * `longer` gives labels of 22 glyphs, for a source refresh after the legend was measured (M4 gate).
