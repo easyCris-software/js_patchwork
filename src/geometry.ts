@@ -31,12 +31,25 @@ export function resolveGap(
 /** Fixed guide space per track, in paper units: after each column's plotting areas (`cols`), under each row's (`rows`). */
 export interface TrackStrips { cols: readonly number[]; rows: readonly number[] }
 
+/**
+ * One gap per boundary between tracks, in paper units (axis collection, Task 5): `x[k]` lies between columns k+1 and
+ * k+2, `y[k]` between rows k+1 and k+2.
+ */
+export interface Gaps { x: readonly number[]; y: readonly number[] }
+/** A single gap for every boundary, or one gap per boundary. */
+export type GapSpec = { x: number | readonly number[]; y: number | readonly number[] }
+
+/** The same gap at every boundary of a `cols` × `rows` grid. */
+export function uniformGaps(gap: { x: number; y: number }, cols: number, rows: number): Gaps {
+  return { x: Array.from({ length: Math.max(0, cols - 1) }, () => gap.x), y: Array.from({ length: Math.max(0, rows - 1) }, () => gap.y) }
+}
+
 /** The paper-space rectangle of `area` inside `container`; `gap` is in paper units. */
 export function areaRect(
   area: Area,
   tracks: { widths: number[]; heights: number[] },
   container: Rect,
-  gap: { x: number; y: number },
+  gap: GapSpec,
   strips?: TrackStrips,
 ): Rect {
   return areaRects(area, tracks, container, gap, strips).rect
@@ -51,7 +64,7 @@ export function areaRects(
   area: Area,
   tracks: { widths: number[]; heights: number[] },
   container: Rect,
-  gap: { x: number; y: number },
+  gap: GapSpec,
   strips?: TrackStrips,
 ): { rect: Rect; cell: Rect } {
   const [x0, x1, cx1] = span(tracks.widths, area.l, area.r, container.x1 - container.x0, gap.x, strips?.cols)
@@ -60,13 +73,18 @@ export function areaRects(
   return { rect, cell: { x0: rect.x0, x1: container.x0 + cx1, y0: container.y1 - cellBottom, y1: rect.y1 } }
 }
 
-/** Offsets [start, plotting end, cell end] of tracks first..last (1-based) along one axis. */
-function span(weights: number[], first: number, last: number, size: number, gap: number, strips?: readonly number[]): [number, number, number] {
+/**
+ * Offsets [start, plotting end, cell end] of tracks first..last (1-based) along one axis. `gap` is one gap for every
+ * boundary, or one per boundary; a single gap keeps exactly the arithmetic it always had.
+ */
+function span(weights: number[], first: number, last: number, size: number, gap: number | readonly number[], strips?: readonly number[]): [number, number, number] {
   const strip = (k: number) => strips?.[k] ?? 0
-  const sum = (values: number[]) => values.reduce((total, v) => total + v, 0)
-  const usable = size - gap * (weights.length - 1) - sum(weights.map((_, k) => strip(k)))
+  const sum = (values: readonly number[]) => values.reduce((total, v) => total + v, 0)
+  /** The gaps across boundaries a+1 .. b (between tracks a+1..b+1), as a paper length. */
+  const across = (a: number, b: number) => (typeof gap === 'number' ? gap * (b - a) : sum(gap.slice(a, b)))
+  const usable = size - across(0, weights.length - 1) - sum(weights.map((_, k) => strip(k)))
   if (usable <= 0) {
-    throw new ComposeError('invalid-size', `Gaps of ${gap} leave no room for ${weights.length} tracks.`)
+    throw new ComposeError('invalid-size', `Gaps of ${typeof gap === 'number' ? gap : gap.join(', ')} leave no room for ${weights.length} tracks.`)
   }
   const total = sum(weights)
   if (total === Infinity) {
@@ -75,9 +93,9 @@ function span(weights: number[], first: number, last: number, size: number, gap:
     return span(weights.map(w => w / max), first, last, size, gap, strips)
   }
   const share = (k: number) => (weights[k]! / total) * usable
-  let start = gap * (first - 1)
+  let start = across(0, first - 1)
   for (let k = 0; k < first - 1; k++) start += share(k) + strip(k)
-  let end = start + gap * (last - first)
+  let end = start + across(first - 1, last - 1)
   for (let k = first - 1; k < last; k++) end += share(k) + (k < last - 1 ? strip(k) : 0)
   return [start, end, end + strip(last - 1)]
 }
