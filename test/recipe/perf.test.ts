@@ -20,11 +20,7 @@ it('composes nine panels of 100k points in at most 2 ms (fastest of 30 runs)', (
   for (let i = 0; i < 5; i++) composeRecipe(recipe, sources)
   const times = Array.from({ length: 30 }, () => { const t = performance.now(); composeRecipe(recipe, sources); return performance.now() - t })
   expect(Math.min(...times)).toBeLessThanOrEqual(2)
-  const out = composeRecipe(recipe, sources)
-  for (const [i, source] of Object.values(sources).entries()) {
-    expect(out.data[i]!.x).toBe((source as any).data[0]!.x)
-    expect(out.data[i]!.y).toBe((source as any).data[0]!.y)
-  }
+  // That compose never copies the data is checked in no-copy.test.ts, which mutation runs include.
 })
 it('exports every operation, the meta types and the constants', async () => {
   const api = await import('../../src/index')
