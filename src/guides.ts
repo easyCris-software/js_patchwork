@@ -484,9 +484,14 @@ function barParts(bar: Obj, title: Obj) {
 /**
  * What a colour axis's bar draws, as a comparable key, or undefined when that cannot be established (guides plan,
  * M4): its scale (with `reversescale`), its range (explicit `cmin`/`cmax`, else the union of the colour data of its
- * traces as written, legend-only ones included, so a legend click never splits axes that merged (M4 gate, reviewer B
- * I1); Plotly draws the range of the visible ones; a histogram2d's automatic range comes from its bins and is never known),
- * how its traces draw, and every setting of its bar except its place.
+ * traces' common range; a histogram2d's automatic range comes from its bins and is never known), how its traces draw,
+ * and every setting of its bar except its place.
+ *
+ * Plotly draws an automatic axis's range from its visible traces, so a merged axis's range follows the union of both
+ * axes' visible traces, through every state a legend click can reach. It equals each axis's own range in every such
+ * state only when every trace that can be drawn has the same range on its own (review P1: a legend-only trace reaching
+ * 100 beside a visible [0, 1] would otherwise recolour the visible points). So the range is known only when all of
+ * them agree: legend-only traces count (a click shows them), and traces Plotly drops or never draws do not.
  */
 export function colourAxisIdentity(axis: Obj, traces: readonly Trace[], id: string): string | undefined {
   let range: unknown
@@ -495,19 +500,23 @@ export function colourAxisIdentity(axis: Obj, traces: readonly Trace[], id: stri
   if (typeof axis.cmin === 'number' && typeof axis.cmax === 'number' && axis.cauto !== true) {
     range = [axis.cmin, axis.cmax]
   } else {
-    let min = Infinity, max = -Infinity
+    let common: [number, number] | undefined
     for (const trace of traces) {
-      if (trace.visible === false) continue
+      if (trace.visible === false || dropsForNoData(trace)) continue
+      let own: [number, number] | undefined
       for (const ref of colourAxisRefs(trace)) {
         if (ref.id !== id) continue
         if (ref.path === 'trace' && BINNED.has(typeof trace.type === 'string' ? trace.type : 'scatter')) return undefined
         const data = extent(colourData(trace, ref.path))
         if (data === undefined) return undefined
-        min = Math.min(min, data[0]); max = Math.max(max, data[1])
+        own = own === undefined ? data : [Math.min(own[0], data[0]), Math.max(own[1], data[1])]
       }
+      if (own === undefined) continue
+      if (common !== undefined && (common[0] !== own[0] || common[1] !== own[1])) return undefined
+      common = own
     }
-    if (!(min <= max)) return undefined
-    range = [min, max, axis.cmid ?? null]
+    if (common === undefined) return undefined
+    range = [common[0], common[1], axis.cmid ?? null]
   }
   const bar = normalizeBar(isObj(axis.colorbar) ? axis.colorbar : {})
   return stableJson(['coloraxis', [...kinds].sort(), axis.colorscale ?? 'default', axis.reversescale === true, axis.autocolorscale ?? null, range, barParts(bar, titleOf(bar))])

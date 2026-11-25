@@ -1,7 +1,7 @@
 // Guides plan, M4 Task 15: shared colour axes, drawn on both bundles.
 import { describe, expect, it } from 'vitest'
 import { drawnColourAxes, visibleColourBars } from '../src/guides'
-import { compose, wrap, type Figure, type Trace } from '../src/index'
+import { compose, wrap, type ComposeResult, type Figure, type Trace } from '../src/index'
 import { COLOUR_AXIS_TABLE } from '../test/guides.cases'
 import { openPage, served, useBrowser } from './serve'
 
@@ -41,6 +41,25 @@ describe.each(['plotly2', 'plotly4'])('shared colour axes with %s', bundle => {
       await page.close()
     }
   })
+
+  it('keeps the colour of a visible point when its guides are collected (review P1)', () => open(async page => {
+    const marks = (color: number[], extra: Record<string, unknown> = {}): Trace => ({ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color, coloraxis: 'coloraxis', size: 14 }, ...extra })
+    const fig = (data: Trace[]): Figure => ({ data, layout: { coloraxis: { colorscale: 'Viridis' } } })
+    const a = () => fig([marks([0, 1]), marks([0, 100], { visible: 'legendonly' })])
+    const aEmpty = () => fig([marks([0, 1]), marks([0, 100], { x: [], y: [] })])
+    const b = () => fig([marks([0, 100])])
+    /** The drawn fill of A's point with value 1, composed alone and collected beside B. */
+    const fill = (f: ComposeResult) => page.evaluate(async f => {
+      const gd = document.getElementById('chart') as any
+      await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+      return (gd.querySelector('.scatterlayer .trace .points path:nth-child(2)') as SVGElement).style.fill
+    }, f as any)
+    for (const [name, first] of [['legend-only trace', a], ['empty trace', aEmpty]] as const) {
+      const alone = await fill(compose(wrap([first()], { guides: 'collect' }), { width: 950, height: 580 }))
+      const collected = await fill(compose(wrap([first(), b()], { guides: 'collect' }), { width: 950, height: 580 }))
+      expect(collected, `${name} on ${bundle}`).toBe(alone)
+    }
+  }))
 
   // After the click the bar still reads a range: it is the merged axis, which has a drawn trace. An axis whose traces
   // are all hidden would read an undefined range (measured). Both plots share one range, so it is the same range.

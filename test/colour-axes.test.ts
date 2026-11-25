@@ -90,6 +90,22 @@ describe('shared colour axes', () => {
     expect(out.layout.coloraxis2).toBeUndefined()
   })
 
+  it('never merges axes whose drawn ranges can differ (review P1)', () => {
+    const marks = (color: number[], extra: Partial<Trace> = {}): Trace => ({ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color, coloraxis: 'coloraxis' }, ...extra })
+    const axis = { colorscale: 'Viridis' }
+    // A shows [0, 1] beside a legend-only trace reaching 100; B shows [0, 100]. Merged, A's 1 would draw near 0.
+    const hiddenWide = [marks([0, 1]), marks([0, 100], { visible: 'legendonly' })], wide = [marks([0, 100])]
+    expect(colourAxisIdentity(axis, hiddenWide, 'coloraxis')).not.toBe(colourAxisIdentity(axis, wide, 'coloraxis'))
+    // Plotly drops an empty trace, so its colours draw nothing and count toward no range.
+    const emptyWide = [marks([0, 1]), marks([0, 100], { x: [], y: [] })]
+    expect(colourAxisIdentity(axis, emptyWide, 'coloraxis')).toBe(colourAxisIdentity(axis, [marks([0, 1])], 'coloraxis'))
+    expect(colourAxisIdentity(axis, emptyWide, 'coloraxis')).not.toBe(colourAxisIdentity(axis, wide, 'coloraxis'))
+    const collected = (a: Trace[], b: Trace[]) => compose(wrap([onAxis(a), onAxis(b)], { guides: 'collect' }), size).data.map(t => (t.marker as Layout).coloraxis)
+    expect(collected(hiddenWide, wide)).toEqual(['coloraxis', 'coloraxis', 'coloraxis2'])
+    // Still merged: one trace each with one range, whichever of them a click hides.
+    expect(collected([marks([0, 1], { visible: 'legendonly' })], [marks([0, 1])])).toEqual(['coloraxis', 'coloraxis'])
+  })
+
   it('refuses a colour-axis bar positioned against the container, as for trace bars', () => {
     expect(() => compose(onAxis([heat([[0, 1]])], { coloraxis: { colorbar: { xref: 'container' } } }))).toThrow(expect.objectContaining({ code: 'unsupported-feature' }))
   })
