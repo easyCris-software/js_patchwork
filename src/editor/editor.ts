@@ -12,9 +12,9 @@ import { History } from './history'
 import { createOverlay } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
 import { legendBoxes, liveAnnotationSize, liveAxisFacts, pageBounds, plotArea } from './plotly-facts'
-import { exportCopy, renderCopy } from './render-copy'
+import { exportCopy, lockAxes, renderCopy } from './render-copy'
 import { Renderer, type View } from './renderer'
-import { EditorError, type CommandResult, type Editor, type EditorEvents, type EditorOptions } from './types'
+import { EditorError, type CommandResult, type Editor, type EditorEvents, type EditorMode, type EditorOptions } from './types'
 
 type GraphDiv = HTMLDivElement & {
   on?(event: string, fn: (data: unknown) => void): void
@@ -128,6 +128,13 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     })
   }
   const userConfig = options.plotlyConfig ?? {}
+  /** What a drag across a plot does (see `EditorOptions.mode`); arranging by default. */
+  let mode: EditorMode = options.mode ?? 'arrange'
+  /** Navigation buttons that would only fight a locked axis while arranging. */
+  const NAVIGATION = ['zoom2d', 'pan2d', 'select2d', 'lasso2d', 'zoomIn2d', 'zoomOut2d', 'autoScale2d']
+  const configFor = (m: EditorMode) => m === 'explore' ? config : {
+    ...config, scrollZoom: false, modeBarButtonsToRemove: [...config.modeBarButtonsToRemove, ...NAVIGATION],
+  }
   const config = {
     ...userConfig,
     edits: {
@@ -275,7 +282,10 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       renderedSize = JSON.stringify(size())
       const { figure } = projection()
       const copy = renderCopy(figure, recipe, src, { document: documentId, selectionEpoch, generation: ++renders })
-      return { figure, recipe, sources: src, document: documentId, data: copy.data, layout: copy.layout, config }
+      // Arranging locks every axis in the drawn copy only: a drag across a plot neither zooms nor pans it, while
+      // legends, colour bars and notes still drag (measured on both bundles). The recipe and figure are untouched.
+      const layout = mode === 'arrange' ? lockAxes(copy.layout) : copy.layout
+      return { figure, recipe, sources: src, document: documentId, data: copy.data, layout, config: configFor(mode) }
     }).then(view => {
       if (disposed || view.generation === emittedGeneration) return
       emittedGeneration = view.generation
@@ -332,6 +342,14 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     unlinkAxes: letter => run('unlink-axes', ctx => commands.unlinkAxes(ctx, letter)),
     resetGuides: () => run('reset-guides', ctx => resetGuides(ctx)),
     get recipe() { return history.current },
+    get mode() { return mode },
+    setMode(next) {
+      check()
+      if (next !== 'arrange' && next !== 'explore') throw new TypeError(`unknown editor mode "${String(next)}": expected arrange or explore`)
+      if (next === mode) return
+      mode = next
+      render()
+    },
     get figure() { check(); return projection().figure },
     get selection() { return [...selection] },
     get canUndo() { return history.canUndo },

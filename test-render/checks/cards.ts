@@ -3,7 +3,7 @@ import { expect } from 'vitest'
 import {
   activateAddButton, afterRender, dragHandle, existingPanelIds, readChildSource, readLastAddEvent, showVacancyFixture,
 } from '../serve'
-import { freshEditor, handle, rootIds } from './helpers'
+import { explore, freshEditor, handle, rootIds } from './helpers'
 
 export async function editorSelect(page: Page) {
   await page.evaluate(() => { (window as any).__selections = []; window.__editor.on('selection', (e: { ids: string[] }) => (window as any).__selections.push(e.ids)) })
@@ -104,8 +104,9 @@ export async function editorCardsFollowResize(page: Page) {
   for (const d of await check()) expect(d).toBeLessThan(1)
 }
 
-/** Dragging inside a plotting area zooms and saves the range; it never moves a card. */
+/** In explore mode, dragging inside a plotting area zooms and saves the range; it never moves a card. */
 export async function editorZoomInsidePlot(page: Page) {
+  await explore(page)
   const slots = () => page.evaluate(() => JSON.stringify(window.__editor.figure.layout.meta.compose.slots))
   const before = await slots()
   const card = (await page.locator('.jsp-card[data-slot-id="p2"]').boundingBox())!

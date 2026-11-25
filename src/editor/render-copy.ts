@@ -90,6 +90,20 @@ export function renderCopy(figure: ComposeResult, recipe: Recipe, sources: Sourc
   return { data, layout }
 }
 
+/**
+ * A drawn layout whose every cartesian axis is locked (`fixedrange: true`), for arranging: Plotly then neither zooms
+ * nor pans on a drag across a plot or the wheel, while legends, colour bars and notes still drag (measured on both
+ * bundles). Only the drawn copy is locked, never the recipe or the canonical figure.
+ */
+export function lockAxes(layout: Layout): Layout {
+  const out: Layout = { ...layout }
+  for (const key of Object.keys(layout)) {
+    const axis = layout[key]
+    if (/^[xy]axis\d*$/.test(key) && axis !== null && typeof axis === 'object') out[key] = { ...(axis as Layout), fixedrange: true }
+  }
+  return out
+}
+
 /** The copy handed to `Plotly.toImage`: the canonical figure, owned options, shared coordinates. */
 export function exportCopy(figure: { data: Trace[]; layout: Layout }): { data: Trace[]; layout: Layout } {
   return { data: figure.data.map(copyTrace), layout: copyOptions(figure.layout) }

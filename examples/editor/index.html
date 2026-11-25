@@ -114,6 +114,11 @@
       button('Copy x range', () => report(ed().copyRange('x')))
       button('Link x', () => report(ed().linkAxes('x')))
       button('Unlink x', () => report(ed().unlinkAxes('x')))
+      // Arrange (the default) moves panels and guides; Explore zooms and pans, saving each zoom.
+      const modeButton = button('Explore', () => {
+        ed().setMode(ed().mode === 'arrange' ? 'explore' : 'arrange')
+        modeButton.textContent = ed().mode === 'arrange' ? 'Explore' : 'Arrange'
+      })
       button('Save', () => { window.__saved = JSON.stringify(ed().recipe) })
       button('Reopen', () => {
         if (!window.__saved) return

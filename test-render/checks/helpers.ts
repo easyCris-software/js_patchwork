@@ -43,10 +43,13 @@ export async function typeInto(page: Page, text: string) {
   })
 }
 
+/** Waits out Plotly's tip toasts ("Double-click on legend to isolate one trace" after a legend click, "Double-click to
+ * zoom back out" after the first zoom), which cover the legend and the modebar for a few seconds. */
+export const noTips = (page: Page) => page.waitForFunction(() => !document.querySelector('.notifier-note'), undefined, { timeout: 15000 })
+
 /** Clicks the legend entry whose text is `label` (Plotly waits out its double-click delay); waits for the render. */
 export async function clickLegend(page: Page, label: string) {
-  // Plotly's tip toast ("Double-click on legend to isolate one trace") covers the legend for a few seconds.
-  await page.waitForFunction(() => !document.querySelector('.notifier-note'), undefined, { timeout: 15000 })
+  await noTips(page)
   const at = await page.evaluate(l => {
     // Every legend's entries: Plotly names their text legendtext, legend2text, … (guides plan, M2).
     const t = Array.from(document.querySelectorAll('.jsp-plot .infolayer g.traces > text[class^="legend"]')).find(e => e.textContent === l)!
@@ -55,10 +58,21 @@ export async function clickLegend(page: Page, label: string) {
   await afterRender(page, () => page.mouse.click(at.x, at.y))
 }
 
-export const modebar = (page: Page, title: string) => page.locator(`.jsp-plot .modebar-btn[data-title="${title}"]`).click({ force: true })
+/** The editor's explore mode, where Plotly zooms and pans (the editor arranges by default). */
+export async function explore(page: Page) {
+  if (await page.evaluate(() => __editor.mode) !== 'explore') await afterRender(page, () => page.evaluate(() => __editor.setMode('explore')))
+}
+/** Plotly's navigation buttons, which only explore mode shows. */
+const NAVIGATION = ['Zoom', 'Pan', 'Box Select', 'Lasso Select', 'Zoom in', 'Zoom out', 'Autoscale']
+export async function modebar(page: Page, title: string) {
+  if (NAVIGATION.includes(title)) await explore(page)
+  await noTips(page)
+  await page.locator(`.jsp-plot .modebar-btn[data-title="${title}"]`).click({ force: true })
+}
 
 /** A real drag-zoom inside a panel's plotting area, from and to fractions of its card; waits for the render. */
 export async function dragZoom(page: Page, panel: string, from: [number, number], to: [number, number]) {
+  await explore(page)
   const c = await cardBox(page, panel)
   await afterRender(page, async () => {
     await page.mouse.move(c.x + c.width * from[0], c.y + c.height * from[1]); await page.mouse.down()

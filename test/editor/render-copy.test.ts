@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { copyOptions, exportCopy, renderCopy, traceUid } from '../../src/editor/render-copy'
+import { copyOptions, exportCopy, lockAxes, renderCopy, traceUid } from '../../src/editor/render-copy'
 import { composeRecipe, createRecipe, swapNodes } from '../../src/index'
 import { deepFreeze } from '../helpers'
 import { sources } from '../recipe/fixtures'
@@ -77,4 +77,12 @@ it("hides Plotly's subtitle placeholder in the render copy only, with or without
   expect(exportCopy(canonical).layout.title).not.toHaveProperty('subtitle')
   const plain = createRecipe(['a'])
   expect(renderCopy(composeRecipe(plain, s), plain, s, { document: 'd', selectionEpoch: 0, generation: 1 }).layout.title).toEqual({ subtitle: { text: '\u200b' } })
+})
+
+it('lockAxes locks every cartesian axis of a copy and leaves the rest and the input alone', () => {
+  const layout = deepFreeze({ xaxis: { range: [0, 1] }, yaxis2: {}, xaxis10: { fixedrange: false }, polar: { radialaxis: {} }, xaxisfoo: {}, legend: { x: 1 } })
+  const locked = lockAxes(layout)
+  expect(locked).toEqual({ xaxis: { range: [0, 1], fixedrange: true }, yaxis2: { fixedrange: true }, xaxis10: { fixedrange: true }, polar: { radialaxis: {} }, xaxisfoo: {}, legend: { x: 1 } })
+  expect(locked.legend).toBe(layout.legend)
+  expect(layout.xaxis).toEqual({ range: [0, 1] })
 })

@@ -28,6 +28,8 @@ const { data, layout, warnings } = compose(
 Plotly.newPlot('chart', data, layout)
 ```
 
+By default a drag across a Plotly plot box-zooms it. For a figure that is only for reading, `Plotly.newPlot('chart', data, { ...layout, dragmode: false }, { scrollZoom: false })` turns drag and wheel zoom off, as the composition example does. To move panels, legends and colour bars, use the editor.
+
 Try the [composition example](examples/browser/index.html) or the [interactive editor](examples/editor/index.html).
 
 ## API
@@ -138,14 +140,16 @@ const editor = createEditor(document.getElementById('editor'), {
   axisTitlePlaceholders: true,   // Plotly's faint "Click to enter … axis title"; never exported. false also turns off
                                  // axis-title editing: an untitled axis has nothing else to click
   historyLimit: 100,
+  mode: 'arrange',        // the default; 'explore' zooms and pans (switch any time with editor.setMode)
 })
 editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
 ```
 
 **What a person can do**
-- **Rearrange.** Each panel is a card with a handle at its top right. Drag a handle onto another card to swap them, or use Enter to select and Alt+Arrow to swap from the keyboard. Esc cancels a drag. Dragging inside a plot still zooms it.
+- **Arrange or explore.** The editor opens in arrange mode. A drag across a plot or the mouse wheel does nothing there, and Plotly's zoom, pan and select buttons are hidden, so moving a panel, legend, colour bar or note never zooms a plot by accident. `editor.setMode('explore')` brings back Plotly's zoom, pan and box select. `editor.setMode('arrange')` locks the plots again and keeps the saved zooms. `editor.mode` says which mode is on. A mode is not part of the recipe and is not an undo step. Only the drawn copy is locked; `editor.figure`, exports and the recipe are the same in both modes.
+- **Rearrange.** Each panel is a card with a handle at its top right. Drag a handle onto another card to swap them, or use Enter to select and Alt+Arrow to swap from the keyboard. Esc cancels a drag.
 - **Edit text.** Click an axis title (or its placeholder), a panel title, the figure title, subtitle or caption to edit it. A source figure's own annotations can be edited and dragged too; give them a `name` so the edit survives a refresh. `editor.startText()` makes the next click add a note, even on a card handle or an add button (pressing Enter on a control instead uses the control and ends the mode; `editor.cancelText()` or Esc also ends it): inside a plot the note belongs to that panel and moves with it; anywhere else it stays on the page. Notes are centred on their point unless they set an anchor. Clearing a note's text removes it. Tags follow panel order, so editing one is reverted with a `tags-follow-order` warning; panel titles and figure texts snap back if dragged.
-- **Zoom and legend clicks are saved.** A zoom becomes the panel's saved range; double-click autoscales. Legend clicks (including a collected entry or a pie label shared by several pies) become saved visibility.
+- **Zoom and legend clicks are saved.** In explore mode a zoom becomes the panel's saved range; double-click autoscales. Legend clicks (including a collected entry or a pie label shared by several pies) become saved visibility.
 - **Move legends and colour bars.** Drag one anywhere on the figure; it stays where it was dropped, and its plot takes back the room. `editor.resetGuides()` returns every one to its automatic place as one undo step (like the commands below, it answers `not-ready` while a render is pending).
 - **Blank slots.** An empty design area, empty group or empty figure shows **Add a plot here**; it emits an `add` event with `{ into, at }`, and your app chooses the source: `editor.apply(r => addPanel(r, source, { into, at }).recipe)`.
 
