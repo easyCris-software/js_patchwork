@@ -7,8 +7,27 @@ describe('textWidth', () => {
   it('measures text from per-character widths', () => {
     expect(textWidth('WWWW', 12)).toBeGreaterThan(textWidth('iiii', 12))
     expect(textWidth('', 12)).toBe(0)
-    expect(textWidth('é', 10)).toBeCloseTo(7, 9) // a character outside the table takes 0.7 em
+    expect(textWidth('€', 10)).toBeCloseTo(7, 9) // a character outside the table takes 0.7 em
     expect(textWidth('ab', 20)).toBeCloseTo((TEXT_WIDTHS.a! + TEXT_WIDTHS.b!) * 20, 9)
+  })
+
+  it('measures the text Plotly draws, not its markup (M4 gate)', () => {
+    expect(textWidth('<b>ab</b>', 10)).toBeCloseTo(textWidth('ab', 10), 9)
+    expect(textWidth('<span style="color:red">a</span><sup>2</sup>', 10)).toBeCloseTo(textWidth('a2', 10), 9)
+    expect(textWidth('a&amp;b', 10)).toBeCloseTo(textWidth('a&b', 10), 9)
+    expect(textWidth('&lt;&gt;&#38;&#x26;', 10)).toBeCloseTo((TEXT_WIDTHS['<']! + TEXT_WIDTHS['>']! + 2 * TEXT_WIDTHS['&']!) * 10, 9)
+    // A line break draws a second line: the widest line counts.
+    expect(textWidth('ab<br>abcd', 10)).toBeCloseTo(textWidth('abcd', 10), 9)
+    expect(textWidth('abcd<BR/>ab', 10)).toBeCloseTo(textWidth('abcd', 10), 9)
+  })
+
+  it('takes wide East Asian characters at 1 em and zero-width marks at none (M4 gate)', () => {
+    expect(textWidth('漢字', 10)).toBeCloseTo(20, 9)
+    expect(textWidth('한국', 10)).toBeCloseTo(20, 9)
+    expect(textWidth('ＡＢ', 10)).toBeCloseTo(20, 9) // full-width Latin
+    expect(textWidth('é', 10)).toBeCloseTo(textWidth('e', 10), 9) // a combining accent
+    expect(textWidth('é', 10)).toBeCloseTo(textWidth('e', 10), 9) // its precomposed form
+    expect(textWidth('a‍b️', 10)).toBeCloseTo(textWidth('ab', 10), 9) // a joiner and a variation selector
   })
 
   it('holds every printable ASCII character', () => {

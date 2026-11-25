@@ -61,6 +61,7 @@
       const recipe = deepFreeze(makeRecipe())
       const frozen = deepFreeze(makeSources())
       window.__api = api
+      window.__wideLegendSources = wideLegendSources
       window.__createEditor = createEditor
       window.__sources = frozen
       window.__pristine = makeSources()

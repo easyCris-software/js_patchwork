@@ -42,7 +42,7 @@ Everything in the v0.2 plan's Global Constraints applies:
 Additions:
 - **Branch:** `feat/v0.3` (created 2026-11-25 at `4cc3084`).
 - **No new `RecipeError` codes, and one new `ComposeWarningCode`, `legends-merged`** (Task 3, the maintainer's K4 decision). New crowding cases reuse `guides-crowded` with their own messages.
-- **No new public API** except `LayoutSpec.mergeLegends` and the recipe edit `setMergeLegends` (Task 3, the K4 decision), and one internal option, `ComposeInternal.measuredLegends` (Task 18), which `src/index.ts` does not export.
+- **No new public API** except `LayoutSpec.mergeLegends` and the recipe edit `setMergeLegends` (Task 3, the K4 decision), the read-only meta field `LegendMeta.estimate` that Task 18 records (amended at the M4 gate: `LegendMeta` is a public type), and one internal option, `ComposeInternal.measuredLegends` (Task 18), which `src/index.ts` does not export.
 - **Final visibility is the only visibility.** After M1, every place compose reads a trace's visibility reads `finalVisible` (or the `visible` callback remap receives). Review Focus 1's three-direction tables pin it; reviewer B checks for any remaining direct `trace.visible` read in `src/compose.ts` and `src/remap.ts`.
 - **Plotly is the oracle for data rules** (M2): every new drop or listing rule gets a positive and a negative fixture that passes on both bundles.
 - **The `npm run e2e` rules stand.** It is headed, needs R and takes about 11 minutes. Run it from a clean `bench/out`, never alongside tsup or render tests, and revert the report's timing-only churn.

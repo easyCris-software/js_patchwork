@@ -84,11 +84,13 @@ export function pieSources() {
 }
 
 /**
- * A legend of 14 wide glyphs per label, which the estimate takes at 0.7 em, beside a plot whose y tick labels it
- * would cover (v0.3 Task 18: the editor measures the drawn legend and gives it its room).
+ * A legend of 14 bold wide glyphs per label, which the estimate measures at the regular weight, beside a plot whose
+ * y tick labels it would cover (v0.3 Task 18: the editor measures the drawn legend and gives it its room).
+ * `longer` gives labels of 22 glyphs, for a source refresh after the legend was measured (M4 gate).
  */
-export function wideLegendSources() {
-  const labels = ['漢字漢字漢字漢字漢字漢字漢字', '仮名仮名仮名仮名仮名仮名仮名']
+export function wideLegendSources(longer = false) {
+  const glyphs = longer ? 'WMWMWMWMWMWMWMWMWMWMWM' : 'WMWMWMWMWMWMWM'
+  const labels = [`<b>${glyphs}</b>`, `<b>${[...glyphs].reverse().join('')}</b>`]
   return {
     n: { data: labels.map((name, k) => ({ type: 'scatter', mode: 'markers', x: [1, 2], y: [k, k + 1], name })) },
     o: { data: [{ type: 'scatter', x: [1, 2], y: [1000000, 2000000] }] },

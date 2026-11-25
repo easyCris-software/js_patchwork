@@ -163,14 +163,15 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   /** The margins each composed figure placed its dragged guides with. */
   const placedWith = new WeakMap<ComposeResult, Margins>()
   /**
-   * Legend sizes measured on the drawn figure of one recipe at one size (Task 18): a legend Plotly drew larger than
-   * its estimate is planned at its drawn size on the next render of that recipe and size, never on another.
+   * Legend sizes measured on the drawn figure of one recipe, set of sources and size (Task 18): a legend Plotly drew
+   * larger than its estimate is planned at its drawn size on the next render of those, never on another (new sources
+   * can rename its entries: M4 gate, reviewer A).
    */
-  let measured: { recipe: Recipe; size: string; boxes: Map<string, { width: number; height: number }> } | undefined
+  let measured: { recipe: Recipe; sources: SourceMap; size: string; boxes: Map<string, { width: number; height: number }> } | undefined
   const projection = () => {
     const recipe = history.current, dimensions = size(), hint = hasDraggedGuides(recipe) ? drawnMargins : undefined
     const dims = JSON.stringify(dimensions)
-    const boxes = measured?.recipe === recipe && measured.size === dims ? measured.boxes : undefined
+    const boxes = measured?.recipe === recipe && measured.sources === sources && measured.size === dims ? measured.boxes : undefined
     const sizeKey = JSON.stringify([dimensions, hint ?? null, boxes ? [...boxes] : null])
     if (!cached || cached.recipe !== recipe || cached.sources !== sources || cached.sizeKey !== sizeKey) {
       const figure = composeRecipeDrawn(recipe, sources, { ...options.composeOptions, ...dimensions }, hint, boxes)
@@ -180,11 +181,11 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     return cached
   }
   /**
-   * After a render: remember its margins, and redraw once (per recipe and size) when its dragged guides were placed
-   * with others, or when a legend drew more than 1 px wider or taller than the room planned for it (Task 18). Both
-   * share one guard, so at most one corrective render follows any render.
+   * After a render: remember its margins, and redraw once (per recipe, sources and size) when its dragged guides were
+   * placed with others, or when a legend drew more than 1 px wider or taller than the room planned for it (Task 18).
+   * Both share one guard, so at most one corrective render follows any render.
    */
-  let corrected: { recipe: Recipe; size: string } | undefined
+  let corrected: { recipe: Recipe; sources: SourceMap; size: string } | undefined
   const followMargins = (view: View) => {
     const bounds = pageBounds(plotDiv)
     if (bounds === undefined) return
@@ -195,9 +196,9 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     const grown = grownLegends(view)
     if (!marginsMoved && grown.size === 0) return
     const sizeNow = JSON.stringify(size())
-    if (corrected?.recipe === view.recipe && corrected.size === sizeNow) return
-    corrected = { recipe: view.recipe, size: sizeNow }
-    if (grown.size > 0) measured = { recipe: view.recipe, size: sizeNow, boxes: grown }
+    if (corrected?.recipe === view.recipe && corrected.sources === view.sources && corrected.size === sizeNow) return
+    corrected = { recipe: view.recipe, sources: view.sources, size: sizeNow }
+    if (grown.size > 0) measured = { recipe: view.recipe, sources: view.sources, size: sizeNow, boxes: grown }
     render()
   }
   /** The owners of legends drawn larger than planned, with their drawn sizes (never smaller than planned). */

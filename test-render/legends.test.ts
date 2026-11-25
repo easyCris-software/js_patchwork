@@ -6,7 +6,7 @@ import { legendEntries, legendSize, showsLegend } from '../src/guides'
 import { LEGEND_TABLE } from '../test/legends.cases'
 import { column, compose, row, wrap, type ComposeResult } from '../src/index'
 import { heat, p1, pA, pB, pC, pLB, pLong } from './legend-figures'
-import { openPage, useBrowser, withEditor } from './serve'
+import { afterRender, openPage, useBrowser, withEditor } from './serve'
 
 useBrowser()
 
@@ -348,7 +348,23 @@ describe.each(['plotly2', 'plotly4'])('a legend drawn wider than its estimate wi
 
   it('gives a legend wider than its estimate its measured room after one render', () => withEditor(bundle, async page => {
     await settle(page)
-    const seen = await page.evaluate(() => {
+    const seen = await look(page)
+    expect(seen.legend.x1, 'the legend fits its strip').toBeLessThanOrEqual(seen.stripRight + 1)
+    const hits = seen.ticks.filter(t => t.x0 < seen.legend.x1 && t.x1 > seen.legend.x0 && t.y0 < seen.legend.y1 && t.y1 > seen.legend.y0)
+    expect(hits, 'no neighbour tick label under the legend').toEqual([])
+    expect(seen.renders, 'one render, then one correction').toBe(2)
+    // A source refresh with longer labels measures afresh (M4 gate, reviewer A): the old size is not reused.
+    await afterRender(page, () => page.evaluate(() => __editor.setSources({ ...__sources, n: (window as any).__wideLegendSources(true).n })))
+    await settle(page)
+    const refreshed = await look(page)
+    expect(refreshed.legend.x1, 'the longer legend fits its strip').toBeLessThanOrEqual(refreshed.stripRight + 1)
+    expect(refreshed.legend.x1, 'and is wider than before').toBeGreaterThan(seen.legend.x1)
+    expect(refreshed.renders, 'one render, then one correction').toBe(4)
+  }, { recipe: 'wide' }))
+
+  /** The drawn legend box, its strip's right edge, the neighbour's y tick labels and the render count. */
+  async function look(page: import('playwright-core').Page) {
+    return page.evaluate(() => {
       const gd = document.querySelector('.jsp-plot') as any, size = gd._fullLayout._size, svg = gd.querySelector('.main-svg').getBoundingClientRect()
       const box = (el: Element) => { const r = el.getBoundingClientRect(); return { x0: r.left - svg.left, x1: r.right - svg.left, y0: r.top - svg.top, y1: r.bottom - svg.top } }
       const panels = (window as any).__editor.figure.layout.meta.compose.panels
@@ -361,9 +377,5 @@ describe.each(['plotly2', 'plotly4'])('a legend drawn wider than its estimate wi
         renders: window.__renderCount,
       }
     })
-    expect(seen.legend.x1, 'the legend fits its strip').toBeLessThanOrEqual(seen.stripRight + 1)
-    const hits = seen.ticks.filter(t => t.x0 < seen.legend.x1 && t.x1 > seen.legend.x0 && t.y0 < seen.legend.y1 && t.y1 > seen.legend.y0)
-    expect(hits, 'no neighbour tick label under the legend').toEqual([])
-    expect(seen.renders, 'one render, then one correction').toBe(2)
-  }, { recipe: 'wide' }))
+  }
 })
