@@ -6,6 +6,7 @@ import {
   showsLegend, visibleColourBars,
   floatAt, floatColourBar, type BarHost, type GroupTitle, type GuideFrame,
 } from './guides'
+import { withDataCache } from './data'
 import { collectLegends, effectiveGuides, groupId, namespaceLegendGroup } from './legend'
 import { mergeFigureSettings } from './merge'
 import { declaredAreas, placeChildren, trackSizes, type Placement } from './placement'
@@ -65,6 +66,10 @@ export interface ComposeInternal {
 }
 
 export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal = {}): ComposeResult {
+  return withDataCache(() => composeTreeOnce(top, options, allowEmptyRoot, internal))
+}
+
+function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal): ComposeResult {
   const warnings: ComposeWarning[] = []
   const requestedGap = { x: options.gap?.x ?? DEFAULT_GAP.x, y: options.gap?.y ?? DEFAULT_GAP.y }
   const explicitGap = { x: options.gap?.x !== undefined, y: options.gap?.y !== undefined }
@@ -97,14 +102,25 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const draggedAxes = (node: PanelNode) => (node.id === undefined ? undefined : internal.floating?.axes?.get(node.id))
   /** A panel's bars that stand in its own strip: those `barsOf` lists, less the dragged ones. */
   const stripBarsOf = (node: PanelNode) => barsOf(node).filter(e => !dragged(node, e.index))
-  /** A panel's drawn shared colour axes that take room, by source id, with their bar and identity (guides plan, M4). */
+  /** A panel's drawn shared colour axes that take room, by source id, with their bar (guides plan, M4). */
   const axisBarsOf = (node: PanelNode) => {
     const layout = node.figure.layout ?? {}
-    const traces = node.figure.data.map((t, k) => ({ ...t, visible: finalVisible(node.id, k, t) }))
     return drawnColourAxes(node.figure, visibleIn(node)).map(id => {
       const axis = isObj(layout[id]) ? (layout[id] as Layout) : {}
-      return { id, bar: normalizeBar(isObj(axis.colorbar) ? axis.colorbar : {}), identity: colourAxisIdentity(axis, traces, id), dragged: draggedAxes(node)?.has(id) === true }
+      return { id, bar: normalizeBar(isObj(axis.colorbar) ? axis.colorbar : {}), dragged: draggedAxes(node)?.has(id) === true }
     }).filter(a => !isSourcePositioned(a.bar))
+  }
+  /** What a panel's colour axis draws, computed only where axes can merge: in a collect scope (review P2). */
+  const axisIdentities = new Map<PanelNode, Map<string, string | undefined>>()
+  const axisIdentityOf = (node: PanelNode, id: string) => {
+    let byId = axisIdentities.get(node)
+    if (byId === undefined) axisIdentities.set(node, byId = new Map())
+    if (!byId.has(id)) {
+      const layout = node.figure.layout ?? {}
+      const traces = node.figure.data.map((t, k) => ({ ...t, visible: finalVisible(node.id, k, t) }))
+      byId.set(id, colourAxisIdentity(isObj(layout[id]) ? (layout[id] as Layout) : {}, traces, id))
+    }
+    return byId.get(id)
   }
 
   // Legends (guides plan, M2): a plot's own legend, or a collect scope's pooled one, with its style and size.
@@ -246,7 +262,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     const axisSeen = new Set<string>()
     for (const panel of ranked) {
       for (const a of axisBarsOf(panel)) {
-        if (a.identity !== undefined) { if (axisSeen.has(a.identity)) continue; axisSeen.add(a.identity) }
+        const identity = axisIdentityOf(panel, a.id)
+        if (identity !== undefined) { if (axisSeen.has(identity)) continue; axisSeen.add(identity) }
         if (!a.dragged) distinct.push(a.bar) // the first of its identity stands; dragged, the whole group floats with it
       }
     }
@@ -565,7 +582,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     const p = placed[i]!
     if (p.mode !== 'collect' || p.scope === undefined) continue
     const list = scopeAxes.get(p.scope) ?? []
-    for (const a of axisBarsOf(p.node)) list.push({ i, id: a.id, out: remapped[i]!.colorAxes[a.id]!, identity: a.identity, bar: a.bar, dragged: a.dragged })
+    for (const a of axisBarsOf(p.node)) list.push({ i, id: a.id, out: remapped[i]!.colorAxes[a.id]!, identity: axisIdentityOf(p.node, a.id), bar: a.bar, dragged: a.dragged })
     scopeAxes.set(p.scope, list)
   }
   /** Points a panel's traces on colour axis `from` at `to`. */

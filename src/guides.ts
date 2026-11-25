@@ -1,4 +1,4 @@
-import { decodeTypedArraySpec, dropsForNoData, pieLength } from './data'
+import { cachedFor, dataLength, decodeTypedArraySpec, dropsForNoData, pieLength } from './data'
 import { groupId, legendKey } from './legend'
 import type { GuidePosition, Rect, Trace } from './types'
 
@@ -19,12 +19,10 @@ const LINE_BARS = new Set(['parcoords', 'parcats'])
 /** Plotly's scatter default: `lines+markers` below this many points, `lines` from it up. */
 const PTS_LINESONLY = 20
 
-const length = (v: unknown) => (Array.isArray(v) || ArrayBuffer.isView(v) ? (v as ArrayLike<unknown>).length : undefined)
-
-/** Whether a scatter's markers are drawn: an explicit `mode`, else Plotly's default by point count. */
+/** Whether a scatter's markers are drawn: an explicit `mode`, else Plotly's default by point count (base64 points count too, review P2). */
 function drawsMarkers(trace: Trace): boolean {
   if (typeof trace.mode === 'string') return trace.mode.split('+').includes('markers')
-  const x = length(trace.x), y = length(trace.y)
+  const x = dataLength(trace.x), y = dataLength(trace.y)
   const points = x !== undefined && y !== undefined ? Math.min(x, y) : (y ?? x ?? 0)
   return points < PTS_LINESONLY
 }
@@ -421,6 +419,9 @@ export function placeLegend(
  * number or there are none.
  */
 function extent(spec: unknown): [number, number] | undefined {
+  return typeof spec === 'object' && spec !== null ? cachedFor('extent', spec, () => extentOf(spec)) : extentOf(spec)
+}
+function extentOf(spec: unknown): [number, number] | undefined {
   const value = decodeTypedArraySpec(spec) ?? spec // a base64 typed-array spec is data (M4 gate)
   let min = Infinity, max = -Infinity
   const take = (n: number) => { if (!Number.isFinite(n)) return false; if (n < min) min = n; if (n > max) max = n; return true }

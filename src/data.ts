@@ -20,6 +20,9 @@ const ARRAYS: Record<string, new (buffer: ArrayBuffer) => ArrayLike<number>> = {
  */
 export function decodeTypedArraySpec(v: unknown): ArrayLike<number> | undefined {
   if (!isTypedArraySpec(v)) return undefined
+  return cachedFor('decoded', v, () => decode(v))
+}
+function decode(v: { dtype: string; bdata: string | ArrayBuffer }): ArrayLike<number> | undefined {
   const Array = ARRAYS[v.dtype]
   if (Array === undefined) return undefined
   let buffer: ArrayBuffer
@@ -38,7 +41,31 @@ function specShape(spec: { dtype: string; bdata: string | ArrayBuffer; shape?: u
   const bytes = typeof data === 'string' ? Math.floor((data.replace(/=+$/, '').length * 3) / 4) : data.byteLength
   return [Math.floor(bytes / (ITEM_BYTES[spec.dtype] ?? 1))]
 }
+/**
+ * Values computed from source data (a decoded typed-array spec, an extent) reused for one composition (review P2:
+ * nine 100k-point plotly.py panels decoded their colours 99 times per compose). Keyed by the source objects, which
+ * compose never mutates; outside a composition nothing is kept.
+ */
+let tables: Map<string, WeakMap<object, unknown>> | undefined
+/** Runs `fn` as one composition: data computed inside it is computed once. */
+export function withDataCache<T>(fn: () => T): T {
+  if (tables !== undefined) return fn()
+  tables = new Map()
+  try { return fn() } finally { tables = undefined }
+}
+/** `compute()` for `key`, once per composition under `table`. */
+export function cachedFor<V>(table: string, key: object, compute: () => V): V {
+  if (tables === undefined) return compute()
+  let entries = tables.get(table)
+  if (entries === undefined) tables.set(table, entries = new WeakMap())
+  if (entries.has(key)) return entries.get(key) as V
+  const value = compute()
+  entries.set(key, value)
+  return value
+}
+
 /** An array's length (typed arrays and typed-array specs included), or undefined for anything else: Plotly ignores a non-array data key. */
+export const dataLength = (v: unknown) => length(v)
 const length = (v: unknown) => {
   if (Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView))) return (v as ArrayLike<unknown>).length
   return isTypedArraySpec(v) ? specShape(v)[0] : undefined

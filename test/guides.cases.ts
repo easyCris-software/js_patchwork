@@ -67,6 +67,8 @@ export const TRUTH_TABLE: ReadonlyArray<{ name: string; trace: Trace; hosts: Bar
   { name: 'contour z:[]', trace: { type: 'contour', z: [] }, hosts: [] },
   { name: 'histogram2d without y', trace: { type: 'histogram2d', x: n }, hosts: [] },
   { name: 'scatter markers + colorbar{}, no points', trace: { type: 'scatter', mode: 'markers', x: [], y: [], marker: { color: [], colorbar: {} } }, hosts: [] },
+  // Plotly counts base64 points too: 30 of them without a mode draw lines only, so no marker bar (review P2).
+  { name: 'scatter no mode, 30 base64 points', trace: { type: 'scatter', x: f8(...points(30)), y: f8(...points(30)), marker: { color: points(30), colorbar: {} } }, hosts: [] },
   { name: 'heatmap base64 z with shape', trace: { type: 'heatmap', z: { ...f8(1, 2, 3, 4), shape: '2,2' } }, hosts: [''] },
   { name: 'heatmap base64 1-D z with x and y', trace: { type: 'heatmap', z: f8(1, 2), x: [1, 2], y: [1, 1] }, hosts: [''] },
   { name: 'heatmap empty base64 z', trace: { type: 'heatmap', z: { dtype: 'f8', bdata: '', shape: '0,0' } }, hosts: [] },

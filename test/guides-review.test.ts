@@ -1,6 +1,6 @@
 // Guides plan, M2 follow-up review (2026-11-24): each test reproduces a finding of the maintainer's review first.
 // Measured values come from scratchpad probes on plotly.js 2.35.2 and 4.3.0 (identical on both), ledgered.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { barIdentity, legendEntries, legendSize, visibleColourBars } from '../src/guides'
 import { compose, DEFAULT_MARGIN, plot, row, wrap } from '../src/index'
 import type { ComposeMeta, Figure, Layout, Trace } from '../src/types'
@@ -179,5 +179,35 @@ describe('review L3: a plot the design has no area for', () => {
     expect(out.warnings.map(w => w.code)).toEqual(['dropped-panels'])
     expect(metaOf(out.layout).legends).toEqual([])
     expect(metaOf(out.layout).panels[0]!.rect.x1).toBe(1)
+  })
+})
+
+describe('review P2: base64 data', () => {
+  const f8 = (values: number[]) => ({ dtype: 'f8', bdata: btoa(String.fromCharCode(...new Uint8Array(new Float64Array(values).buffer))) })
+  const points = Array.from({ length: 30 }, (_, i) => i)
+  it('reads the point count of base64 coordinates, as Plotly does, so it reserves no room for a bar never drawn', () => {
+    const scatter = (x: unknown, y: unknown): Trace => ({ type: 'scatter', x, y, marker: { color: points, colorbar: {} } })
+    expect(visibleColourBars(scatter(f8(points), f8(points)))).toEqual([])
+    const panels = (x: unknown, y: unknown) => metaOf(compose(row(plot(fig([scatter(x, y)])), plot(fig([{ type: 'scatter', x: [1], y: [1] }]))), size).layout).panels
+    expect(panels(f8(points), f8(points))).toEqual(panels(points, points))
+  })
+  it('decodes each base64 colour array at most once per composition', () => {
+    const plotlyPy = (k: number): Figure => ({
+      data: [{ type: 'scatter', mode: 'markers', x: f8(points), y: f8(points), marker: { color: f8(points.map(v => v + k)), coloraxis: 'coloraxis' } }],
+      layout: { coloraxis: { colorscale: 'Viridis' } },
+    })
+    const ownBar = (k: number): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x: points, y: points, marker: { color: f8(points.map(v => v + k)), colorbar: {} } }] })
+    for (const [name, make] of [['colour axes', plotlyPy], ['own bars', ownBar]] as const) {
+      for (const guides of ['keep', 'collect'] as const) {
+        const nine = Array.from({ length: 9 }, (_, k) => plot(make(k)))
+        const decode = vi.spyOn(globalThis, 'atob')
+        try {
+          compose(wrap(nine, { ncol: 3, guides }), size)
+          expect(decode.mock.calls.length, `${name}, ${guides}`).toBeLessThanOrEqual(9)
+        } finally {
+          decode.mockRestore()
+        }
+      }
+    }
   })
 })
