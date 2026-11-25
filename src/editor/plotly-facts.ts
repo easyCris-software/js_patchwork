@@ -26,6 +26,23 @@ export function pageBounds(gd: HTMLElement): { l: number; t: number; w: number; 
   return w > 0 && h > 0 ? { l, t, w, h, width: l + w + r, height: t + h + b } : undefined
 }
 
+/**
+ * Each drawn legend's box in px, by legend id (`legend`, `legend2`, …): the size of its background rect, which
+ * Plotly sizes to its entries (v0.3 Task 18). A legend Plotly did not draw is absent.
+ */
+export function legendBoxes(gd: HTMLElement): Map<string, { width: number; height: number }> {
+  const boxes = new Map<string, { width: number; height: number }>()
+  for (const group of Array.from(gd.querySelectorAll('.infolayer > g'))) {
+    const id = (group.getAttribute('class') ?? '').split(' ')[0] ?? ''
+    if (!/^legend\d*$/.test(id)) continue
+    const bg = group.querySelector('rect.bg')
+    if (bg === null) continue
+    const width = Number(bg.getAttribute('width')), height = Number(bg.getAttribute('height'))
+    if (Number.isFinite(width) && Number.isFinite(height) && width > 0) boxes.set(id, { width, height })
+  }
+  return boxes
+}
+
 const TYPES = new Set(['linear', 'log', 'date', 'category', 'multicategory'])
 
 /** The axis type, categories in order and title Plotly actually drew. */

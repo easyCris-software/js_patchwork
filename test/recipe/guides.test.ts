@@ -220,6 +220,20 @@ describe('review P2: margins Plotly drew', () => {
   })
 })
 
+describe('measured legend sizes (Task 18)', () => {
+  it('uses a measured legend size when the editor gives one', () => {
+    const s = sources(), r = createRecipe(['a', 'c'])
+    const plain = composeRecipeDrawn(r, s, size)
+    const estimate = metaOf(plain.layout).legends[0]!.estimate
+    expect(estimate.width).toBeGreaterThan(0)
+    expect(estimate.width).toBeLessThan(250)
+    const measured = composeRecipeDrawn(r, s, size, undefined, new Map([['p2', { width: 250, height: 40 }]]))
+    expect(metaOf(measured.layout).legends[0]!.estimate).toEqual({ width: 250, height: 40 })
+    expect(strip(measured.layout, 'p2') * 880).toBeCloseTo(strip(plain.layout, 'p2') * 880 + (250 - estimate.width), 6)
+    expect(composeRecipeDrawn(r, s, size, undefined, new Map([['p9', { width: 250, height: 40 }]])).layout).toEqual(plain.layout)
+  })
+})
+
 describe('floated and source colour bars side by side (K11)', () => {
   it('converts only the bars compose floated', () => {
     const undrawn = heat({ visible: 'legendonly', colorbar: { xref: 'container' } })

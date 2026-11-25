@@ -20,6 +20,8 @@ const two = (prefix: string, layout?: Layout): Figure => ({
 })
 const one = (name: string, extra: Partial<Trace> = {}): Figure => ({ data: [{ type: 'scatter', mode: 'markers', name, x: [1, 2], y: [1, 2], ...extra }] })
 const metaOf = (layout: Layout) => (layout.meta as { compose: ComposeMeta }).compose
+/** Each drawn legend's id and owner. */
+const owners = (layout: Layout) => metaOf(layout).legends.map(l => ({ id: l.id, owner: l.owner }))
 
 describe('the legend truth table', () => {
   it('implements the legend truth table', () => {
@@ -60,17 +62,17 @@ describe('legends in compose', () => {
     expect(data.map(t => t.legend)).toEqual([undefined, undefined, undefined])
     expect(data.map(t => t.showlegend)).toEqual([undefined, undefined, undefined])
     expect(layout.showlegend).toBe(true)
-    expect(metaOf(layout).legends).toEqual([{ id: 'legend', owner: { kind: 'scope', composition: null, panels: ['panel-1', 'panel-2', 'panel-3'] } }])
+    expect(owners(layout)).toEqual([{ id: 'legend', owner: { kind: 'scope', composition: null, panels: ['panel-1', 'panel-2', 'panel-3'] } }])
   })
   it("leaves a collect scope without a legend when none of its plots lists an entry", () => {
     const hidden = wrap([one('k', { showlegend: false }), { data: [{ type: 'heatmap', z: [[1]] }] }], { guides: 'collect' })
     const { layout } = compose(row(hidden, two('a')))
-    expect(metaOf(layout).legends).toEqual([{ id: 'legend', owner: { kind: 'panel', panel: 'panel-3' } }])
+    expect(owners(layout)).toEqual([{ id: 'legend', owner: { kind: 'panel', panel: 'panel-3' } }])
   })
   it("keeps a keep child's legend inside a collect scope", () => {
     const { data, layout } = compose(wrap([one('k'), wrap([two('b')], { guides: 'keep' }), one('m')], { guides: 'collect' }))
     expect(data.map(t => t.legend)).toEqual([undefined, 'legend2', 'legend2', undefined])
-    expect(metaOf(layout).legends).toEqual([
+    expect(owners(layout)).toEqual([
       { id: 'legend', owner: { kind: 'scope', composition: null, panels: ['panel-1', 'panel-3'] } },
       { id: 'legend2', owner: { kind: 'panel', panel: 'panel-2' } },
     ])
@@ -102,12 +104,12 @@ describe('legends in compose', () => {
   })
   it("records each legend's owner in meta.legends", () => {
     const { layout } = compose(row(two('a', undefined), wrap([two('b'), two('c')], { guides: 'collect' })))
-    expect(metaOf(layout).legends).toEqual([
+    expect(owners(layout)).toEqual([
       { id: 'legend', owner: { kind: 'panel', panel: 'panel-1' } },
       { id: 'legend2', owner: { kind: 'scope', composition: null, panels: ['panel-2', 'panel-3'] } },
     ])
     const named = compose({ kind: 'composition', id: 'g', layout: { guides: 'collect' }, children: [plot(two('b'))] })
-    expect(metaOf(named.layout).legends).toEqual([{ id: 'legend', owner: { kind: 'scope', composition: 'g', panels: ['panel-1'] } }])
+    expect(owners(named.layout)).toEqual([{ id: 'legend', owner: { kind: 'scope', composition: 'g', panels: ['panel-1'] } }])
   })
   it('never mutates its sources', () => {
     const sources = deepFreeze([two('a', { legend: { bgcolor: '#eee' } }), { data: [{ type: 'pie', labels: ['a'], values: [1] }] }]) as Figure[]

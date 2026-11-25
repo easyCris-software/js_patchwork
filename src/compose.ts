@@ -68,6 +68,11 @@ export interface ComposeInternal {
    * position is converted with them, since Plotly's automargin can widen the composed margins (review P2).
    */
   drawnMargins?: { t: number; r: number; b: number; l: number }
+  /**
+   * Legend sizes, in px, the editor measured when it drew this recipe last (Task 18), by owner id: a panel (its own
+   * legend) or the composition that starts a collect scope. A legend with one is planned at that size.
+   */
+  measuredLegends?: ReadonlyMap<string, { width: number; height: number }>
 }
 
 export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal = {}): ComposeResult {
@@ -157,7 +162,13 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
    * text's group is the one it will have in the composed figure (M2 gate, reviewer A I2): a source group (per
    * plot), the legend's pie group, or a collected group linking duplicates. Groups make Plotly draw it grouped.
    */
-  const legendPlan = (nodes: readonly PanelNode[], scope: boolean, merge = true): LegendPlan => {
+  const legendPlan = (nodes: readonly PanelNode[], scope: boolean, merge = true, owner?: string): LegendPlan => {
+    const plan = estimatedLegendPlan(nodes, scope, merge)
+    // The size the editor measured for this legend's owner when it drew it last (Task 18), else the estimate.
+    const measured = owner === undefined ? undefined : internal.measuredLegends?.get(owner)
+    return measured === undefined ? plan : { ...plan, size: { width: measured.width, height: measured.height } }
+  }
+  const estimatedLegendPlan = (nodes: readonly PanelNode[], scope: boolean, merge: boolean): LegendPlan => {
     const style = legendStyleOf(nodes, scope), members = scope ? nodes.filter(contributes) : nodes, pooled = scope && merge && pools(style)
     const lists = members.map(node => legendEntries(node.figure, visibleIn(node)))
     const uses = new Map<string, number>()
@@ -210,7 +221,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   /** A plot's own legend outside every collect scope: when Plotly would show one for it alone. */
   const ownLegendOf = (node: PanelNode): LegendPlan | undefined => {
     let plan = ownLegends.get(node)
-    if (plan === undefined) ownLegends.set(node, plan = showsLegend(node.figure, visibleIn(node)) ? legendPlan([node], false) : null)
+    if (plan === undefined) ownLegends.set(node, plan = showsLegend(node.figure, visibleIn(node)) ? legendPlan([node], false, true, node.id) : null)
     return plan ?? undefined
   }
 
@@ -262,7 +273,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       room.right = Math.max(room.right, own.right); room.bottom = Math.max(room.bottom, own.bottom)
     }
     // Room for the bars that will stand in the strip: those that stand (in creation order) and were not dragged.
-    const legend = panels.some(contributes) ? legendPlan(panels, true, node.layout.mergeLegends !== false) : undefined
+    const legend = panels.some(contributes) ? legendPlan(panels, true, node.layout.mergeLegends !== false, node.id) : undefined
     const rank = (n: PanelNode) => { const k = n.id === undefined ? -1 : options.panelOrder?.indexOf(n.id) ?? -1; return k < 0 ? Infinity : k }
     const ranked = [...panels].sort((a, b) => rank(a) - rank(b))
     const entries = ranked.flatMap(panel => barsOf(panel).map(e => ({ node: panel, index: e.index, trace: e.trace, bar: e.bar, identity: barIdentity(e.trace, e.host) })))
@@ -528,11 +539,13 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     if (drawn.get(owner) !== true || legendIds.has(owner)) continue
     const id = legends.length === 0 ? 'legend' : `legend${legends.length + 1}`
     legendIds.set(owner, id)
+    const plan = owner.startsWith('scope:') ? scopeLegends.get(p.scope!)?.plan : ownLegendOf(p.node)
     legends.push({
       id,
       owner: owner.startsWith('scope:')
         ? { kind: 'scope', composition: scopeGroups.get(p.scope!) ?? null, panels: order.filter(k => ownerOf(k) === owner).map(k => ids[k] as string) }
         : { kind: 'panel', panel: ids[i] as string },
+      estimate: plan === undefined ? { width: 0, height: 0 } : { width: plan.size.width, height: plan.size.height },
     })
   }
   // Route each owner's traces and shapes to its legend (`legend` is Plotly's default and is not written). Plots

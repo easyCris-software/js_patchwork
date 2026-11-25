@@ -110,7 +110,7 @@ describe('compose() setup and bookkeeping', () => {
     const { data, layout } = compose([pair('A', { showlegend: false }), pair('B')])
     expect(data.map(t => t.showlegend)).toEqual([false, false, undefined, undefined])
     expect(layout.showlegend).toBe(true)
-    expect((layout.meta as { compose: { legends: unknown } }).compose.legends).toEqual([{ id: 'legend', owner: { kind: 'panel', panel: 'panel-2' } }])
+    expect((layout.meta as { compose: { legends: Array<{ id: string; owner: unknown }> } }).compose.legends.map(l => ({ id: l.id, owner: l.owner }))).toEqual([{ id: 'legend', owner: { kind: 'panel', panel: 'panel-2' } }])
   })
   it('switches the legend on when collection leaves one visible entry', () => {
     const treated = () => fig({ type: 'bar', name: 'Treated', marker: { color: 'red' } })

@@ -42,10 +42,14 @@ export function composeRecipe(recipe: Recipe, sources: SourceMap, options: Compo
 
 /**
  * `composeRecipe`, placing dragged guides with the margins Plotly drew last (the editor's previous render), so a
- * guide stays where it was dropped when Plotly's automargin widened the composed margins (review P2). Internal to
- * the editor; not exported from the package.
+ * guide stays where it was dropped when Plotly's automargin widened the composed margins (review P2), and planning
+ * each legend whose drawn box the editor measured at that size (Task 18). Internal to the editor; not exported from
+ * the package.
  */
-export function composeRecipeDrawn(recipe: Recipe, sources: SourceMap, options: ComposeOptions = {}, drawnMargins?: { t: number; r: number; b: number; l: number }): ComposeResult {
+export function composeRecipeDrawn(
+  recipe: Recipe, sources: SourceMap, options: ComposeOptions = {}, drawnMargins?: { t: number; r: number; b: number; l: number },
+  measuredLegends?: ReadonlyMap<string, { width: number; height: number }>,
+): ComposeResult {
   parseRecipe(recipe)
   const warnings: ComposeWarning[] = []
   const resolved = new Map<string, ResolvedSource>()
@@ -113,7 +117,7 @@ export function composeRecipeDrawn(recipe: Recipe, sources: SourceMap, options: 
     if (byIndex.size > 0) bars.set(panel.id, byIndex)
     if (byAxis.size > 0) axes.set(panel.id, byAxis)
   }
-  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars, axes }, ...(drawnMargins && { drawnMargins }) })
+  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars, axes }, ...(drawnMargins && { drawnMargins }), ...(measuredLegends && { measuredLegends }) })
   warnings.push(...composed.warnings)
 
   const meta = (composed.layout.meta as { compose: ComposeMeta }).compose

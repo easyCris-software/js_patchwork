@@ -6,7 +6,7 @@ import { legendEntries, legendSize, showsLegend } from '../src/guides'
 import { LEGEND_TABLE } from '../test/legends.cases'
 import { column, compose, row, wrap, type ComposeResult } from '../src/index'
 import { heat, p1, pA, pB, pC, pLB, pLong } from './legend-figures'
-import { openPage, useBrowser } from './serve'
+import { openPage, useBrowser, withEditor } from './serve'
 
 useBrowser()
 
@@ -333,4 +333,37 @@ describe.each(['plotly2', 'plotly4'])('grouped legends with %s', bundle => {
     expect(m.fills).toHaveLength(1)
     expect(m.legends[0]!.box.y1).toBeLessThanOrEqual(m.fills[0]!.y0)
   }))
+})
+
+describe.each(['plotly2', 'plotly4'])('a legend drawn wider than its estimate with %s (Task 18)', bundle => {
+  /** Waits until no render has started for 400 ms: a corrective render may follow the first. */
+  async function settle(page: import('playwright-core').Page) {
+    for (let last = -1; ;) {
+      const now = await page.evaluate(() => window.__renderCount)
+      if (now === last) return
+      last = now
+      await page.waitForTimeout(400)
+    }
+  }
+
+  it('gives a legend wider than its estimate its measured room after one render', () => withEditor(bundle, async page => {
+    await settle(page)
+    const seen = await page.evaluate(() => {
+      const gd = document.querySelector('.jsp-plot') as any, size = gd._fullLayout._size, svg = gd.querySelector('.main-svg').getBoundingClientRect()
+      const box = (el: Element) => { const r = el.getBoundingClientRect(); return { x0: r.left - svg.left, x1: r.right - svg.left, y0: r.top - svg.top, y1: r.bottom - svg.top } }
+      const panels = (window as any).__editor.figure.layout.meta.compose.panels
+      const own = panels.find((p: any) => p.id === 'p2'), other = panels.find((p: any) => p.id === 'p3')
+      const ya = gd._fullLayout[other.axes.y[0].replace(/^y/, 'yaxis')]
+      return {
+        legend: box(gd.querySelector('.infolayer .legend .bg')),
+        stripRight: size.l + own.cell.x1 * size.w,
+        ticks: Array.from(gd.querySelectorAll(`.yaxislayer-above .${ya._id}tick text`)).map(t => box(t as Element)),
+        renders: window.__renderCount,
+      }
+    })
+    expect(seen.legend.x1, 'the legend fits its strip').toBeLessThanOrEqual(seen.stripRight + 1)
+    const hits = seen.ticks.filter(t => t.x0 < seen.legend.x1 && t.x1 > seen.legend.x0 && t.y0 < seen.legend.y1 && t.y1 > seen.legend.y0)
+    expect(hits, 'no neighbour tick label under the legend').toEqual([])
+    expect(seen.renders, 'one render, then one correction').toBe(2)
+  }, { recipe: 'wide' }))
 })

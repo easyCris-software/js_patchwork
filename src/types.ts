@@ -99,6 +99,8 @@ export interface LegendMeta {
   id: string
   /** A scope's `composition` is the id of the group that starts it (null without one); `panels` lists its panels in creation order. */
   owner: { kind: 'panel'; panel: string } | { kind: 'scope'; composition: string | null; panels: string[] }
+  /** The box size, in px, its room was planned for: compose's estimate, or the size the editor measured (v0.3 Task 18). */
+  estimate: { width: number; height: number }
 }
 export interface ComposeMeta {
   version: '0.2'

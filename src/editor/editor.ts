@@ -11,7 +11,7 @@ import { commands, resetGuides, type CommandContext, type CommandOutcome } from 
 import { History } from './history'
 import { createOverlay } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
-import { liveAnnotationSize, liveAxisFacts, pageBounds, plotArea } from './plotly-facts'
+import { legendBoxes, liveAnnotationSize, liveAxisFacts, pageBounds, plotArea } from './plotly-facts'
 import { exportCopy, renderCopy } from './render-copy'
 import { Renderer, type View } from './renderer'
 import { EditorError, type CommandResult, type Editor, type EditorEvents, type EditorOptions } from './types'
@@ -162,17 +162,28 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   type Margins = { t: number; r: number; b: number; l: number }
   /** The margins each composed figure placed its dragged guides with. */
   const placedWith = new WeakMap<ComposeResult, Margins>()
+  /**
+   * Legend sizes measured on the drawn figure of one recipe at one size (Task 18): a legend Plotly drew larger than
+   * its estimate is planned at its drawn size on the next render of that recipe and size, never on another.
+   */
+  let measured: { recipe: Recipe; size: string; boxes: Map<string, { width: number; height: number }> } | undefined
   const projection = () => {
     const recipe = history.current, dimensions = size(), hint = hasDraggedGuides(recipe) ? drawnMargins : undefined
-    const sizeKey = JSON.stringify([dimensions, hint ?? null])
+    const dims = JSON.stringify(dimensions)
+    const boxes = measured?.recipe === recipe && measured.size === dims ? measured.boxes : undefined
+    const sizeKey = JSON.stringify([dimensions, hint ?? null, boxes ? [...boxes] : null])
     if (!cached || cached.recipe !== recipe || cached.sources !== sources || cached.sizeKey !== sizeKey) {
-      const figure = composeRecipeDrawn(recipe, sources, { ...options.composeOptions, ...dimensions }, hint)
+      const figure = composeRecipeDrawn(recipe, sources, { ...options.composeOptions, ...dimensions }, hint, boxes)
       placedWith.set(figure, hint ?? (figure.layout.margin as Margins))
       cached = { recipe, sources, sizeKey, figure }
     }
     return cached
   }
-  /** After a render: remember its margins, and redraw once (per recipe and size) when its dragged guides were placed with others. */
+  /**
+   * After a render: remember its margins, and redraw once (per recipe and size) when its dragged guides were placed
+   * with others, or when a legend drew more than 1 px wider or taller than the room planned for it (Task 18). Both
+   * share one guard, so at most one corrective render follows any render.
+   */
   let corrected: { recipe: Recipe; size: string } | undefined
   const followMargins = (view: View) => {
     const bounds = pageBounds(plotDiv)
@@ -180,12 +191,28 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     const margins: Margins = { l: bounds.l, t: bounds.t, r: bounds.width - bounds.l - bounds.w, b: bounds.height - bounds.t - bounds.h }
     drawnMargins = margins
     const used = placedWith.get(view.figure)
-    if (!hasDraggedGuides(view.recipe) || used === undefined) return
-    if (!(['t', 'r', 'b', 'l'] as const).some(k => Math.abs(margins[k] - used[k]) > 0.5)) return
+    const marginsMoved = hasDraggedGuides(view.recipe) && used !== undefined && (['t', 'r', 'b', 'l'] as const).some(k => Math.abs(margins[k] - used[k]) > 0.5)
+    const grown = grownLegends(view)
+    if (!marginsMoved && grown.size === 0) return
     const sizeNow = JSON.stringify(size())
     if (corrected?.recipe === view.recipe && corrected.size === sizeNow) return
     corrected = { recipe: view.recipe, size: sizeNow }
+    if (grown.size > 0) measured = { recipe: view.recipe, size: sizeNow, boxes: grown }
     render()
+  }
+  /** The owners of legends drawn larger than planned, with their drawn sizes (never smaller than planned). */
+  const grownLegends = (view: View) => {
+    const grown = new Map<string, { width: number; height: number }>()
+    const legends = (view.figure.layout.meta as { compose?: ComposeMeta } | undefined)?.compose?.legends ?? []
+    const drawn = legendBoxes(plotDiv)
+    for (const legend of legends) {
+      const box = drawn.get(legend.id), owner = legend.owner.kind === 'panel' ? legend.owner.panel : legend.owner.composition
+      if (box === undefined || owner === null) continue
+      if (box.width > legend.estimate.width + 1 || box.height > legend.estimate.height + 1) {
+        grown.set(owner, { width: Math.max(box.width, legend.estimate.width), height: Math.max(box.height, legend.estimate.height) })
+      }
+    }
+    return grown
   }
 
   // ---- Plotly events, bound to the view that emitted them.

@@ -31,7 +31,7 @@
   <script type="module">
     import * as api from '../../dist/index.js'
     import { createEditor } from '../../dist/editor.js'
-    import { axisSources, barSources, collectedSources, marginSources, pieSources, rangedSources, sources } from './sources.js'
+    import { axisSources, barSources, collectedSources, marginSources, pieSources, rangedSources, sources, wideLegendSources } from './sources.js'
 
     const params = new URLSearchParams(location.search)
     const deepFreeze = value => {
@@ -51,6 +51,7 @@
       bars: [() => ({ ...api.createRecipe(['l', 'h']), options: { margin: { t: 90, b: 30, r: 200 } } }), barSources],
       axes: [() => ({ ...api.createRecipe(['v', 'w']), options: { margin: { t: 90, b: 30, r: 200 } } }), axisSources],
       margins: [() => ({ ...api.createRecipe(['m']), options: { margin: { t: 90, b: 30, r: 200 } } }), marginSources],
+      wide: [() => api.createRecipe(['n', 'o']), wideLegendSources],
     }
 
     try {
