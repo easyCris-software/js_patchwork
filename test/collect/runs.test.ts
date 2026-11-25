@@ -1,7 +1,7 @@
 // Axis and title runs over the compact per-side grid (axis-collection plan, Tasks 2-3; spec §4, §6.1, §6.4).
 // The fixtures are patchwork 1.3.2's results for the R comparison's three partial cases and the reference cases.
 import { describe, expect, it } from 'vitest'
-import { axisRuns, type AxisRun, type RunCell } from '../../src/collect/runs'
+import { axisRuns, titleRuns, type AxisRun, type RunCell } from '../../src/collect/runs'
 
 const cell = (id: string, t: number, l: number, b = t, r = l): RunCell => ({ id, area: { t, l, b, r }, kind: 'panel' })
 const hidden = (runs: AxisRun[]) => runs.flatMap(r => r.members.filter(m => m !== r.kept)).sort()
@@ -48,8 +48,52 @@ describe('axisRuns', () => {
     expect(axisRuns([cell('w', 1, 1, 1, 2), cell('n', 2, 1)], 'bottom', () => 'A')).toEqual([])
   })
 
-  it('a spanning panel counts once, and a run needs two distinct members', () => {
+  it('a spanning panel counts once, and a run needs two distinct members (axes)', () => {
     expect(axisRuns([cell('w', 1, 1, 1, 2), cell('v', 2, 1, 2, 2)], 'bottom', () => 'A')).toEqual([{ side: 'bottom', kept: 'v', members: ['w', 'v'] }])
     expect(axisRuns([cell('solo', 1, 1, 2, 2)], 'left', () => 'A')).toEqual([])
+  })
+})
+
+describe('titleRuns', () => {
+  it('one shared title spans the whole grid, across empty cells (empty-areas-collect)', () => {
+    const grid = [cell('A', 1, 2), cell('B', 1, 3), cell('C', 2, 1), cell('D', 2, 3), cell('E', 3, 1), cell('F', 3, 2)]
+    expect(titleRuns(grid, 'bottom', () => 'mpg')).toEqual([{ side: 'bottom', kept: 'E', members: ['A', 'B', 'C', 'D', 'E', 'F'], tracks: { first: 1, last: 3 } }])
+    expect(titleRuns(grid, 'left', () => 'disp')[0]).toMatchObject({ kept: 'C', tracks: { first: 1, last: 3 } })
+  })
+
+  it('multi-cell and long-axis-labels: titles collect where axes do not', () => {
+    expect(titleRuns(multi, 'bottom', () => 'mpg')[0]).toMatchObject({ kept: 'p6', tracks: { first: 1, last: 5 } })
+    expect(titleRuns(multi, 'left', () => 'disp')[0]).toMatchObject({ kept: 'p1', tracks: { first: 1, last: 2 } })
+    const grid = [cell('p1', 1, 1), cell('p2', 1, 2), cell('p3', 2, 1), cell('p4', 2, 2)]
+    expect(titleRuns(grid, 'bottom', () => 'mpg')[0]).toMatchObject({ kept: 'p3', members: ['p1', 'p2', 'p3', 'p4'] })
+  })
+
+  it('a spacer or empty track between two titled plots: one title across both', () => {
+    expect(titleRuns([cell('A', 1, 1), cell('B', 1, 3)], 'bottom', () => 'mpg')).toEqual([{ side: 'bottom', kept: 'A', members: ['A', 'B'], tracks: { first: 1, last: 3 } }])
+  })
+
+  it('an untitled middle plot breaks the run, and the shortcut does not apply', () => {
+    expect(titleRuns([cell('a', 1, 1), cell('b', 1, 2), cell('c', 1, 3)], 'bottom', p => (p === 'b' ? null : 'mpg'))).toEqual([])
+  })
+
+  it('A A / A B: x merges down the first column, y across the first row; no L-shape', () => {
+    const grid = [cell('p1', 1, 1), cell('p2', 1, 2), cell('p3', 2, 1), cell('p4', 2, 2)], id = (p: string) => (p === 'p4' ? 'B' : 'A')
+    expect(titleRuns(grid, 'bottom', id)).toEqual([{ side: 'bottom', kept: 'p3', members: ['p1', 'p3'], tracks: { first: 1, last: 1 } }])
+    expect(titleRuns(grid, 'left', id)).toEqual([{ side: 'left', kept: 'p1', members: ['p1', 'p2'], tracks: { first: 1, last: 1 } }])
+  })
+
+  it('a barrier keeps the shortcut off', () => {
+    const g = { id: 'g', area: { t: 1, l: 2, b: 1, r: 2 }, kind: 'barrier' as const }
+    expect(titleRuns([cell('a', 1, 1), g, cell('c', 1, 3)], 'bottom', () => 'mpg')).toEqual([])
+  })
+
+  it('without the shortcut, matching rectangles still join, and a lone title is no run', () => {
+    // A A B / A A B: the x titles of the first two columns join (same rows); the third column is its own run
+    const grid = [cell('a', 1, 1), cell('b', 1, 2), cell('c', 1, 3), cell('d', 2, 1), cell('e', 2, 2), cell('f', 2, 3)]
+    const id = (p: string) => (p === 'c' || p === 'f' ? 'B' : 'A')
+    expect(titleRuns(grid, 'bottom', id)).toEqual([
+      { side: 'bottom', kept: 'd', members: ['a', 'b', 'd', 'e'], tracks: { first: 1, last: 2 } },
+      { side: 'bottom', kept: 'f', members: ['c', 'f'], tracks: { first: 3, last: 3 } }])
+    expect(titleRuns([cell('a', 1, 1)], 'bottom', () => 'mpg')).toEqual([])
   })
 })

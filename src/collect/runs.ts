@@ -105,6 +105,52 @@ export function axisRuns(cells: readonly RunCell[], side: Side, identity: (id: s
   return runs.sort((p, q) => p.order[0] - q.order[0] || p.order[1] - q.order[1]).map(({ order: _, ...run }) => run)
 }
 
+/** A run of matching axis titles; `tracks` are the physical columns (x) or rows (y) its members span. */
+export interface TitleRun extends AxisRun { tracks: { first: number; last: number } }
+
+/**
+ * Runs of matching axis titles on `side` (axis-collection spec §4, §6.4), worked out apart from the axes and without
+ * the span condition. `identity` gives a title key, or `null` for an explicitly untitled panel.
+ *
+ * When every represented panel has the same key, with no barrier and no untitled panel, they form one run over the
+ * whole grid whatever empty cells lie between (patchwork's single-level shortcut). Otherwise x title runs go down
+ * columns and join a neighbouring column only when the key and both row endpoints agree, so an L-shaped region is
+ * never one title; y title runs are the transpose. The kept title is the first occupied column on the retained
+ * bottom (top) row for x, and the first occupied row on the retained left (right) column for y.
+ */
+export function titleRuns(cells: readonly RunCell[], side: Side, identity: (id: string) => string | null): TitleRun[] {
+  const x = isX(side)
+  const byId = new Map(cells.map(c => [c.id, c]))
+  const keyOf = (id: string) => {
+    const c = byId.get(id)!
+    if (c.kind === 'barrier') return `${SENTINEL}barrier:${id}`
+    return identity(id) ?? `${SENTINEL}null:${id}`
+  }
+  const grid = compactGrid(cells, side)
+  const keys = grid.ids.map(row => row.map(id => (id === undefined ? undefined : keyOf(id))))
+  const present = new Set(keys.flat().filter((k): k is string => k !== undefined))
+  const nr = grid.rows.length, nc = grid.cols.length
+  const blocks: Segment[] = present.size === 1 && ![...present][0]!.startsWith(SENTINEL)
+    ? [{ key: [...present][0]!, r0: 0, r1: nr - 1, c0: 0, c1: nc - 1 }]
+    : segments(keys, x)
+  const runs: (TitleRun & { order: [number, number] })[] = []
+  for (const s of blocks) {
+    if (s.key.startsWith(SENTINEL)) continue
+    const members = new Set<string>()
+    for (let i = s.r0; i <= s.r1; i++) for (let j = s.c0; j <= s.c1; j++) { const id = grid.ids[i]![j]; if (id !== undefined) members.add(id) }
+    if (members.size < 2) continue
+    const firstIn = (cellsAlong: (string | undefined)[]) => cellsAlong.find(id => id !== undefined)!
+    const column = (j: number) => grid.ids.slice(s.r0, s.r1 + 1).map(row => row[j])
+    const kept = side === 'bottom' ? firstIn(grid.ids[s.r1]!.slice(s.c0, s.c1 + 1)) : side === 'top' ? firstIn(grid.ids[s.r0]!.slice(s.c0, s.c1 + 1))
+      : side === 'left' ? firstIn(column(s.c0)) : firstIn(column(s.c1))
+    const areas = [...members].map(id => byId.get(id)!.area)
+    const tracks = x ? { first: Math.min(...areas.map(a => a.l)), last: Math.max(...areas.map(a => a.r)) }
+      : { first: Math.min(...areas.map(a => a.t)), last: Math.max(...areas.map(a => a.b)) }
+    runs.push({ side, kept, members: readingOrder([...members], byId), tracks, order: x ? [s.c0, s.r0] : [s.r0, s.c0] })
+  }
+  return runs.sort((p, q) => p.order[0] - q.order[0] || p.order[1] - q.order[1]).map(({ order: _, ...run }) => run)
+}
+
 /** Ids by their cell's top, then left track. */
 function readingOrder(ids: string[], byId: ReadonlyMap<string, RunCell>) {
   return ids.sort((p, q) => byId.get(p)!.area.t - byId.get(q)!.area.t || byId.get(p)!.area.l - byId.get(q)!.area.l)
