@@ -58,6 +58,15 @@ export function panelOccurrences(root: CompositionNode): PanelNode[] {
   return out
 }
 
+/** The first node with `id` in `root`'s tree, `root` included, depth-first. */
+export function findNodeById(root: CompositionNode, id: string): Node | undefined {
+  const visit = (node: Node): Node | undefined => {
+    if (node.id === id) return node
+    return node.kind === 'composition' ? node.children.map(visit).find(n => n !== undefined) : undefined
+  }
+  return visit(root)
+}
+
 export function countPanels(node: Node): number {
   if (node.kind === 'panel') return 1
   if (node.kind === 'spacer') return 0

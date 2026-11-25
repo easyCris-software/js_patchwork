@@ -12,7 +12,7 @@ import { mergeFigureSettings } from './merge'
 import { declaredAreas, placeChildren, trackSizes, type Placement } from './placement'
 import { remapPanel, type RemappedPanel } from './remap'
 import { assignTags } from './tags'
-import { panelOccurrences, toNode, wrap } from './tree'
+import { findNodeById, panelOccurrences, toNode, wrap } from './tree'
 import type {
   AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, GuidePosition, GuidesMode, Layout, LegendMeta, Node,
   PanelMeta, PanelNode, Rect, SlotMeta, Trace,
@@ -443,7 +443,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         }
         if (withBars.has(i)) for (const c of crowds) c.placedIndexes.push(placed.length)
         const scopeCrowd = scope === undefined ? undefined : scopeCrowds.get(scope)
-        if (scopeCrowd && mode === 'collect' && (barsOf(child).length > 0 || contributes(child))) scopeCrowd.placedIndexes.push(placed.length)
+        if (scopeCrowd && mode === 'collect' && (barsOf(child).length > 0 || axisBarsOf(child).length > 0 || contributes(child))) scopeCrowd.placedIndexes.push(placed.length)
         slots.push({ kind: 'panel', id: null, parent, index: i, rect: cell, placed: placed.length })
         placed.push({ node: child, occurrence: occurrence++, rect, cell, frame, ...(legend && { legend }), mode, scope })
       } else if (child.kind === 'spacer') {
@@ -655,9 +655,19 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       if (drop !== undefined) patchHost(e, { colorbar: float(e.bar, drop.at, frame.panel) })
     }
   }
-  // A dragged guide whose owner draws none any more is skipped (guides plan, M3).
-  const staleGuide = (id: string, what: string) =>
-    warnings.push({ code: 'stale-override', message: `${ids.includes(id) ? 'Panel' : 'Group'} "${id}": ${what}; the edit is skipped.`, panels: [id] })
+  // A dragged guide whose owner draws none any more is skipped (guides plan, M3). The warning names the panels a
+  // user can see (T23): a placed panel itself, none for a panel the design dropped, a group's placed panels.
+  const staleGuide = (id: string, what: string) => {
+    const node = findNodeById(top, id)
+    const group = node?.kind === 'composition'
+    const panels = ids.includes(id) ? [id] : group ? placedUnder(node) : []
+    warnings.push({ code: 'stale-override', message: `${group ? 'Group' : 'Panel'} "${id}": ${what}; the edit is skipped.`, panels })
+  }
+  /** The ids of the placed panel occurrences under `group`, in tree order. */
+  const placedUnder = (group: CompositionNode) => {
+    const under = new Set(panelOccurrences(group))
+    return placed.flatMap((p, i) => (under.has(p.node) ? [ids[i] as string] : []))
+  }
   for (const owner of internal.floating?.legends?.keys() ?? []) {
     if (!legends.some(l => (l.owner.kind === 'panel' ? l.owner.panel === owner : l.owner.composition === owner))) staleGuide(owner, 'its dragged legend no longer draws')
   }

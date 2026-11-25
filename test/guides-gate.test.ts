@@ -51,6 +51,16 @@ describe('M1 gate: nested groups keep the strip their parent granted', () => {
     expect(crowded.length).toBeGreaterThan(0)
     for (const w of crowded) expect(w.panels?.length, w.message).toBeGreaterThan(0)
   })
+  it('names panels whose only bars are shared colour axes in a crowded scope (K12)', () => {
+    const axisOnly: Figure = {
+      data: [{ type: 'heatmap', z: [[0, 1]], coloraxis: 'coloraxis' }],
+      layout: { coloraxis: { colorbar: { title: { text: 'A very long colour axis title indeed' }, thickness: 120 } } },
+    }
+    const out = compose(wrap([plot(axisOnly)], { guides: 'collect' }), { width: 400, height: 300 })
+    const crowded = out.warnings.filter(w => w.code === 'guides-crowded')
+    expect(crowded).toHaveLength(1)
+    expect(crowded[0]!.panels).toEqual(['panel-1'])
+  })
 })
 
 describe('M1 gate: bars stand clear of their panel axis labels', () => {

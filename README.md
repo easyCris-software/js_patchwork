@@ -191,6 +191,7 @@ function FigureEditor({ recipe, sources, onSave }) {
 - **Guide sizes are estimated.** patchwork measures each guide; js-patchwork estimates a legend's box from its labels at 0.6 em per letter, so a legend in capitals can be wider than its strip (see [Legends and colour bars](#legends-and-colour-bars)).
 - Adjacent horizontal legends on a narrow figure can overlap without a warning. For a publication export, check the figure at its final dimensions. A wider canvas, shorter legend labels, or moving a guide can free space. Dragging a colour bar out of a shared strip can also lengthen it as its plot reclaims the strip.
 - The [guide-layout research and decisions](docs/benchmarks/v0.2-guide-decisions.md) record which cases were checked against both supported Plotly versions, the remaining export and sizing limits, and the next R parity milestone.
+- **A plot the design has no area for takes no guide room.** patchwork collects guides before it drops such plots, so their guides can still be drawn; js-patchwork collects only from the plots it places, and warns `dropped-panels`.
 - **Conflicting chart modes are refused.** A stacked-bar panel next to a grouped-bar panel throws `mode-conflict` instead of silently changing one of them. Pass `onModeConflict: 'first'` to keep the first and get a warning.
 - Histogram bin groups and pie, funnel-area and violin scaling groups are kept within each source panel. Trace and shape legend groups preserve their relationships within that panel.
 - **Automatic colours continue across panels.**

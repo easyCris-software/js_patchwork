@@ -180,6 +180,20 @@ describe('review L3: a plot the design has no area for', () => {
     expect(metaOf(out.layout).legends).toEqual([])
     expect(metaOf(out.layout).panels[0]!.rect.x1).toBe(1)
   })
+
+  it('takes no guide room for a plot dropped inside a nested scope or with only a colour-axis bar (K3)', () => {
+    const listed = fig([
+      { type: 'scatter', x: [1, 2], y: [1, 2], name: 'first' },
+      { type: 'scatter', x: [1, 2], y: [2, 1], name: 'second' },
+    ])
+    const withBar = fig([{ type: 'heatmap', z: [[0, 1]], colorbar: { title: { text: 'A long colour bar title' } } }])
+    const axisOnly = fig([{ type: 'heatmap', z: [[0, 1]], coloraxis: 'coloraxis' }], { coloraxis: { colorbar: { thickness: 80 } } })
+    const placeOf = (out: ReturnType<typeof compose>) => ({ rects: metaOf(out.layout).panels.map(p => [p.rect, p.cell]), legend: out.layout.legend })
+    for (const extra of [withBar, axisOnly]) {
+      const nested = (children: Figure[]) => row(plot(fig([{ type: 'scatter', x: [1], y: [1] }])), wrap(children.map(c => plot(c)), { design: 'A', guides: 'collect' }))
+      expect(placeOf(compose(nested([listed, extra]), size))).toEqual(placeOf(compose(nested([listed]), size)))
+    }
+  })
 })
 
 describe('review P2: base64 data', () => {

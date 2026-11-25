@@ -116,9 +116,23 @@ describe('stored guide positions in the recipe', () => {
     r = setLegendPosition(r, 'g1', at(0.5, 0.5)) // the root does not collect
     r = setColourBarPosition(r, 'p3', 'uid:gone', at(0.5, 0.5))
     const out = composeRecipe(r, s, size)
-    expect(out.warnings.filter(w => w.code === 'stale-override').map(w => w.panels![0]).sort()).toEqual(['g1', 'p2', 'p3'])
+    const stale = (o: typeof out) => o.warnings.filter(w => w.code === 'stale-override').map(w => [w.message, w.panels])
+    expect(stale(out)).toEqual([
+      ['Panel "p3": colour bar uid:gone no longer resolves; the edit is skipped.', ['p3']],
+      ['Group "g1": its dragged legend no longer draws; the edit is skipped.', ['p2', 'p3']],
+      ['Panel "p2": its dragged legend no longer draws; the edit is skipped.', ['p2']],
+    ])
     expect(out.layout.legend).toBeUndefined()
     expect(out.data[1]!.colorbar).toMatchObject({ xref: 'paper' })
+
+    // A group names the panels placed under it (T23); a panel the design dropped names none.
+    const nested = parseRecipe({ ...createRecipe([]), nextId: 6, root: { kind: 'composition', id: 'g1', layout: {}, children: [
+      { kind: 'panel', id: 'p2', source: 'a' },
+      { kind: 'composition', id: 'g3', layout: { guides: 'collect' }, legend: at(0.5, 0.5), children: [{ kind: 'panel', id: 'p4', source: 'b' }, { kind: 'panel', id: 'p5', source: 'b' }] },
+    ] } })
+    expect(stale(composeRecipe(nested, s, size))).toEqual([['Group "g3": its dragged legend no longer draws; the edit is skipped.', ['p4', 'p5']]])
+    const dropped = setColourBarPosition({ ...createRecipe(['a', 'b']), root: { ...createRecipe(['a', 'b']).root, layout: { design: 'A' } } }, 'p3', barKey(s, 'b'), at(0.5, 0.5))
+    expect(stale(composeRecipe(dropped, s, size))).toEqual([[`Panel "p3": its dragged colour bar ${barKey(s, 'b')} no longer draws; the edit is skipped.`, []]])
   })
 
   it('a dragged collected bar goes stale when its trace is hidden, and the next representative returns to the strip', () => {
