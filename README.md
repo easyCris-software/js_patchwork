@@ -235,6 +235,7 @@ The latter is the closer comparison for a figure you intend to publish.
   - insets
   - polar, ternary, geo, map and 3D panels
   - absolute-size tracks, text-measured gaps, `free()` and fixed-aspect panels
+- **Known issues:** everything found and not yet fixed, and the decisions left as they are, is in [v0.3 open issues](docs/benchmarks/v0.3-open-issues.md).
 
 ## Credit
 
