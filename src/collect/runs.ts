@@ -1,0 +1,111 @@
+import type { Area } from '../types'
+
+/** A side of a plotting area an axis or its title is drawn on. */
+export type Side = 'bottom' | 'top' | 'left' | 'right'
+
+/**
+ * One direct child of a group as the run finder sees it: a placed panel, or a barrier (a nested group, or an
+ * ambiguous overlapping area) that breaks runs. Spacers and vacancies are left out: they draw no axes.
+ */
+export interface RunCell { id: string; area: Area; kind: 'panel' | 'barrier' }
+
+/** A run of neighbouring panels whose axes on `side` draw the same; `kept` draws it, the others are collected. */
+export interface AxisRun { side: Side; kept: string; members: readonly string[] }
+
+const isX = (side: Side) => side === 'bottom' || side === 'top'
+
+/** A maximal line of one key in the compact grid: rows and columns are compact-grid indices. */
+interface Segment { key: string; r0: number; r1: number; c0: number; c1: number }
+
+/**
+ * patchwork's compact grid for one side (`grob_layout` in its `collect_axes`): rows and columns are the distinct
+ * track endpoints of the cells represented on that side, so a track nothing represents is absent. An x axis sits on
+ * its panel's bottom (or top) track across the panel's columns; a y axis on its left (or right) track across its rows.
+ * A barrier fills its whole area.
+ */
+function compactGrid(cells: readonly RunCell[], side: Side) {
+  const x = isX(side)
+  const rowOf = (a: Area) => (side === 'bottom' ? a.b : a.t), colOf = (a: Area) => (side === 'left' ? a.l : a.r)
+  const rowValues = new Set<number>(), colValues = new Set<number>()
+  for (const { area: a, kind } of cells) {
+    if (kind === 'barrier') { rowValues.add(a.t).add(a.b); colValues.add(a.l).add(a.r); continue }
+    if (x) { rowValues.add(rowOf(a)); colValues.add(a.l).add(a.r) } else { rowValues.add(a.t).add(a.b); colValues.add(colOf(a)) }
+  }
+  const rows = [...rowValues].sort((p, q) => p - q), cols = [...colValues].sort((p, q) => p - q)
+  const ids: (string | undefined)[][] = rows.map(() => cols.map(() => undefined))
+  const fill = (id: string, inRow: (v: number) => boolean, inCol: (v: number) => boolean) =>
+    rows.forEach((rv, i) => { if (inRow(rv)) cols.forEach((cv, j) => { if (inCol(cv)) ids[i]![j] = id }) })
+  for (const { id, area: a, kind } of cells) {
+    if (kind === 'barrier') fill(id, v => v >= a.t && v <= a.b, v => v >= a.l && v <= a.r)
+    else if (x) fill(id, v => v === rowOf(a), v => v >= a.l && v <= a.r)
+    else fill(id, v => v >= a.t && v <= a.b, v => v === colOf(a))
+  }
+  return { rows, cols, ids }
+}
+
+/**
+ * Maximal lines of equal keys: down each column for x, along each row for y. Lines with the same key and the same
+ * endpoints in neighbouring columns (rows for y) are joined, as patchwork's `rle_2d` joins them.
+ */
+function segments(keys: (string | undefined)[][], x: boolean): Segment[] {
+  const nr = keys.length, nc = keys[0]?.length ?? 0
+  const lines: Segment[] = []
+  const outer = x ? nc : nr, inner = x ? nr : nc
+  const at = (o: number, i: number) => (x ? keys[i]![o] : keys[o]![i])
+  for (let o = 0; o < outer; o++) {
+    for (let i = 0; i < inner;) {
+      const key = at(o, i)
+      let end = i
+      while (end + 1 < inner && key !== undefined && at(o, end + 1) === key) end++
+      if (key !== undefined) lines.push(x ? { key, r0: i, r1: end, c0: o, c1: o } : { key, r0: o, r1: o, c0: i, c1: end })
+      i = end + 1
+    }
+  }
+  const joined: Segment[] = []
+  for (const s of lines) {
+    const prev = joined.find(p => p.key === s.key && (x
+      ? p.r0 === s.r0 && p.r1 === s.r1 && p.c1 + 1 === s.c0
+      : p.c0 === s.c0 && p.c1 === s.c1 && p.r1 + 1 === s.r0))
+    if (prev) { if (x) prev.c1 = s.c1; else prev.r1 = s.r1 } else joined.push({ ...s })
+  }
+  return joined
+}
+
+const SENTINEL = '\u0000'
+
+/**
+ * Runs of neighbouring panels whose axes on `side` draw the same (axis-collection spec §6.1). `identity` gives a
+ * panel's drawing key, or `null` for a represented panel that cannot collect; the span (columns for x, rows for y)
+ * is added here, so only panels of the same span collect. Barriers and `null` panels break runs, a spanning panel
+ * counts once, and only runs of two or more distinct panels are returned. The kept member is the bottommost for
+ * `bottom`, the topmost for `top`, the leftmost for `left` and the rightmost for `right`.
+ */
+export function axisRuns(cells: readonly RunCell[], side: Side, identity: (id: string) => string | null): AxisRun[] {
+  const x = isX(side)
+  const byId = new Map(cells.map(c => [c.id, c]))
+  const keyOf = (id: string) => {
+    const c = byId.get(id)!
+    if (c.kind === 'barrier') return `${SENTINEL}barrier:${id}`
+    const drawn = identity(id)
+    if (drawn === null) return `${SENTINEL}null:${id}`
+    return `${drawn}${SENTINEL}${x ? `${c.area.l};${c.area.r}` : `${c.area.t};${c.area.b}`}`
+  }
+  const grid = compactGrid(cells, side)
+  const keys = grid.ids.map(row => row.map(id => (id === undefined ? undefined : keyOf(id))))
+  const runs: (AxisRun & { order: [number, number] })[] = []
+  for (const s of segments(keys, x)) {
+    if (s.key.startsWith(SENTINEL)) continue
+    const members = new Set<string>()
+    for (let i = s.r0; i <= s.r1; i++) for (let j = s.c0; j <= s.c1; j++) members.add(grid.ids[i]![j]!)
+    if (members.size < 2) continue
+    const keptAt = side === 'bottom' ? grid.ids[s.r1]![s.c0] : side === 'top' ? grid.ids[s.r0]![s.c0]
+      : side === 'left' ? grid.ids[s.r0]![s.c0] : grid.ids[s.r0]![s.c1]
+    runs.push({ side, kept: keptAt!, members: readingOrder([...members], byId), order: x ? [s.c0, s.r0] : [s.r0, s.c0] })
+  }
+  return runs.sort((p, q) => p.order[0] - q.order[0] || p.order[1] - q.order[1]).map(({ order: _, ...run }) => run)
+}
+
+/** Ids by their cell's top, then left track. */
+function readingOrder(ids: string[], byId: ReadonlyMap<string, RunCell>) {
+  return ids.sort((p, q) => byId.get(p)!.area.t - byId.get(q)!.area.t || byId.get(p)!.area.l - byId.get(q)!.area.l)
+}
