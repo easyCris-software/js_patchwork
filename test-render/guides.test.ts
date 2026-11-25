@@ -101,8 +101,10 @@ async function measure(page: import('playwright-core').Page, figure: { data: unk
     const groups = Array.from(gd.querySelectorAll('.infolayer g.colorbar')) as Element[]
     const bars = groups.map(g => box(g.getBoundingClientRect()))
     const fills = groups.map(g => box((g.querySelector('.cbfills') ?? g).getBoundingClientRect()))
-    return { panels, bars, fills, marginR: size.r }
-  }, figure as any) as Promise<{ panels: Array<{ id: string; plot: Box; cell: Box; ticksLeft: number }>; bars: Box[]; fills: Box[]; marginR: number }>
+    // A bar's box includes half of its widest border stroke beyond its rects (T26): that is the tolerance.
+    const slack = groups.map(g => Math.max(0, ...Array.from(g.querySelectorAll('rect')).map(r => parseFloat(getComputedStyle(r).strokeWidth) || 0)) / 2 + 0.01)
+    return { panels, bars, fills, slack, marginR: size.r }
+  }, figure as any) as Promise<{ panels: Array<{ id: string; plot: Box; cell: Box; ticksLeft: number }>; bars: Box[]; fills: Box[]; slack: number[]; marginR: number }>
 }
 
 describe.each(['plotly2', 'plotly4'])('bar room with %s', bundle => {
@@ -114,8 +116,9 @@ describe.each(['plotly2', 'plotly4'])('bar room with %s', bundle => {
     const [p3, p1] = m.panels
     expect(Math.abs((p3!.plot.x1 - p3!.plot.x0) - (p1!.plot.x1 - p1!.plot.x0))).toBeLessThanOrEqual(2) // R: 392 and 393 px
     expect(m.bars).toHaveLength(1)
-    expect(m.bars[0]!.x0).toBeGreaterThanOrEqual(p3!.cell.x0 - 1)
-    expect(m.bars[0]!.x1).toBeLessThanOrEqual(p3!.cell.x1 + 1)
+    const slack = m.slack[0]!
+    expect(m.bars[0]!.x0, 'bar box within its cell, allowing half its border stroke').toBeGreaterThanOrEqual(p3!.cell.x0 - slack)
+    expect(m.bars[0]!.x1, 'bar box within its cell, allowing half its border stroke').toBeLessThanOrEqual(p3!.cell.x1 + slack)
     expect(m.bars[0]!.x1).toBeLessThan(p1!.ticksLeft)
     expect(m.marginR).toBe(20) // the bar sits inside the plot area: no auto-margin
   }))
@@ -167,9 +170,10 @@ describe.each(['plotly2', 'plotly4'])('bar room with %s', bundle => {
     const m = await measure(page, compose(row(...kids), { width: 960, height: 640 }))
     const own = m.panels[at]!, other = m.panels[1 - at]!
     expect(m.bars).toHaveLength(1)
-    expect(m.bars[0]!.x0).toBeGreaterThanOrEqual(own.cell.x0 - 1)
-    expect(m.bars[0]!.x1).toBeLessThanOrEqual(own.cell.x1 + 1)
-    expect(m.fills[0]!.x0).toBeGreaterThan(own.plot.x1) // the bar itself starts after the plotting area
+    const slack = m.slack[0]!
+    expect(m.bars[0]!.x0, 'bar box within its cell, allowing half its border stroke').toBeGreaterThanOrEqual(own.cell.x0 - slack)
+    expect(m.bars[0]!.x1, 'bar box within its cell, allowing half its border stroke').toBeLessThanOrEqual(own.cell.x1 + slack)
+    expect(m.fills[0]!.x0).toBeGreaterThan(own.plot.x1) // ownership: the bar itself starts after the plotting area
     if (at === 0) expect(m.bars[0]!.x1).toBeLessThan(other.ticksLeft)
   }))
 })
