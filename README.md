@@ -187,6 +187,8 @@ function FigureEditor({ recipe, sources, onSave }) {
 - **Functions instead of operators.** JavaScript has no operator overloading, so `p1 | (p2 / p3)` is `row(p1, column(p2, p3))`.
 - **Plotly domains instead of ggplot alignment.** Panels are placed by axis domains. Gaps are fixed fractions of the figure rather than measured from label text, so very long axis labels can need a larger `gap`.
 - **Guide sizes are estimated.** patchwork measures each guide; js-patchwork estimates a legend's box from its labels at 0.6 em per letter, so a legend in capitals can be wider than its strip (see [Legends and colour bars](#legends-and-colour-bars)).
+- Adjacent horizontal legends on a narrow figure can overlap without a warning. For a publication export, check the figure at its final dimensions. A wider canvas, shorter legend labels, or moving a guide can free space. Dragging a colour bar out of a shared strip can also lengthen it as its plot reclaims the strip.
+- The [guide-layout research and decisions](docs/benchmarks/v0.2-guide-decisions.md) record which cases were checked against both supported Plotly versions, the remaining export and sizing limits, and the next R parity milestone.
 - **Conflicting chart modes are refused.** A stacked-bar panel next to a grouped-bar panel throws `mode-conflict` instead of silently changing one of them. Pass `onModeConflict: 'first'` to keep the first and get a warning.
 - Histogram bin groups and pie, funnel-area and violin scaling groups are kept within each source panel. Trace and shape legend groups preserve their relationships within that panel.
 - **Automatic colours continue across panels.**
