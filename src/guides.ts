@@ -87,9 +87,30 @@ export function isValidScale(scale: unknown): boolean {
 }
 /** Plotly's `hasColorscale`: a container coloured from a scale (an array with a number, a valid scale, a range, a bar). */
 const hasColourScale = (container: unknown, colours = 'color') => isObj(container) && (hasNumber(container[colours]) || container.showscale === true ||
-  (typeof container.cmin === 'number' && typeof container.cmax === 'number') || isValidScale(container.colorscale) || isObj(container.colorbar))
-/** The scale a container draws, as an identity part: its own when Plotly accepts it, else `fallback` (Plotly's default). */
-const scaleOf = (container: Obj, fallback: string) => (isValidScale(container.colorscale) ? container.colorscale : fallback)
+  (isNumeric(container.cmin) && isNumeric(container.cmax)) || isValidScale(container.colorscale) || isObj(container.colorbar))
+/**
+ * The scale a container draws, as an identity part (final review I1), as Plotly's colorscale defaults resolve it:
+ * `autocolorscale` when set, else on when a scale is given but invalid, else the type's default (`autoByDefault`:
+ * off for a heatmap or contour's own scale and a line's, on for markers and colour axes). An automatic scale is drawn
+ * from the data's sign, which the range part of the identity holds, so it is `'auto'`; otherwise the container's own
+ * valid scale, or `fallback` (Plotly's default scale).
+ */
+const scaleOf = (container: Obj, fallback: string, autoDefault: boolean) => {
+  const given = container.colorscale
+  // Any scale given that Plotly does not accept ('' , null and JSON text included) turns the automatic scale on
+  // (agent B, measured on both bundles).
+  const auto = typeof container.autocolorscale === 'boolean' ? container.autocolorscale
+    : given !== undefined ? !isValidScale(given) : autoDefault
+  return auto ? 'auto' : isValidScale(given) ? given : fallback
+}
+/**
+ * Whether Plotly draws an automatic scale when none is set (measured on both bundles): a heatmap, contour or
+ * histogram2d's own scale and a parcoords line's are not; histogram2dcontour's own, every marker's, a parcats line's
+ * and a colour axis's are.
+ */
+const autoByDefault = (type: string, host: BarHost) => (host === 'marker' ? true : host === 'line' ? type === 'parcats' : type === 'histogram2dcontour')
+/** A bound as Plotly reads it: a number or numeric text (agent B), else undefined. */
+const bound = (v: unknown) => (isNumeric(v) ? Number(v) : undefined)
 /** Types whose marker (and its line) can use a colour axis; treemap, sunburst and icicle colour from `marker.colors`. */
 const MARKER_AXES = new Set(['scatter', 'scattergl', 'bar', 'histogram']), TREE_AXES = new Set(['treemap', 'sunburst', 'icicle'])
 
@@ -513,17 +534,18 @@ export function barIdentity(trace: Trace, host: BarHost): string | undefined {
   const bar = normalizeBar(barOf(trace, host) ?? {})
   const [min, max, mid, auto] = host === '' ? ['zmin', 'zmax', 'zmid', 'zauto'] : ['cmin', 'cmax', 'cmid', 'cauto']
   let range: unknown
-  if (typeof container[min] === 'number' && typeof container[max] === 'number' && container[auto] !== true) {
-    range = [container[min], container[max]]
+  const lo = bound(container[min]), hi = bound(container[max])
+  if (lo !== undefined && hi !== undefined && container[auto] !== true) {
+    range = [lo, hi]
   } else {
     if (host === '' && BINNED.has(typeof trace.type === 'string' ? trace.type : 'scatter')) return undefined
     const data = extent(host === '' ? trace.z : container.color ?? container.colors)
     if (data === undefined) return undefined
-    range = [data[0], data[1], container[mid] ?? null]
+    range = [data[0], data[1], bound(container[mid]) ?? null]
   }
   const type = typeof trace.type === 'string' ? trace.type : 'scatter'
   const title = isObj(bar.title) ? bar.title : {}
-  return stableJson([drawing(trace, host), scaleOf(container, `default:${type}:${host}`), container.reversescale === true, container.autocolorscale ?? null, range, barParts(bar, title)])
+  return stableJson([drawing(trace, host), scaleOf(container, `default:${type}:${host}`, autoByDefault(type, host)), container.reversescale === true, range, barParts(bar, title)])
 }
 
 /** A normalized bar's own settings, as identity parts: its size, ticks, style, title and every other key but its place. */
@@ -551,8 +573,9 @@ export function colourAxisIdentity(axis: Obj, traces: readonly Trace[], id: stri
   let range: unknown
   const kinds = new Set<string>()
   for (const trace of traces) for (const ref of colourAxisRefs(trace)) if (ref.id === id) kinds.add(JSON.stringify(drawing(trace, ref.path === 'trace' ? '' : 'marker')))
-  if (typeof axis.cmin === 'number' && typeof axis.cmax === 'number' && axis.cauto !== true) {
-    range = [axis.cmin, axis.cmax]
+  const lo = bound(axis.cmin), hi = bound(axis.cmax)
+  if (lo !== undefined && hi !== undefined && axis.cauto !== true) {
+    range = [lo, hi]
   } else {
     let common: [number, number] | undefined
     for (const trace of traces) {
@@ -570,10 +593,10 @@ export function colourAxisIdentity(axis: Obj, traces: readonly Trace[], id: stri
       common = own
     }
     if (common === undefined) return undefined
-    range = [common[0], common[1], axis.cmid ?? null]
+    range = [common[0], common[1], bound(axis.cmid) ?? null]
   }
   const bar = normalizeBar(isObj(axis.colorbar) ? axis.colorbar : {})
-  return stableJson(['coloraxis', [...kinds].sort(), scaleOf(axis, 'default'), axis.reversescale === true, axis.autocolorscale ?? null, range, barParts(bar, titleOf(bar))])
+  return stableJson(['coloraxis', [...kinds].sort(), scaleOf(axis, 'default', true), axis.reversescale === true, range, barParts(bar, titleOf(bar))])
 }
 
 /** Types whose colour range is computed from their bins. */

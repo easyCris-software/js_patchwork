@@ -3,7 +3,7 @@ import { barIdentity, barOf, isValidScale, visibleColourBars } from '../src/guid
 import { remapPanel } from '../src/remap'
 import { AxisAllocator } from '../src/axes'
 import { ComposeError } from '../src/errors'
-import { compose } from '../src/index'
+import { compose, plot, wrap } from '../src/index'
 import type { Layout, Trace } from '../src/types'
 import { TRUTH_TABLE } from './guides.cases'
 import { allFinite } from './helpers'
@@ -54,11 +54,48 @@ describe('valid colour scales and identity keys (T16, K10)', () => {
     }
   })
 
-  it('gives bars with different invalid scale names the same identity as no scale', () => {
-    const id = (colorscale?: string) => barIdentity(heat(colorscale === undefined ? {} : { colorscale }), '')
+  it("reads a bar's scale as Plotly draws it, automatic scales included (final review I1)", () => {
+    const id = (colorscale?: string, extra: Partial<Trace> = {}) => barIdentity(heat({ ...(colorscale === undefined ? {} : { colorscale }), ...extra }), '')
     expect(id('NotAScale')).toBe(id('AlsoNotAScale'))
-    expect(id('NotAScale')).toBe(id())
     expect(id('Viridis')).not.toBe(id('NotAScale'))
+    // An invalid scale turns Plotly's automatic scale on; a heatmap without one draws its default (RdBu).
+    expect(id('NotAScale')).not.toBe(id())
+    expect(id('NotAScale')).toBe(id(undefined, { autocolorscale: true }))
+    expect(id('Viridis', { autocolorscale: true }), 'an automatic scale ignores the one given').toBe(id(undefined, { autocolorscale: true }))
+    expect(id('NotAScale', { autocolorscale: false })).toBe(id())
+    // Markers draw an automatic scale by default, so an invalid scale changes nothing there.
+    const marker = (colorscale?: string) => barIdentity({ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color: [1, 2], colorbar: {}, ...(colorscale === undefined ? {} : { colorscale }) } }, 'marker')
+    expect(marker('NotAScale')).toBe(marker())
+  })
+
+  // Agent B, verified on both bundles: Plotly takes any given scale that is not valid ('' and null included) as
+  // automatic, defaults the automatic scale by trace type and host, and reads numeric text as a number.
+  it("reads empty scales, per-type defaults and numeric-text bounds as Plotly does (agent B)", () => {
+    const heatId = (extra: Partial<Trace>) => barIdentity({ type: 'heatmap', z: [[1, 2], [3, 4]], ...extra }, '')
+    const auto = heatId({ autocolorscale: true })
+    expect(heatId({ colorscale: '' }), "'' is a given scale").toBe(auto)
+    expect(heatId({ colorscale: null }), 'null is a given scale').toBe(auto)
+    expect(heatId({ colorscale: '[[0,"red"],[1,"blue"]]' }), 'JSON text is no scale').toBe(auto)
+    expect(heatId({}), 'omitted draws RdBu').not.toBe(auto)
+    // histogram2dcontour's own scale is automatic by default; heatmap, contour and histogram2d's are not.
+    const binned = (type: string, extra: Partial<Trace>) => barIdentity({ type, x: [1, 2], y: [1, 2], zmin: 0, zmax: 2, ...extra }, '')
+    expect(binned('histogram2dcontour', {})).toBe(binned('histogram2dcontour', { autocolorscale: true }))
+    expect(binned('histogram2d', {})).not.toBe(binned('histogram2d', { autocolorscale: true }))
+    // A line's scale: automatic by default for parcats, not for parcoords.
+    const line = (type: string, extra: Record<string, unknown>) => barIdentity({ type, dimensions: [{ values: [1, 2] }], line: { color: [0, 1], colorbar: {}, ...extra } }, 'line')
+    expect(line('parcats', {})).toBe(line('parcats', { autocolorscale: true }))
+    expect(line('parcoords', {})).not.toBe(line('parcoords', { autocolorscale: true }))
+    // Numeric text bounds are bounds.
+    const bounded = (cmin: unknown, cmax: unknown) => barIdentity({ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color: [0, 1], colorscale: 'Viridis', cmin, cmax, colorbar: {} } }, 'marker')
+    expect(bounded('0', '100')).not.toBe(bounded('0', '1'))
+    expect(bounded('0', '1')).toBe(bounded(0, 1))
+    expect(barIdentity({ type: 'heatmap', z: [[1, 2]], zmin: '0', zmax: '9' }, '')).toBe(barIdentity({ type: 'heatmap', z: [[1, 2]], zmin: 0, zmax: 9 }, ''))
+  })
+
+  it('keeps an invalid-scale heatmap bar apart from an unscaled one when collected (final review I1)', () => {
+    const plain: Trace = { type: 'heatmap', z: [[1, 2], [3, 4]] }
+    const out = compose(wrap([{ data: [plain] }, { data: [{ ...plain, colorscale: 'viridis' }] }].map(f => plot(f)), { guides: 'collect' }))
+    expect(out.data.filter(t => t.showscale !== false)).toHaveLength(2)
   })
 
   it('never flattens objects in identity keys (K10)', () => {

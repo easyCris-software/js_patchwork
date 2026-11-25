@@ -1,7 +1,7 @@
 // Guides plan, M4 Task 15: shared colour axes, drawn on both bundles.
 import { describe, expect, it } from 'vitest'
 import { drawnColourAxes, visibleColourBars } from '../src/guides'
-import { compose, wrap, type ComposeResult, type Figure, type Trace } from '../src/index'
+import { compose, plot, wrap, type ComposeResult, type Figure, type Trace } from '../src/index'
 import { COLOUR_AXIS_TABLE } from '../test/guides.cases'
 import { logProblems, type Bundle } from './plotly-logs'
 import { openPage, served, useBrowser } from './serve'
@@ -41,6 +41,24 @@ describe.each(['plotly2', 'plotly4'])('shared colour axes with %s', bundle => {
       await page.close()
     }
   })
+
+  it('keeps each point its own colour when axes with numeric-text bounds are collected (agent B)', () => open(async page => {
+    const panel = (cmax: string): Figure => ({
+      data: [{ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color: [0, 1], coloraxis: 'coloraxis', size: 14 } }],
+      layout: { coloraxis: { colorscale: 'Viridis', cmin: '0', cmax } },
+    })
+    const fills = (f: { data: unknown[]; layout: Record<string, unknown> }) => page.evaluate(async fig => {
+      const gd = document.getElementById('chart') as any
+      await (window as any).Plotly.newPlot(gd, fig.data, { width: 600, height: 400, ...fig.layout })
+      const out = (Array.from(gd.querySelectorAll('.scatterlayer .trace')) as Element[]).map(t => Array.from(t.querySelectorAll('.points path')).map(p => (p as HTMLElement).style.fill))
+      ;(window as any).Plotly.purge(gd)
+      return out
+    }, f as any)
+    const alone = [(await fills(panel('1') as any))[0], (await fills(panel('100') as any))[0]]
+    expect(alone[0]![1], 'value 1 on 0-1 and on 0-100 draw differently').not.toBe(alone[1]![1])
+    const collected = await fills(compose(wrap([plot(panel('1')), plot(panel('100'))], { guides: 'collect' }), { width: 600, height: 400 }) as any)
+    expect(collected).toEqual(alone)
+  }))
 
   it('keeps the colour of a visible point when its guides are collected (review P1)', () => open(async page => {
     const marks = (color: number[], extra: Record<string, unknown> = {}): Trace => ({ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color, coloraxis: 'coloraxis', size: 14 }, ...extra })

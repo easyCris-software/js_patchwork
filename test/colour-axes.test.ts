@@ -122,7 +122,7 @@ describe('colour-axis identity, one part at a time', () => {
     const differs: Array<[string, string | undefined]> = [
       ['an explicit range', id({ colorscale: 'Viridis', cmin: 0, cmax: 5 })],
       ['a reversed scale', id({ colorscale: 'Viridis', reversescale: true })],
-      ['autocolorscale', id({ colorscale: 'Viridis', autocolorscale: false })],
+      ['an automatic scale', id({ colorscale: 'Viridis', autocolorscale: true })],
       ['a midpoint', id({ colorscale: 'Viridis', cmid: 0.5 })],
       ['another scale', id({ colorscale: 'Reds' })],
       ['contour drawing', id({ colorscale: 'Viridis' }, [{ type: 'contour', z: [[0, 1]], coloraxis: 'coloraxis' }])],
@@ -132,7 +132,10 @@ describe('colour-axis identity, one part at a time', () => {
     expect(id({ colorscale: 'Viridis', cmin: 0, cmax: 5 })).not.toBe(id({ colorscale: 'Viridis', cmin: 0, cmax: 6 }))
     expect(id({ colorscale: 'Viridis', cmin: 0, cmax: 5, cauto: true }), 'cauto reads the data range').toBe(base)
     expect(id({ colorscale: 'Viridis', cmin: 0 }), 'one bound alone is no range').toBe(base)
-    expect(id({ colorscale: 'NotAScale' }), 'an invalid scale is the default').toBe(id({}))
+    expect(id({ colorscale: 'NotAScale' }), 'an invalid scale is automatic, as an axis is by default').toBe(id({}))
+    // Numeric text bounds are bounds (agent B: "0"-"100" against "0"-"1" recoloured a plot when collected).
+    expect(id({ colorscale: 'Viridis', cmin: '0', cmax: '100' })).not.toBe(id({ colorscale: 'Viridis', cmin: '0', cmax: '1' }))
+    expect(id({ colorscale: 'Viridis', cmin: '0', cmax: '5' })).toBe(id({ colorscale: 'Viridis', cmin: 0, cmax: 5 }))
   })
 
   it('reads the range from the traces that can draw on the axis', () => {
