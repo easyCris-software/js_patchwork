@@ -51,7 +51,7 @@ Then they export exactly what they arranged.
 - The old v0.2 roadmap items: per-panel legends and `guideArea()`, axis and axis-title collection, insets, and named design areas. They move to v0.3 (§13).
   - **Amended 2026-11-24:** per-panel continuous colour bars (§6, "Colour bars"), and dragging the legend and colour bars (§9), are now in v0.2 (plan `2026-11-24-js-patchwork-guides.md`).
   - **Amended 2026-11-24, after the guides plan's M1:** per-panel discrete legends are in v0.2 too (§6, "Legends").
-  - Shared colour scales (`coloraxis`) and `guideArea()` stay in v0.3.
+  - `guideArea()` stays in v0.3. Shared colour scales (`coloraxis`) moved into v0.2 with the guides plan's M4.
   - Style broadcast is kept as `setAxisStyle` / Match appearance.
   - Axis sharing is kept as Link axes.
 
@@ -231,7 +231,7 @@ The full design, its truth table and its measurements are in `docs/superpowers/p
 - `contours.coloring`;
 - `marker.color` or `marker.colors`.
 
-`coloraxis` and `container` references stay refused.
+`container` references stay refused; `coloraxis` is composed (guides plan, M4).
 
 **Legacy titles.** Legacy colour-bar titles (a string `title`, `titlefont`, `titleside`), as R's ggplotly writes them, are normalized on a copy. Plotly 4 drops the string form.
 
@@ -585,7 +585,7 @@ The automated tests above prove each rule. The headed suite proves the whole pro
 The head-to-head with R patchwork is now part of v0.2 (§11).
 
 **v0.3 candidates** (ordered by what the parity results show):
-- shared colour scales (`coloraxis`) and `guideArea()`. Per-panel colour bars, per-panel legends and dragging guides moved into v0.2 on 2026-11-24;
+- `guideArea()`. Per-panel colour bars, per-panel legends, dragging guides and shared colour scales moved into v0.2 on 2026-11-24;
 - axis and axis-title collection;
 - insets;
 - named design areas;

@@ -42,7 +42,9 @@ describe.each(['plotly2', 'plotly4'])('shared colour axes with %s', bundle => {
     }
   })
 
-  it('two plots on one shared scale draw one bar, which a legend click keeps', () => open(async page => {
+  // After the click the bar still reads a range: it is the merged axis, which has a drawn trace. An axis whose traces
+  // are all hidden would read an undefined range (measured). Both plots share one range, so it is the same range.
+  it('two plots on one shared scale draw one bar, which a legend click keeps with its range', () => open(async page => {
     const plot = (name: string): Figure => ({ data: [{ type: 'heatmap', z: [[0, 1], [2, 3]], name, showlegend: true, coloraxis: 'coloraxis' } as Trace], layout: { coloraxis: { colorscale: 'Viridis' } } })
     const f = compose(wrap([plot('Day 1'), plot('Day 2')], { guides: 'collect' }), { width: 950, height: 580 })
     const drawn = await page.evaluate(async f => {

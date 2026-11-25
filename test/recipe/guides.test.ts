@@ -182,3 +182,14 @@ describe('dragged colour-axis bars (guides plan, M4 Task 16)', () => {
     expect(out.warnings).toEqual([])
   })
 })
+
+describe('M4 gate', () => {
+  it('keeps two merged colour axes merged when a legend click hides one plot (reviewer B I1)', () => {
+    const axisSource = (): Figure => ({ data: [heat({ coloraxis: 'coloraxis', name: 'h', showlegend: true })], layout: { coloraxis: { colorscale: 'Viridis' } } })
+    const s = { v: axisSource(), w: axisSource() }
+    const r = createRecipe(['v', 'w'], { guides: 'collect' })
+    const hidden = composeRecipe(setTraceVisibility(r, 'p2', barKey(s, 'v'), 'legendonly'), s, size)
+    expect(hidden.data.map(t => [t.coloraxis, t.visible])).toEqual([['coloraxis', 'legendonly'], ['coloraxis', undefined]])
+    expect(hidden.layout.coloraxis2).toBeUndefined()
+  })
+})

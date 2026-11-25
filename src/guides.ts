@@ -1,4 +1,4 @@
-import { dropsForNoData, pieLength } from './data'
+import { decodeTypedArraySpec, dropsForNoData, pieLength } from './data'
 import { groupId, legendKey } from './legend'
 import type { GuidePosition, Rect, Trace } from './types'
 
@@ -59,7 +59,8 @@ export function visibleColourBars(trace: Trace, visible: unknown = trace.visible
 export const isColourAxisId = (v: unknown): v is string => typeof v === 'string' && /^coloraxis([2-9]|[1-9]\d+)?$/.test(v)
 /** Where a trace refers to a colour axis: the trace (heatmap family), its marker, its marker's line, or its line. */
 export type ColourAxisPath = 'trace' | 'marker' | 'marker.line' | 'line'
-const hasNumber = (v: unknown) => {
+const hasNumber = (spec: unknown) => {
+  const v = decodeTypedArraySpec(spec) ?? spec
   if (!Array.isArray(v) && !(ArrayBuffer.isView(v) && !(v instanceof DataView))) return false
   const items = v as ArrayLike<unknown>
   for (let i = 0; i < items.length; i++) { const x = items[i]; if ((typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && x.trim() !== '' && Number.isFinite(Number(x)))) return true }
@@ -419,7 +420,8 @@ export function placeLegend(
  * without copying or spreading (data can hold millions of values), or undefined when any entry is not a finite
  * number or there are none.
  */
-function extent(value: unknown): [number, number] | undefined {
+function extent(spec: unknown): [number, number] | undefined {
+  const value = decodeTypedArraySpec(spec) ?? spec // a base64 typed-array spec is data (M4 gate)
   let min = Infinity, max = -Infinity
   const take = (n: number) => { if (!Number.isFinite(n)) return false; if (n < min) min = n; if (n > max) max = n; return true }
   const visit = (v: unknown): boolean => {
@@ -482,7 +484,8 @@ function barParts(bar: Obj, title: Obj) {
 /**
  * What a colour axis's bar draws, as a comparable key, or undefined when that cannot be established (guides plan,
  * M4): its scale (with `reversescale`), its range (explicit `cmin`/`cmax`, else the union of the colour data of its
- * visible traces, as Plotly computes it; a histogram2d's automatic range comes from its bins and is never known),
+ * traces as written, legend-only ones included, so a legend click never splits axes that merged (M4 gate, reviewer B
+ * I1); Plotly draws the range of the visible ones; a histogram2d's automatic range comes from its bins and is never known),
  * how its traces draw, and every setting of its bar except its place.
  */
 export function colourAxisIdentity(axis: Obj, traces: readonly Trace[], id: string): string | undefined {
@@ -494,7 +497,7 @@ export function colourAxisIdentity(axis: Obj, traces: readonly Trace[], id: stri
   } else {
     let min = Infinity, max = -Infinity
     for (const trace of traces) {
-      if (trace.visible === false || trace.visible === 'legendonly') continue
+      if (trace.visible === false) continue
       for (const ref of colourAxisRefs(trace)) {
         if (ref.id !== id) continue
         if (ref.path === 'trace' && BINNED.has(typeof trace.type === 'string' ? trace.type : 'scatter')) return undefined

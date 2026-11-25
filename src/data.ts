@@ -9,6 +9,27 @@ const isTypedArraySpec = (v: unknown): v is { dtype: string; bdata: string | Arr
   (typeof (v as Record<string, unknown>).bdata === 'string' || (v as Record<string, unknown>).bdata instanceof ArrayBuffer)
 /** Bytes per item of each dtype Plotly decodes; another dtype is read one byte per item. */
 const ITEM_BYTES: Record<string, number> = { i1: 1, u1: 1, u1c: 1, i2: 2, u2: 2, i4: 4, u4: 4, f4: 4, f8: 8 }
+const ARRAYS: Record<string, new (buffer: ArrayBuffer) => ArrayLike<number>> = {
+  i1: Int8Array, u1: Uint8Array, u1c: Uint8ClampedArray, i2: Int16Array, u2: Uint16Array, i4: Int32Array, u4: Uint32Array, f4: Float32Array, f8: Float64Array,
+}
+
+/**
+ * A typed-array spec's values, decoded as Plotly decodes them (little-endian, as typed arrays read on the platforms
+ * Plotly runs on), or undefined for anything else or an unknown dtype (M4 gate, reviewer A: plotly.py 6 writes numpy
+ * colours this way). Shape is not applied: callers read the values only.
+ */
+export function decodeTypedArraySpec(v: unknown): ArrayLike<number> | undefined {
+  if (!isTypedArraySpec(v)) return undefined
+  const Array = ARRAYS[v.dtype]
+  if (Array === undefined) return undefined
+  let buffer: ArrayBuffer
+  if (typeof v.bdata === 'string') {
+    const text = atob(v.bdata), bytes = new Uint8Array(text.length)
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i)
+    buffer = bytes.buffer
+  } else buffer = v.bdata
+  return buffer.byteLength % ITEM_BYTES[v.dtype]! === 0 ? new Array(buffer) : undefined
+}
 /** A spec's dimensions: its `shape` ("2,3" or [2, 3]), else one dimension of its decoded length. */
 function specShape(spec: { dtype: string; bdata: string | ArrayBuffer; shape?: unknown }): number[] {
   const shape = typeof spec.shape === 'string' ? spec.shape.split(',').map(Number) : Array.isArray(spec.shape) ? spec.shape.map(Number) : []

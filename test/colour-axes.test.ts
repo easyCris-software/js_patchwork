@@ -78,6 +78,18 @@ describe('shared colour axes', () => {
     expect(out.data.map(t => t.coloraxis)).toEqual(['coloraxis', 'coloraxis2'])
   })
 
+  it('renames and merges plotly.py-style colour axes whose colours are base64 arrays (M4 gate, reviewer A)', () => {
+    const f8 = (...values: number[]) => ({ dtype: 'f8', bdata: btoa(String.fromCharCode(...new Uint8Array(new Float64Array(values).buffer))) })
+    const px = (): Figure => ({
+      data: [{ type: 'scatter', mode: 'markers', x: f8(1, 2, 3), y: f8(1, 2, 3), marker: { color: f8(1, 2, 3), coloraxis: 'coloraxis' } }],
+      layout: { coloraxis: { colorscale: 'Viridis', colorbar: { title: { text: 'c' } } } },
+    })
+    expect(strip(compose(row(px(), plain), size).layout, 0)).toBeGreaterThan(0.02)
+    const out = compose(wrap([px(), px()], { guides: 'collect' }), size)
+    expect(out.data.map(t => (t.marker as Layout).coloraxis)).toEqual(['coloraxis', 'coloraxis'])
+    expect(out.layout.coloraxis2).toBeUndefined()
+  })
+
   it('refuses a colour-axis bar positioned against the container, as for trace bars', () => {
     expect(() => compose(onAxis([heat([[0, 1]])], { coloraxis: { colorbar: { xref: 'container' } } }))).toThrow(expect.objectContaining({ code: 'unsupported-feature' }))
   })

@@ -118,4 +118,6 @@ export const COLOUR_AXIS_TABLE: ReadonlyArray<{ name: string; figure: { data: Tr
   { name: 'treemap on an axis', figure: fig4([tree4('treemap')]), bars: 1 },
   { name: 'sunburst on an axis', figure: fig4([tree4('sunburst')]), bars: 1 },
   { name: 'parcoords line on an axis', figure: fig4([{ type: 'parcoords', dimensions: [{ values: n }, { values: n }], line: { color: n, coloraxis: 'coloraxis' } }]), bars: 1 },
+  // plotly.py 6 writes numpy colours as base64 specs; Plotly uses the axis for them (M4 gate, reviewer A, measured).
+  { name: 'plotly.py-style scatter, base64 colours on an axis', figure: fig4([{ type: 'scatter', mode: 'markers', x: f8(1, 2, 3), y: f8(1, 2, 3), marker: { color: f8(1, 2, 3), coloraxis: 'coloraxis' } }]), bars: 1 },
 ]

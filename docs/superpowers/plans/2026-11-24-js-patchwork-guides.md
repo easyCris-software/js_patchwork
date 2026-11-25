@@ -25,7 +25,7 @@ This works for any Plotly host, easyCris included.
   - Room for a bar is added to its grid track before the weights are shared out, so the plotting areas keep their weights, as in patchwork.
 - **M2 (Tasks 8–11, amended after M1):** per-panel legends, as patchwork keeps them. Each legend stands in its plot's guide strip with that plot's colour bars, and collect scopes pool legends.
 - **M3 (Tasks 12–14):** legend and colour-bar positions are stored and dragged, plus `resetGuides()`, docs and the headed run.
-- **M4 is outlined only** and waits for the maintainer's go-ahead: shared colour scales.
+- **M4, shared colour scales,** was detailed and built after the maintainer's go-ahead (2026-11-24).
 - Every milestone ends in the v0.2 gate.
 
 **Tech Stack:** As v0.2.
@@ -61,7 +61,7 @@ The Plotly column was measured on 2026-11-24 in headless Chromium on 2.35.2 and 
 | Legend drag (`edits.legendPosition`) | `plotly_relayout {"legend.x", "legend.y"}` (or `legend2.x`…) in paper fractions of the plotting area the drag was measured against (outside 0–1 beyond it), with the anchors unchanged (Task 13, measured) | The flag is off. | M3, Task 13 |
 | Colour bar drag (`edits.colorbarPosition`) | `plotly_restyle [{"marker.colorbar.x", "marker.colorbar.y"}, [i]]`, or `colorbar.x` and `colorbar.y` for the heatmap family | The flag is off, and those restyle keys are ignored (`src/editor/map-events.ts:262`). | M3, Task 13 |
 | A source's own secondary legends (`legend2`…) | Drawn as `g.legend` and `g.legend2`. Dragging `legend2` emits `legend2.x` and `legend2.y`. | Refused (`src/remap.ts:358`, `:392`, `:396`). | Stays refused; compose assigns legend ids itself (M2) |
-| Shared colour scale (`coloraxis`) | One bar for many traces | Refused (`src/remap.ts:336`, `:370`). | M4 (go-ahead needed) |
+| Shared colour scale (`coloraxis`) | One bar for many traces | Refused before M4; composed since. | M4 |
 | Title text edits (`legendText`, `colorbarTitleText`) | Available | Off | Not planned |
 | Default overlap | Plotly's default legend and a default bar both sit at x=1.02 and overlap. | Happens via the loophole. | M1 removes it: bars sit in panel strips. M2 puts each legend in its own plot's strip. |
 
@@ -91,7 +91,7 @@ The Plotly column was measured on 2026-11-24 in headless Chromium on 2.35.2 and 
 - A type outside the table never draws.
 
 **Refusals that stay.** Each stays refused with `unsupported-feature`:
-- `coloraxis`, until M4;
+- `coloraxis` until M4, which composes it;
 - a bar whose `xref` or `yref` is `'container'`, consistent with the annotation rule.
 
 **Legacy titles.** On a copy, never on the source, each bar host's legacy keys become their current form:
@@ -237,7 +237,7 @@ Additions:
 
 ## Milestones
 
-The 14 tasks run in three milestones (M2 amended after M1 to put per-panel legends before dragging), and M4 is outlined. Each milestone ends at the v0.2 plan's **gate** ("Milestones → The gate", steps 1–6, unchanged):
+The 14 tasks run in three milestones (M2 amended after M1 to put per-panel legends before dragging); M4, outlined at first, adds Tasks 15–16 after the go-ahead. Each milestone ends at the v0.2 plan's **gate** ("Milestones → The gate", steps 1–6, unchanged):
 - two `feature-dev:code-reviewer` agents in parallel (A: bugs and failure modes; B: conformance);
 - triage;
 - Critical and Important findings fixed test-first;
@@ -273,7 +273,7 @@ The maintainer's standing authorization for gate fixes applies (2026-11-23).
 
 **Files:**
 - Modify: `docs/superpowers/specs/2026-11-23-js-patchwork-v0.2-editor-design.md`
-  - §2: per-panel colour bars and draggable guides are in scope; per-panel discrete legends and `guideArea()` stay in v0.3 unless M4 is approved.
+  - §2: per-panel colour bars and draggable guides are in scope; per-panel discrete legends and `guideArea()` stay in v0.3 unless M4 is approved. (Since amended: per-panel legends moved into M2, and M4 composes shared colour scales; `guideArea()` stays in v0.3.)
   - §5: the recipe fields `legend` and panel `colorbars`.
   - §9: rows in the drag table for the legend and colour bars.
   - §11: replace "cannot draw colour bars yet", and add the predeclared acceptance.
@@ -878,7 +878,7 @@ Steps:
 
 **Interfaces:**
 - `usedColourAxes(trace: Trace, visible?: unknown): string[]`, in `src/guides.ts`: the source colour-axis ids this trace uses, in the sense measured above. `visible` is the final visibility, and a `visible: false` or empty trace uses none.
-- `colourAxisIdentity(axis: Obj, traces: readonly Trace[]): string | undefined`, in `src/guides.ts`: `undefined` means unique.
+- `colourAxisIdentity(axis: Obj, traces: readonly Trace[], id: string): string | undefined`, in `src/guides.ts`: `undefined` means unique. Its range counts the traces as written, legend-only ones included (M4 gate).
 - `PanelMeta.colorAxes?: Record<string, string>`.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -890,7 +890,7 @@ Steps:
     - `merges identical colour axes of a collect scope into the first`;
     - `keeps colour axes with different scales or ranges apart`;
     - `never merges a histogram2d axis with an automatic range`.
-  - Render: `two plots on one shared scale draw one bar, which a legend click keeps`, on both bundles: hide the first plot's trace, and the bar remains with the second plot's range.
+  - Render: `two plots on one shared scale draw one bar, which a legend click keeps with its range`, on both bundles: hide the first plot's trace, and one bar remains, reading a range (an axis whose traces are all hidden would read none). Merging needs one range, so it is both plots' range (M4 gate).
   - Rewrite the refusal tests (`remap.test.ts`, `guides.test.ts`).
 - [ ] **Step 2: Run** `npx vitest run test/colour-axes.test.ts test/guides.test.ts test/remap.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** it.
@@ -899,7 +899,7 @@ Steps:
 
 ### Task 16: Drag colour-axis bars; docs
 
-**Files:** `src/recipe/compose-recipe.ts` (keys `coloraxis:<id>`), `src/compose.ts` (`ComposeInternal.floating.axes`), `src/editor/map-events.ts`, `README.md`, the spec; the editor demo's `bars` recipe gains a plot on a colour axis. **Tests:** `test/recipe/guides.test.ts`, `test/editor/map-guides.test.ts`, `test-render/checks/legend.ts` (`editor-colour-axis-drag`), `e2e/features.ts` (+ `compose-shared-colour-scales`, `editor-colour-axis-drag`; coverage `[23, 38, 3]`), `e2e/01-compose.e2e.ts`.
+**Files:** `src/recipe/compose-recipe.ts` (keys `coloraxis:<id>`), `src/compose.ts` (`ComposeInternal.floating.axes`), `src/editor/map-events.ts`, `README.md`, the spec; the editor demo gains an `axes` recipe with a plot on a colour axis (Task 16 ruling). **Tests:** `test/recipe/guides.test.ts`, `test/editor/map-guides.test.ts`, `test-render/checks/legend.ts` (`editor-colour-axis-drag`), `e2e/features.ts` (+ `compose-shared-colour-scales`, `editor-colour-axis-drag`; coverage `[23, 38, 3]`), `e2e/01-compose.e2e.ts`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `a dragged colour-axis bar floats and its strip is given back`;

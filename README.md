@@ -220,7 +220,7 @@ The latter is the closer comparison for a figure you intend to publish.
 - **Next:**
   - named design areas, insert-style reordering and notes anchored to data points
   - drag-to-resize cards
-  - `guideArea()` and shared colour scales
+  - `guideArea()`
   - axis and axis-title collection
   - insets
   - polar, ternary, geo, map and 3D panels

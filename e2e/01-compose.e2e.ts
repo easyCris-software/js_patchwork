@@ -289,7 +289,9 @@ describe.each(['plotly2', 'plotly4'] as const)('composition walkthroughs with %s
         plotRight: Math.max(...e.panels(gd).map((_: unknown, k: number) => { const b = e.axisBox(gd, k); return b.left + b.width })),
       }
     }, { W, H })
-    expect(out.axes).toEqual(['coloraxis', 'coloraxis', 'coloraxis2'])
+    // The first two share one axis; the third keeps its own (ids are allocated before merging, so a merged-away id leaves a gap).
+    expect(out.axes[1]).toBe(out.axes[0])
+    expect(out.axes[2]).not.toBe(out.axes[0])
     expect(out.fills).toHaveLength(2)
     near(out.fills[0]!.left, out.fills[1]!.left, 2) // one strip
     for (const f of out.fills) expect(f.left).toBeGreaterThan(out.plotRight)
