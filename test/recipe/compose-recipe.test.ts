@@ -4,6 +4,7 @@ import { composeRecipe } from '../../src/recipe/compose-recipe'
 import { createRecipe } from '../../src/recipe/create'
 import { addNote, setAxisRange, setAxisTitle, setFigureText, setPanelTitle, setShapeVisibility, setSliceVisibility, setSourceAnnotation, setTraceVisibility } from '../../src/recipe/edits'
 import { addPanel, removePanel, swapNodes } from '../../src/recipe/structure'
+import { ownerKey } from '../../src/recipe/sources'
 import { updatePanel } from '../../src/recipe/tree'
 import type { AxisFacts, Recipe } from '../../src/recipe/types'
 import type { Figure, Layout, SlotMeta } from '../../src/types'
@@ -143,4 +144,20 @@ it('M4 fix: centres notes on their point unless a note sets its own anchor, so a
   const notes = (composeRecipe(r, sources()).layout.annotations as any[]).slice(-2)
   expect(notes[0]).toMatchObject({ xanchor: 'center', yanchor: 'middle' })
   expect(notes[1]).toMatchObject({ xanchor: 'left', yanchor: 'middle' })
+})
+
+it('keeps the legend entry of a shape the recipe reveals (agent B)', () => {
+  // A source-hidden threshold line with its own legend entry: revealed, it must be labelled in a legend.
+  const shaped: Figure = {
+    data: [{ type: 'scatter', x: [1, 2], y: [1, 2], name: 'one' }],
+    layout: { shapes: [{ type: 'line', name: 'Threshold', showlegend: true, visible: false, xref: 'x', yref: 'y', x0: 1, x1: 2, y0: 1.5, y1: 1.5 }] },
+  }
+  const s = { s: shaped }
+  const hidden = composeRecipe(createRecipe(['s']), s)
+  expect((hidden.layout.meta as any).compose.legends).toHaveLength(0)
+  const r = setShapeVisibility(createRecipe(['s']), 'p2', ownerKey('shape', shaped.layout!.shapes as Layout[], 0, 's'), true)
+  const out = composeRecipe(r, s)
+  expect((out.layout.shapes as Layout[])[0]).toMatchObject({ visible: true, showlegend: true, name: 'Threshold' })
+  expect((out.layout.meta as any).compose.legends).toHaveLength(1)
+  expect(out.layout.showlegend).not.toBe(false)
 })

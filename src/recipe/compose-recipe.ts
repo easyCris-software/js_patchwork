@@ -2,7 +2,7 @@ import { composeTree } from '../compose'
 import { colourAxisRefs, isColourAxisId } from '../guides'
 import { plot } from '../tree'
 import type {
-  AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Layout, Node, Trace,
+  AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, Layout, Node, Trace,
 } from '../types'
 import { idNumber } from './ids'
 import { applyLinks } from './links'
@@ -65,7 +65,24 @@ export function composeRecipeDrawn(
     resolved.set(node.id, source)
     const out = applyOverrides(node, source)
     warnings.push(...out.warnings)
-    return plot(out.figure, { id: node.id })
+    return plot(withShapeVisibility(out.figure, node.shapes, source), { id: node.id })
+  }
+  /**
+   * The panel's figure with the shape visibility the recipe sets (agent B): compose decides its legends from the
+   * shapes as they will draw, so a shape the recipe reveals keeps its legend entry. Unresolved keys are left to the
+   * stale-shape warnings below.
+   */
+  const withShapeVisibility = (figure: Figure, overrides: RecipePanel['shapes'], source: ResolvedSource): Figure => {
+    const shapes = figure.layout?.shapes
+    if (overrides === undefined || !Array.isArray(shapes)) return figure
+    const sourceShapes = Array.isArray(source.figure.layout?.shapes) ? (source.figure.layout!.shapes as unknown[]) : []
+    const next = shapes.slice()
+    for (const [key, { visible }] of Object.entries(overrides)) {
+      const index = resolveOwner('shape', sourceShapes, key, source.revision)
+      const shape = index === undefined ? undefined : next[index]
+      if (shape !== null && typeof shape === 'object') next[index!] = { ...(shape as Record<string, unknown>), visible }
+    }
+    return { ...figure, layout: { ...figure.layout, shapes: next } }
   }
   const root: CompositionNode = { ...(convert(recipe.root) as CompositionNode) }
   if (recipe.annotation !== undefined) root.annotation = recipe.annotation
