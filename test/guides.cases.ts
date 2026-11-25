@@ -87,6 +87,10 @@ const markersOn = (marker: Record<string, unknown>, extra: Trace = {}): Trace =>
 const tree4 = (type: string): Trace => ({ type, labels: ['r', 'a', 'b'], parents: ['', 'r', 'r'], values: [0, 1, 2], marker: { colors: [1, 2, 3], coloraxis: 'coloraxis' } })
 /** `plotlyLogs`: Plotly itself logs a NaN rect height while drawing this degenerate bar (measured on both bundles). */
 export const COLOUR_AXIS_TABLE: ReadonlyArray<{ name: string; figure: { data: Trace[]; layout: Record<string, unknown> }; bars: number; plotlyLogs?: true }> = [
+  // Only a scale Plotly accepts makes a scalar-coloured marker use its axis (v0.3 Task 9, T16).
+  { name: 'scalar red marker, invalid scale name, axis ref', figure: fig4([markersOn({ color: 'red', colorscale: 'NotAScale' })]), bars: 0 },
+  { name: "scalar red marker, 'viridis' lowercase, axis ref", figure: fig4([markersOn({ color: 'red', colorscale: 'viridis' })]), bars: 0 },
+  { name: "scalar red marker, 'Viridis', axis ref", figure: fig4([markersOn({ color: 'red', colorscale: 'Viridis' })]), bars: 1, plotlyLogs: true },
   { name: 'one heatmap on an axis', figure: fig4([onAxis()]), bars: 1 },
   { name: 'axis showscale:false', figure: fig4([onAxis()], { coloraxis: { colorscale: 'Viridis', showscale: false } }), bars: 0 },
   { name: 'two heatmaps share one axis', figure: fig4([onAxis(), onAxis({ z: [[5, 10]] })]), bars: 1 },

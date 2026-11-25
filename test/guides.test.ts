@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { barOf, visibleColourBars } from '../src/guides'
+import { barIdentity, barOf, isValidScale, visibleColourBars } from '../src/guides'
 import { remapPanel } from '../src/remap'
 import { AxisAllocator } from '../src/axes'
 import { ComposeError } from '../src/errors'
@@ -38,6 +38,36 @@ describe('remapPanel and colour bars', () => {
     expect(code({ type: 'heatmap', z: [[1]], colorbar: { xref: 'container' } })).toBe('unsupported-feature')
     expect(code({ type: 'scatter', mode: 'markers', x: [1], y: [1], marker: { color: [1], colorbar: { yref: 'container' } } })).toBe('unsupported-feature')
     expect(code({ type: 'heatmap', z: [[1]], showscale: false, colorbar: { xref: 'container' } })).toBe('composed') // no bar drawn
+  })
+})
+
+describe('valid colour scales and identity keys (T16, K10)', () => {
+  const NAMES = ['Greys', 'YlGnBu', 'Greens', 'YlOrRd', 'Bluered', 'RdBu', 'Reds', 'Blues', 'Picnic', 'Rainbow', 'Portland', 'Jet', 'Hot', 'Blackbody', 'Earth', 'Electric', 'Viridis', 'Cividis']
+  const heat = (extra: Partial<Trace> = {}): Trace => ({ type: 'heatmap', z: [[0, 1]], ...extra })
+
+  it('accepts only the colour scales Plotly accepts', () => {
+    for (const name of NAMES) expect(isValidScale(name), name).toBe(true)
+    expect(isValidScale([[0, 'red'], [1, 'blue']])).toBe(true)
+    expect(isValidScale([[0, 'red'], [0.5, 'white'], [0.5, 'grey'], [1, 'blue']])).toBe(true)
+    for (const bad of ['viridis', 'constructor', [[0, 'red']], [[0.2, 'red'], [1, 'blue']], [[0, 'red'], [0.9, ''], [1, 'blue']], [[0, 'red'], [0.6, 'x'], [0.5, 'y'], [1, 'b']], 7, undefined]) {
+      expect(isValidScale(bad), JSON.stringify(bad)).toBe(false)
+    }
+  })
+
+  it('gives bars with different invalid scale names the same identity as no scale', () => {
+    const id = (colorscale?: string) => barIdentity(heat(colorscale === undefined ? {} : { colorscale }), '')
+    expect(id('NotAScale')).toBe(id('AlsoNotAScale'))
+    expect(id('NotAScale')).toBe(id())
+    expect(id('Viridis')).not.toBe(id('NotAScale'))
+  })
+
+  it('never flattens objects in identity keys (K10)', () => {
+    const id = (colorbar: Record<string, unknown>) => barIdentity(heat({ colorbar }), '')
+    // Plotly draws a non-numeric tick0 from 0.
+    expect(id({ tick0: new Date(1) })).toBe(id({ tick0: new Date(2) }))
+    expect(id({ tick0: new Date(1) })).toBe(id({ tick0: 0 }))
+    expect(id({ tick0: 5 })).not.toBe(id({ tick0: 0 }))
+    expect(id({ extra: new Map([['a', 1]]) })).toBeUndefined()
   })
 })
 

@@ -64,9 +64,31 @@ const hasNumber = (spec: unknown) => {
   for (let i = 0; i < items.length; i++) { const x = items[i]; if ((typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && x.trim() !== '' && Number.isFinite(Number(x)))) return true }
   return false
 }
-/** Plotly's `hasColorscale`: a container coloured from a scale (an array with a number, a scale, a range, a bar). */
+/** Plotly's named colour scales; names are case-sensitive. */
+const SCALE_NAMES = new Set(['Greys', 'YlGnBu', 'Greens', 'YlOrRd', 'Bluered', 'RdBu', 'Reds', 'Blues', 'Picnic', 'Rainbow', 'Portland', 'Jet', 'Hot', 'Blackbody', 'Earth', 'Electric', 'Viridis', 'Cividis'])
+/**
+ * Whether Plotly accepts `scale` as a colour scale (T16): one of its named scales, or at least two `[stop, colour]`
+ * pairs from 0 to 1 whose stops never decrease. Plotly also checks each colour's text; here a colour is any
+ * non-empty string, since there is no colour parser in `src/`.
+ */
+export function isValidScale(scale: unknown): boolean {
+  if (typeof scale === 'string') return SCALE_NAMES.has(scale)
+  if (!Array.isArray(scale) || scale.length < 2) return false
+  let highest = 0
+  for (let i = 0; i < scale.length; i++) {
+    const pair = scale[i]
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[1] !== 'string' || pair[1] === '') return false
+    const stop = Number(pair[0])
+    if (!(stop >= highest) || (i === 0 && stop !== 0) || (i === scale.length - 1 && stop !== 1)) return false
+    highest = stop
+  }
+  return true
+}
+/** Plotly's `hasColorscale`: a container coloured from a scale (an array with a number, a valid scale, a range, a bar). */
 const hasColourScale = (container: unknown, colours = 'color') => isObj(container) && (hasNumber(container[colours]) || container.showscale === true ||
-  (typeof container.cmin === 'number' && typeof container.cmax === 'number') || typeof container.colorscale === 'string' || Array.isArray(container.colorscale) || isObj(container.colorbar))
+  (typeof container.cmin === 'number' && typeof container.cmax === 'number') || isValidScale(container.colorscale) || isObj(container.colorbar))
+/** The scale a container draws, as an identity part: its own when Plotly accepts it, else `fallback` (Plotly's default). */
+const scaleOf = (container: Obj, fallback: string) => (isValidScale(container.colorscale) ? container.colorscale : fallback)
 /** Types whose marker (and its line) can use a colour axis; treemap, sunburst and icicle colour from `marker.colors`. */
 const MARKER_AXES = new Set(['scatter', 'scattergl', 'bar', 'histogram']), TREE_AXES = new Set(['treemap', 'sunburst', 'icicle'])
 
@@ -498,15 +520,17 @@ export function barIdentity(trace: Trace, host: BarHost): string | undefined {
   }
   const type = typeof trace.type === 'string' ? trace.type : 'scatter'
   const title = isObj(bar.title) ? bar.title : {}
-  return stableJson([drawing(trace, host), container.colorscale ?? `default:${type}:${host}`, container.reversescale === true, container.autocolorscale ?? null, range, barParts(bar, title)])
+  return stableJson([drawing(trace, host), scaleOf(container, `default:${type}:${host}`), container.reversescale === true, container.autocolorscale ?? null, range, barParts(bar, title)])
 }
 
 /** A normalized bar's own settings, as identity parts: its size, ticks, style, title and every other key but its place. */
 function barParts(bar: Obj, title: Obj) {
   const rest = Object.keys(bar).filter(k => !IDENTITY_KEYS.has(k)).sort().map(k => [k, bar[k]])
   return [bar.orientation ?? 'v', bar.len ?? 1, bar.lenmode ?? 'fraction', bar.thickness ?? 30, bar.thicknessmode ?? 'pixels',
-    TICK_KEYS.map(k => bar[k] ?? null), STYLE_KEYS.map(k => bar[k] ?? null), title.text ?? null, title.font ?? null, title.side ?? null, rest]
+    TICK_KEYS.map(k => (k === 'tick0' ? tickOrigin(bar.tick0) : bar[k] ?? null)), STYLE_KEYS.map(k => bar[k] ?? null), title.text ?? null, title.font ?? null, title.side ?? null, rest]
 }
+/** A colour bar's `tick0` as Plotly draws it (K10): a number is kept, anything else set is 0. */
+const tickOrigin = (tick0: unknown) => (tick0 === undefined || tick0 === null ? null : isNumeric(tick0) ? Number(tick0) : 0)
 
 /**
  * What a colour axis's bar draws, as a comparable key, or undefined when that cannot be established (guides plan,
@@ -546,17 +570,29 @@ export function colourAxisIdentity(axis: Obj, traces: readonly Trace[], id: stri
     range = [common[0], common[1], axis.cmid ?? null]
   }
   const bar = normalizeBar(isObj(axis.colorbar) ? axis.colorbar : {})
-  return stableJson(['coloraxis', [...kinds].sort(), axis.colorscale ?? 'default', axis.reversescale === true, axis.autocolorscale ?? null, range, barParts(bar, titleOf(bar))])
+  return stableJson(['coloraxis', [...kinds].sort(), scaleOf(axis, 'default'), axis.reversescale === true, axis.autocolorscale ?? null, range, barParts(bar, titleOf(bar))])
 }
 
 /** Types whose colour range is computed from their bins. */
 const BINNED = new Set(['histogram2d', 'histogram2dcontour'])
 /** A bar's keys its identity reads above, and its place, which compose sets. */
 const IDENTITY_KEYS = new Set(['orientation', 'len', 'lenmode', 'thickness', 'thicknessmode', ...TICK_KEYS, ...STYLE_KEYS, 'title', 'x', 'y', 'xref', 'yref', 'xanchor', 'yanchor'])
-/** JSON with every object's keys sorted, so two settings that differ only in key order compare equal. */
-function stableJson(value: unknown): string {
-  const sorted = (v: unknown): unknown => (Array.isArray(v) ? v.map(sorted) : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v)
-  return JSON.stringify(sorted(value))
+/**
+ * JSON with every object's keys sorted, so two settings that differ only in key order compare equal; undefined when a
+ * value is an object JSON would flatten (a Date, a Map, a class instance), so its bar is unique and never merges (K10).
+ */
+function stableJson(value: unknown): string | undefined {
+  let flattened = false
+  const sorted = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(sorted)
+    if (ArrayBuffer.isView(v) && !(v instanceof DataView)) return Array.from(v as unknown as ArrayLike<number>, n => sorted(n))
+    if (typeof v !== 'object' || v === null) return v
+    const proto = Object.getPrototypeOf(v)
+    if (proto !== Object.prototype && proto !== null) { flattened = true; return null }
+    return Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted((v as Obj)[k])]))
+  }
+  const json = JSON.stringify(sorted(value))
+  return flattened ? undefined : json
 }
 
 const fontSize = (font: unknown, fallback: number) => finite(isObj(font) ? font.size : undefined, fallback)
