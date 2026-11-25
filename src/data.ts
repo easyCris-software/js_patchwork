@@ -19,6 +19,8 @@ const ALIASES: Record<string, string> = { uint8c: 'u1c', uint8: 'u1', int8: 'i1'
 const ARRAYS: Record<string, new (buffer: ArrayBuffer) => ArrayLike<number>> = {
   ...SHORT_ARRAYS, ...Object.fromEntries(Object.entries(ALIASES).map(([long, short]) => [long, SHORT_ARRAYS[short]!])),
 }
+/** The short dtypes whose every value is a number. */
+const INTEGER_DTYPES = new Set(['i1', 'u1', 'u1c', 'i2', 'u2', 'i4', 'u4'])
 /** Bytes per item of each dtype Plotly decodes; another dtype is read one byte per item. */
 const ITEM_BYTES: Record<string, number> = Object.fromEntries(
   Object.entries(ARRAYS).map(([dtype, T]) => [dtype, (T as unknown as { BYTES_PER_ELEMENT: number }).BYTES_PER_ELEMENT]),
@@ -97,10 +99,20 @@ function validZ(trace: Trace): boolean {
   const z = trace.z
   if (length(z) === undefined || length(z) === 0) return false
   if (isTypedArraySpec(z)) {
-    // A 2-D spec is rows of numbers: valid when it has cells. Its values are not decoded, so an all-NaN spec,
-    // which Plotly drops, is taken as data. A 1-D spec follows the 1-D rule.
+    // A 1-D spec follows the 1-D rule. A 2-D spec is rows of numbers, valid when it has cells and one is a number:
+    // any integer is, and a float spec is scanned once per composition up to its first finite value (T17). A 3-D
+    // spec's rows hold arrays, never numbers, so Plotly drops it.
     const shape = specShape(z)
-    return shape.length > 1 ? shape[1]! > 0 : (length(trace.x) ?? 0) > 0 && (length(trace.y) ?? 0) > 0
+    if (shape.length === 1) return (length(trace.x) ?? 0) > 0 && (length(trace.y) ?? 0) > 0
+    const [rows, cols] = shape as [number, number]
+    if (shape.length > 2 || !(rows > 0 && cols > 0)) return false
+    if (INTEGER_DTYPES.has(ALIASES[z.dtype] ?? z.dtype)) return ARRAYS[z.dtype] !== undefined
+    return cachedFor('validZ', z, () => {
+      const values = decodeTypedArraySpec(z)
+      if (values === undefined) return false
+      for (let i = 0; i < Math.min(values.length, rows * cols); i++) if (Number.isFinite(values[i])) return true
+      return false
+    })
   }
   const rows = z as ArrayLike<unknown>
   if (length(rows[0]) === undefined) return (length(trace.x) ?? 0) > 0 && (length(trace.y) ?? 0) > 0
@@ -123,8 +135,20 @@ function validZ(trace: Trace): boolean {
 export function dropsForNoData(trace: Trace): boolean {
   const type = typeof trace.type === 'string' ? trace.type : 'scatter'
   switch (type) {
-    case 'scatter': case 'scattergl': case 'bar': case 'funnel': case 'waterfall': case 'histogram':
+    case 'scatter': case 'scattergl': case 'bar': case 'funnel': case 'waterfall':
       return pairLength(trace.x, trace.y) === 0
+    case 'histogram': {
+      // Plotly samples along x when vertical, along y when horizontal; with one array given, an explicit
+      // orientation can name the missing one (K8).
+      const lx = length(trace.x), ly = length(trace.y)
+      if (lx !== undefined && ly !== undefined) return Math.min(lx, ly) === 0
+      const orientation = trace.orientation === 'h' || trace.orientation === 'v' ? trace.orientation : ly !== undefined ? 'h' : 'v'
+      return ((orientation === 'v' ? lx : ly) ?? 0) === 0
+    }
+    case 'sunburst': case 'treemap': case 'icicle':
+      return !((length(trace.labels) ?? 0) > 0 && (length(trace.parents) ?? 0) > 0)
+    case 'parcoords':
+      return !(Array.isArray(trace.dimensions) && trace.dimensions.length > 0)
     case 'box': case 'violin': {
       const quartiles = type === 'box' ? Math.min(length(trace.q1) ?? 0, length(trace.median) ?? 0, length(trace.q3) ?? 0) : 0
       return (length(trace.x) ?? 0) === 0 && (length(trace.y) ?? 0) === 0 && quartiles === 0

@@ -1,6 +1,7 @@
 // v0.3 M2: Plotly's data rules, read from plotly.js 2.35.2 and 4.3.0 (identical on both).
 import { describe, expect, it } from 'vitest'
 import { dataLength, decodeTypedArraySpec, dropsForNoData } from '../src/data'
+import { DROP_TABLE } from './drops.cases'
 
 const b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64')
 const f8 = (values: number[], shape?: unknown) => ({ dtype: 'f8', bdata: b64(new Float64Array(values)), ...(shape === undefined ? {} : { shape }) })
@@ -28,5 +29,12 @@ describe('typed-array specs', () => {
     expect(decodeTypedArraySpec({ dtype: 'f16', bdata: b64(new Float64Array([1])) })).toBeUndefined()
     // bdata may be an ArrayBuffer.
     expect(Array.from(decodeTypedArraySpec({ dtype: 'f8', bdata: new Float64Array([4, 5]).buffer })!)).toEqual([4, 5])
+  })
+})
+
+describe('drops for lack of data', () => {
+  it("implements Plotly's drop rules for every case in DROP_TABLE", () => {
+    const wrong = DROP_TABLE.filter(row => dropsForNoData(row.trace) !== row.dropped).map(row => `${row.name}: expected dropped ${row.dropped}`)
+    expect(wrong).toEqual([])
   })
 })
