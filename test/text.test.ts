@@ -18,7 +18,12 @@ describe('textWidth', () => {
     expect(textWidth('&lt;&gt;&#38;&#x26;', 10)).toBeCloseTo((TEXT_WIDTHS['<']! + TEXT_WIDTHS['>']! + 2 * TEXT_WIDTHS['&']!) * 10, 9)
     // A line break draws a second line: the widest line counts.
     expect(textWidth('ab<br>abcd', 10)).toBeCloseTo(textWidth('abcd', 10), 9)
-    expect(textWidth('abcd<BR/>ab', 10)).toBeCloseTo(textWidth('abcd', 10), 9)
+    expect(textWidth('abcd<BR >ab', 10)).toBeCloseTo(textWidth('abcd', 10), 9)
+    // Plotly draws only its own tags; any other angle-bracket text, <br/> included, is drawn as it is (final review).
+    const literal = (s: string) => [...s].reduce((sum, ch) => sum + TEXT_WIDTHS[ch]! * 10, 0)
+    expect(textWidth('Age <18 or >65', 10)).toBeCloseTo(literal('Age <18 or >65'), 9)
+    expect(textWidth('a<br/>bcd', 10)).toBeCloseTo(literal('a<br/>bcd'), 9)
+    expect(textWidth('<i>a</i><em>b</em><s>c</s><u>d</u><sub>e</sub><a href="x">f</a>', 10)).toBeCloseTo(literal('abcdef'), 9)
   })
 
   it('takes wide East Asian characters at 1 em and zero-width marks at none (M4 gate)', () => {

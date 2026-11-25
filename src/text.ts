@@ -6,10 +6,15 @@ const WIDE = /[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏�
 const ZERO = /[​-‍⁠︀-️]|[\u{E0100}-\u{E01EF}]|[\u{1F3FB}-\u{1F3FF}]/u
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
 
+/** Plotly's text tags (svg_text_utils); any other angle-bracket text is drawn as it is. */
+const TAGS = /<\/?(?:b|i|em|s|u|sup|sub|a|span)(?:\s[^<>]*)?>/gi
+/** Plotly's line break: `<br>` with optional attributes, never `<br/>`, whose tag name Plotly reads as `br/`. */
+const BREAK = /<br(?:\s[^<>]*)?>/i
+
 /** One line of Plotly text as drawn: its tags removed, entities decoded, combining marks folded into their letters. */
 function drawn(line: string): string {
   return line
-    .replace(/<[^>]*>/g, '')
+    .replace(TAGS, '')
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity: string, name: string) => {
       if (name[0] !== '#') return NAMED[name.toLowerCase()] ?? entity
       const code = name[1] === 'x' || name[1] === 'X' ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1))
@@ -26,7 +31,7 @@ function drawn(line: string): string {
  */
 export function textWidth(text: string, size: number): number {
   let widest = 0
-  for (const line of text.split(/<br\s*\/?>/i)) {
+  for (const line of text.split(BREAK)) {
     let em = 0
     for (const ch of drawn(line)) em += ZERO.test(ch) ? 0 : WIDE.test(ch) ? 1 : TEXT_WIDTHS[ch] ?? 0.7
     widest = Math.max(widest, em)
