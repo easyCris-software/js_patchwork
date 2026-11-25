@@ -47,12 +47,14 @@ function decode(v: { dtype: string; bdata: string | ArrayBuffer }): ArrayLike<nu
   return buffer.byteLength % ITEM_BYTES[v.dtype]! === 0 ? new Array(buffer) : undefined
 }
 /**
- * A spec's dimensions in numpy order, as Plotly reads them: `String(shape).split(',')` when it has two or more,
- * else one dimension of its decoded length (Plotly decodes 1-D data from the whole buffer, whatever its shape).
+ * A spec's dimensions in numpy order, as Plotly reads them: `String(shape).split(',')` when it has two or more parts,
+ * each part that is not a number read as 0; else one dimension of its decoded length (Plotly decodes 1-D data from
+ * the whole buffer, whatever its shape).
  */
 function specShape(spec: { dtype: string; bdata: string | ArrayBuffer; shape?: string | number }): number[] {
-  const shape = spec.shape === undefined ? [] : String(spec.shape).split(',').map(Number)
-  if (shape.length > 1 && shape.every(n => Number.isFinite(n))) return shape
+  // Plotly reads each part with +part: a part that is not a number is a dimension of length 0 (M3 gate).
+  const shape = spec.shape === undefined ? [] : String(spec.shape).split(',').map(part => { const n = Number(part); return Number.isFinite(n) ? n : 0 })
+  if (shape.length > 1) return shape
   const data = spec.bdata
   const bytes = typeof data === 'string' ? Math.floor((data.replace(/=+$/, '').length * 3) / 4) : data.byteLength
   return [Math.floor(bytes / (ITEM_BYTES[spec.dtype] ?? 1))]

@@ -159,7 +159,6 @@ describe('legend keys, one condition at a time', () => {
 
   it('never pools an entry whose swatch it cannot share', () => {
     const apart: Array<[string, Trace]> = [
-      ['showlegend false', dots({}, { showlegend: false })],
       ['an empty name', dots({}, { name: '' })],
       ['a number name', dots({}, { name: 3 })],
       ['a source legend group', dots({}, { legendgroup: 'g' })],
@@ -187,6 +186,10 @@ describe('legend keys, one condition at a time', () => {
     expect(pools(line({ dash: 'dot' }), line({ dash: 'dash' })), 'different dashes').toBe(false)
     expect(pools(line({ width: 1 }), line({ width: 4 })), 'different widths').toBe(false)
     expect(pools(dots({ symbol: 3 }), dots({ symbol: 3 })), 'a numeric symbol').toBe(true)
+    // A trace with no entry of its own never joins a collected group (M3 gate: counting hidden entries cannot show it).
+    const linked = (a: Trace, b: Trace) => collectLegends([{ traces: [a], mode: 'collect' }, { traces: [b], mode: 'collect' }]).flat().some(t => isCollectedGroup(t.legendgroup))
+    expect(linked(dots(), dots({}, { showlegend: false })), 'a showlegend:false twin').toBe(false)
+    expect(linked(dots(), dots()), 'identical twins').toBe(true)
   })
 
   it('links only duplicates: a lone entry keeps its trace as it was', () => {

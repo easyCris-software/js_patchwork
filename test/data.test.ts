@@ -55,7 +55,9 @@ describe('data edges the mutation report found untested', () => {
   it('counts a base64 spec by its bytes, padding and all', () => {
     expect(dataLength({ dtype: 'u1', bdata: b64(new Uint8Array([7])) })).toBe(1) // "Bw==": two padding characters
     expect(dataLength({ dtype: 'u1', bdata: b64(new Uint8Array([7, 8])) })).toBe(2) // "Bwg=": one
-    expect(dataLength(f8([1, 2], '2,x'))).toBe(2) // a shape that is not numbers is no shape: the whole buffer, 1-D
+    // Plotly reads each shape part with +part: one that is not a number is a dimension of length 0 (M3 gate).
+    expect(dataLength(f8([1, 2, 3, 4, 5], '2,x'))).toBe(2)
+    expect(dataLength(f8([1, 2, 3, 4, 5], 'x,2'))).toBe(0)
   })
 
   it('decodes nothing from a buffer that is not a whole number of items', () => {

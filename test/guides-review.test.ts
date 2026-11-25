@@ -225,6 +225,8 @@ describe('review P2: base64 data', () => {
         const nine = Array.from({ length: 9 }, (_, k) => make(k))
         const colours = new Set(nine.map(f => ((f.data[0]!.marker as Layout).color as { bdata: string }).bdata))
         const args = decodes(nine, guides)
+        // Collecting reads the colours (to compare bars); a plot that keeps its own guides never needs them.
+        if (guides === 'collect') expect(args.length, `${name}, ${guides}: the colour arrays are decoded`).toBeGreaterThan(0)
         expect(new Set(args).size, `${name}, ${guides}: no colour array decoded twice`).toBe(args.length)
         expect(args.filter(a => !colours.has(a)), `${name}, ${guides}: only colour arrays are decoded`).toEqual([])
       }

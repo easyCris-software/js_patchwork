@@ -19,6 +19,10 @@ export const DROP_TABLE: ReadonlyArray<{ name: string; trace: Trace; dropped: bo
   { name: 'heatmap 2-D int16 spec', trace: { type: 'heatmap', z: spec('int16', new Int16Array([1, 2, 3, 4]), '2,2') }, dropped: false },
   // v0.3 Task 14: rows the mutation report showed no test held.
   { name: 'heatmap without z', trace: { type: 'heatmap', x: [1, 2], y: [1, 2] }, dropped: true },
+  // M3 gate (reviewer A): a shape part that is not a number is a dimension of length 0 to Plotly, not "no shape".
+  { name: "heatmap spec with shape '2,x' and x, y", trace: { type: 'heatmap', x: [1, 2], y: [1, 2], z: spec('f8', new Float64Array([1, 2, 3, 4]), '2,x') }, dropped: true },
+  { name: "heatmap i4 spec with shape '0,3'", trace: { type: 'heatmap', z: spec('i4', new Int32Array([1, 2, 3]), '0,3') }, dropped: true },
+  { name: "heatmap i4 spec with shape '2,0'", trace: { type: 'heatmap', z: spec('i4', new Int32Array([1, 2]), '2,0') }, dropped: true },
   { name: 'heatmap 1-D f8 spec with x only', trace: { type: 'heatmap', x: [1, 2], z: spec('f8', new Float64Array([1, 2])) }, dropped: true },
   { name: 'heatmap 1-D z with an empty x', trace: { type: 'heatmap', x: [], y: [1, 2], z: [1, 2] }, dropped: true },
   { name: "heatmap spec with shape '0,2' and data", trace: { type: 'heatmap', z: spec('f8', new Float64Array([1, 2, 3, 4]), '0,2') }, dropped: true },
