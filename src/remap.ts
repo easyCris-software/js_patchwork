@@ -149,6 +149,8 @@ export function remapPanel(
   visible?: (index: number, trace: Trace) => unknown,
   /** Dragged colour bars by source trace index (guides plan, M3): they float at their stored place, out of the strip's stack. */
   floating?: ReadonlyMap<number, { at: GuidePosition }>,
+  /** Dragged shared colour-axis bars by source axis id (guides plan, M4), floating the same way. */
+  floatingAxes?: ReadonlyMap<string, { at: GuidePosition }>,
 ): RemappedPanel {
   const layout: Obj = figure.layout ?? {}
   const fail = (code: ComposeErrorCode, path: string, why: string): never => {
@@ -265,12 +267,17 @@ export function remapPanel(
   for (const [source, out] of Object.entries(colorAxes)) colourAxes[out] = isObj(layout[source]) ? { ...(layout[source] as Obj) } : {}
   const axisBars = drawnColourAxes(figure, visible).map(id => ({ id, bar: normalizeBar(isObj(colourAxes[colorAxes[id]!]!.colorbar) ? colourAxes[colorAxes[id]!]!.colorbar as Obj : {}) }))
   const stacked = barSlots.filter(s => floating?.has(s.trace) !== true)
-  const stackedBars = placeColourBars([...stacked.map(barOfSlot), ...axisBars.map(a => a.bar)], guideFrame)
+  const stackedAxes = axisBars.filter(a => floatingAxes?.has(a.id) !== true)
+  const stackedBars = placeColourBars([...stacked.map(barOfSlot), ...stackedAxes.map(a => a.bar)], guideFrame)
   const placedBars = barSlots.map(s => {
     const dragged = floating?.get(s.trace)
     return dragged === undefined ? stackedBars[stacked.indexOf(s)]! : floatColourBar(barOfSlot(s), dragged.at, guideFrame.panel)
   })
-  axisBars.forEach((a, k) => { colourAxes[colorAxes[a.id]!] = { ...colourAxes[colorAxes[a.id]!]!, colorbar: stackedBars[stacked.length + k] } })
+  for (const a of axisBars) {
+    const dragged = floatingAxes?.get(a.id)
+    const bar = dragged === undefined ? stackedBars[stacked.length + stackedAxes.indexOf(a)] : floatColourBar(a.bar, dragged.at, guideFrame.panel)
+    colourAxes[colorAxes[a.id]!] = { ...colourAxes[colorAxes[a.id]!]!, colorbar: bar }
+  }
 
   const hideLegend = layout.showlegend === false
   const panelGroup = (group: string) => `js-patchwork:${JSON.stringify([panelId, group])}`

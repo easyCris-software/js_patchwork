@@ -151,3 +151,34 @@ describe('M3 gate', () => {
     expect(standing.x as number).toBeLessThan(1)
   })
 })
+
+describe('dragged colour-axis bars (guides plan, M4 Task 16)', () => {
+  const axisSource = (): Figure => ({ data: [heat({ coloraxis: 'coloraxis' })], layout: { coloraxis: { colorscale: 'Viridis' } } })
+  it('a dragged colour-axis bar floats and its strip is given back', () => {
+    const s = { ...sources(), v: axisSource() }, r = createRecipe(['v', 'c'])
+    expect(strip(composeRecipe(r, s, size).layout, 'p2')).toBeGreaterThan(0.02)
+    const out = composeRecipe(setColourBarPosition(r, 'p2', 'coloraxis:coloraxis', at(0.3, 0.6, 'left', 'middle')), s, size)
+    const p = panelOf(out.layout, 'p2'), bar = (out.layout.coloraxis as Layout).colorbar as Layout
+    expect(bar).toMatchObject({ ...paper(0.3, 0.6), xanchor: 'left', yanchor: 'middle', lenmode: 'fraction' })
+    expect(bar.len).toBeCloseTo(p.rect.y1 - p.rect.y0, 9)
+    expect(strip(out.layout, 'p2')).toBeCloseTo(0, 9)
+    expect(out.warnings).toEqual([])
+  })
+  it('skips a stored colour-axis bar whose axis no longer draws', () => {
+    const s = { ...sources(), v: axisSource() }
+    const hidden = { v: { ...axisSource(), layout: { coloraxis: { colorscale: 'Viridis', showscale: false } } } }
+    let r = setColourBarPosition(createRecipe(['v']), 'p2', 'coloraxis:coloraxis', at(0.3, 0.6))
+    expect(composeRecipe(r, hidden, size).warnings).toEqual([expect.objectContaining({ code: 'stale-override', panels: ['p2'], message: expect.stringContaining('no longer draws') })])
+    r = setColourBarPosition(createRecipe(['v']), 'p2', 'coloraxis:coloraxis2', at(0.3, 0.6)) // the source has no coloraxis2
+    expect(composeRecipe(r, s, size).warnings).toEqual([expect.objectContaining({ code: 'stale-override', panels: ['p2'], message: expect.stringContaining('no longer resolves') })])
+  })
+  it('floats a collected axis with the axes merged into it', () => {
+    const s = { v: axisSource(), w: axisSource() }
+    const r = setColourBarPosition(createRecipe(['v', 'w'], { guides: 'collect' }), 'p2', 'coloraxis:coloraxis', at(0.5, 0.95, 'center', 'top'))
+    const out = composeRecipe(r, s, size)
+    expect(out.data.map(t => t.coloraxis)).toEqual(['coloraxis', 'coloraxis'])
+    expect((out.layout.coloraxis as Layout).colorbar).toMatchObject(paper(0.5, 0.95))
+    expect(Math.max(...metaOf(out.layout).panels.map(p => p.rect.x1))).toBeCloseTo(1, 9)
+    expect(out.warnings).toEqual([])
+  })
+})

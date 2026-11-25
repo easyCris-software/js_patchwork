@@ -1,4 +1,5 @@
 import { composeTree } from '../compose'
+import { colourAxisRefs, isColourAxisId } from '../guides'
 import { plot } from '../tree'
 import type {
   AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Layout, Node, Trace,
@@ -80,10 +81,19 @@ export function composeRecipe(recipe: Recipe, sources: SourceMap, options: Compo
   }
   visit(recipe.root)
   const bars = new Map<string, Map<number, { at: GuidePosition; key: string }>>()
+  const axes = new Map<string, Map<string, { at: GuidePosition; key: string }>>()
   for (const panel of panels) {
     if (panel.colorbars === undefined) continue
     const source = resolved.get(panel.id), byIndex = new Map<number, { at: GuidePosition; key: string }>()
+    const byAxis = new Map<string, { at: GuidePosition; key: string }>()
     for (const [key, at] of Object.entries(panel.colorbars)) {
+      // A shared colour axis's bar is keyed `coloraxis:<source id>` (guides plan, M4); it resolves while a trace uses it.
+      if (key.startsWith('coloraxis:')) {
+        const id = key.slice('coloraxis:'.length)
+        if (source !== undefined && isColourAxisId(id) && source.figure.data.some(t => colourAxisRefs(t).some(ref => ref.id === id))) byAxis.set(id, { at, key })
+        else warnings.push({ code: 'stale-override', message: `Panel "${panel.id}": colour bar ${key} no longer resolves; the edit is skipped.`, panels: [panel.id] })
+        continue
+      }
       const index = source === undefined ? undefined : resolveOwner('trace', source.figure.data, key, source.revision)
       if (index === undefined) {
         warnings.push({ code: 'stale-override', message: `Panel "${panel.id}": colour bar ${key} no longer resolves; the edit is skipped.`, panels: [panel.id] })
@@ -92,8 +102,9 @@ export function composeRecipe(recipe: Recipe, sources: SourceMap, options: Compo
       byIndex.set(index, { at, key })
     }
     if (byIndex.size > 0) bars.set(panel.id, byIndex)
+    if (byAxis.size > 0) axes.set(panel.id, byAxis)
   }
-  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars } })
+  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars, axes } })
   warnings.push(...composed.warnings)
 
   const meta = (composed.layout.meta as { compose: ComposeMeta }).compose

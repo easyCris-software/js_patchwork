@@ -275,6 +275,26 @@ describe.each(['plotly2', 'plotly4'] as const)('composition walkthroughs with %s
     for (const f of out.fills) expect(f.left).toBeGreaterThan(out.plotRight)
   })
 
+  walk('compose-shared-colour-scales', async page => {
+    const out = await page.evaluate(async ({ W, H }) => {
+      const { __api: api, __e2e: e } = window as any
+      const onAxis = (scale: string) => ({ data: [{ type: 'heatmap', z: [[0, 1], [2, 3]], coloraxis: 'coloraxis' }], layout: { coloraxis: { colorscale: scale } } })
+      // Two plots on the same shared scale collect into one bar; a third on another scale keeps its own (guides plan, M4).
+      const composed = api.compose(api.wrap([e.fig(), onAxis('Viridis'), onAxis('Viridis'), onAxis('Reds')], { guides: 'collect' }), { width: W, height: H })
+      const gd = await e.draw(composed)
+      const groups = Array.from(gd.querySelectorAll('.infolayer g.colorbar')) as Element[]
+      return {
+        axes: composed.data.filter((t: any) => t.type === 'heatmap').map((t: any) => t.coloraxis),
+        fills: groups.map(g => e.box(g.querySelector('.cbfills') ?? g)),
+        plotRight: Math.max(...e.panels(gd).map((_: unknown, k: number) => { const b = e.axisBox(gd, k); return b.left + b.width })),
+      }
+    }, { W, H })
+    expect(out.axes).toEqual(['coloraxis', 'coloraxis', 'coloraxis2'])
+    expect(out.fills).toHaveLength(2)
+    near(out.fills[0]!.left, out.fills[1]!.left, 2) // one strip
+    for (const f of out.fills) expect(f.left).toBeGreaterThan(out.plotRight)
+  })
+
   walk('compose-legend-keep', async page => {
     const out = await page.evaluate(async ({ W, H }) => {
       const { __api: api, __e2e: e } = window as any

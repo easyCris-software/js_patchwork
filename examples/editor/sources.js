@@ -48,6 +48,17 @@ export function barSources() {
   }
 }
 
+/** A heatmap on a shared colour axis (with its bar) beside a plain scatter, for colour-axis bar drags. */
+export function axisSources() {
+  return {
+    v: {
+      data: [{ type: 'heatmap', z: [[1, 2, 3], [3, 1, 2], [2, 3, 1]], coloraxis: 'coloraxis' }],
+      layout: { coloraxis: { colorscale: 'Viridis', colorbar: { title: { text: 'Shared' }, len: 0.6 } } },
+    },
+    w: { data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: [2, 1, 3] }] },
+  }
+}
+
 /** Two pies sharing the label Control, and a scatter panel with a shape and a trace in one legend group. */
 export function pieSources() {
   const pie = () => ({ data: [{ type: 'pie', labels: ['Control', 'Dose'], values: [1, 2] }] })

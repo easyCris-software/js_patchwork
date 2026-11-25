@@ -47,6 +47,11 @@ export async function editorColorbarDrag(page: Page) {
   await dragGuideCheck(page, '.jsp-plot .infolayer g.colorbar .cbfills', 'centre', 'p3', () => page.evaluate(() => __api.findPanel(__editor.recipe, 'p3').colorbars))
 }
 
+/** A shared colour axis's bar dragged out of its strip stays where it was dropped. (Recipe 'axes': margins t 90, b 30, r 200.) */
+export async function editorColourAxisDrag(page: Page) {
+  await dragGuideCheck(page, '.jsp-plot .infolayer g.colorbar .cbfills', 'centre', 'p2', () => page.evaluate(() => __api.findPanel(__editor.recipe, 'p2').colorbars?.['coloraxis:coloraxis']))
+}
+
 /** Hides two collected identical bars with one click, keeps it through save and reopen, and undoes the whole gesture. (Recipe 'collected'.) */
 export async function editorLegendCollected(page: Page) {
   const legendItems = () => page.evaluate(() => Array.from(document.querySelectorAll('.jsp-plot .infolayer g.traces > text[class^="legend"]')).map(t => t.textContent))

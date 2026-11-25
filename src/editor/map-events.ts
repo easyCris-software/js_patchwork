@@ -48,6 +48,7 @@ const SHAPE = /^shapes\[(\d+)\]\.visible$/
 const AXIS = /^([xy]axis\d*)\.(range(?:\[([01])\])?|autorange|title\.text|title)$/
 const LEGEND = /^(legend\d*)\.(x|y)$/
 const BAR = /^(?:(marker|line)\.)?colorbar\.(x|y)$/
+const AXIS_BAR = /^(coloraxis\d*)\.colorbar\.(x|y)$/
 const X_ANCHORS = ['left', 'center', 'right'], Y_ANCHORS = ['top', 'middle', 'bottom']
 const finiteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
@@ -282,7 +283,12 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     const m = BAR.exec(key)
     if (m) barDrops.set(m[1] ?? '', { ...(barDrops.get(m[1] ?? '') ?? {}), [m[2]!]: value })
   }
-  const bounds = legendDrops.size > 0 || barDrops.size > 0 ? ctx.pageBounds?.() : undefined
+  const axisDrops = new Map<string, Obj>() // output colour-axis id → reported x, y (guides plan, M4)
+  for (const [key, value] of Object.entries(layoutChanges)) {
+    const m = AXIS_BAR.exec(key)
+    if (m) axisDrops.set(m[1]!, { ...(axisDrops.get(m[1]!) ?? {}), [m[2]!]: value })
+  }
+  const bounds = legendDrops.size > 0 || barDrops.size > 0 || axisDrops.size > 0 ? ctx.pageBounds?.() : undefined
   const clamp = (v: number) => Math.min(1, Math.max(0, v))
   /** A paper fraction of the live plotting area as a page fraction (y up). */
   const toPage = (letter: 'x' | 'y', paper: number, b: PageBounds) =>
@@ -327,6 +333,29 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
         ops.push(r => setColourBarPosition(r, owner.panel, key, at))
       })
     }
+  }
+
+  // A shared colour axis's bar: stored on the panel whose axis it is, the first in creation order that maps to it.
+  for (const [out, drop] of axisDrops) {
+    revert = true
+    let owner: { panel: string; id: string } | undefined
+    for (const t of meta.traces) {
+      const entry = Object.entries(panelMeta(t.panel)?.colorAxes ?? {}).find(([, o]) => o === out)
+      if (entry) { owner = { panel: t.panel, id: entry[0] }; break }
+    }
+    const axis = isObj(ctx.figure.layout[out]) ? (ctx.figure.layout[out] as Obj) : {}
+    const shown = isObj(axis.colorbar) ? (axis.colorbar as Obj) : {}
+    if (bounds === undefined || owner === undefined) continue
+    const page = (letter: 'x' | 'y') => clamp(finiteNumber(drop[letter]) ? toPage(letter, drop[letter], bounds) : shownPage(letter, shown, bounds))
+    const horizontal = shown.orientation === 'h'
+    const at: GuidePosition = {
+      x: page('x'), y: page('y'),
+      xanchor: X_ANCHORS.includes(shown.xanchor as string) ? shown.xanchor as GuidePosition['xanchor'] : horizontal ? 'center' : 'left',
+      yanchor: Y_ANCHORS.includes(shown.yanchor as string) ? shown.yanchor as GuidePosition['yanchor'] : horizontal ? 'bottom' : 'middle',
+    }
+    const { panel, id } = owner
+    note('move-colour-bar')
+    ops.push(r => setColourBarPosition(r, panel, `coloraxis:${id}`, at))
   }
 
   // ---- Trace visibility from restyle or update.

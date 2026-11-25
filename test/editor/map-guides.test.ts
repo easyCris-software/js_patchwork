@@ -64,6 +64,19 @@ describe('guide drags', () => {
     expect(stored.y).toBeCloseTo(pageY(0.6), 12)
   })
 
+  it('maps a colour-axis bar drag through PanelMeta.colorAxes', () => {
+    const axis = (): Figure => ({ data: [{ type: 'heatmap', z: [[0, 1]], coloraxis: 'coloraxis2' }], layout: { coloraxis2: { colorscale: 'Viridis' } } })
+    const s = { ...sources(), v: axis() }, r = createRecipe(['a', 'v']), ctx = context(r, s)
+    expect(metaOf(ctx).panels.find(p => p.id === 'p3')!.colorAxes).toEqual({ coloraxis2: 'coloraxis' })
+    const shown = (ctx.figure.layout.coloraxis as Layout).colorbar as Layout
+    const mapped = mapEvent(relayout({ 'coloraxis.colorbar.x': 0.8, 'coloraxis.colorbar.y': 0.3 }), ctx)
+    expect(mapped).toMatchObject({ cause: 'move-colour-bar', revert: true })
+    const stored = findPanel(mapped.apply!(r), 'p3').colorbars!['coloraxis:coloraxis2']!
+    expect(stored).toMatchObject({ xanchor: shown.xanchor, yanchor: shown.yanchor })
+    expect(stored.x).toBeCloseTo(pageX(0.8), 12)
+    expect(stored.y).toBeCloseTo(pageY(0.3), 12)
+  })
+
   it('clamps a drop outside the figure', () => {
     const r = createRecipe(['a']), ctx = context(r)
     const stored = findPanel(mapEvent(relayout({ 'legend.x': 5, 'legend.y': -3 }), ctx).apply!(r), 'p2').legend!

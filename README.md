@@ -76,8 +76,9 @@ Try the [composition example](examples/browser/index.html) or the [interactive e
   - hidden, legend-only and empty traces draw none.
 - **Room and alignment.** A plot's legend and colour bars stand in a strip beside its plotting area: to its right, or under it for horizontal ones. The strip is sized from an estimate of what Plotly draws, beyond the plot's own axis labels. Strips line up along a grid track, as patchwork aligns guides, so plots with and without guides keep equal plotting areas. They take at most 35% of a group's width or height; past that they are narrowed and a `guides-crowded` warning names the plots.
 - **Collection.** A collected group shows identical colour bars once: same colour scale, range, ticks, title and every other bar setting. A bar stands on its own when its range cannot be known in advance (a `histogram2d` without `zmin` and `zmax`), or when a legend click could hide its trace while a trace sharing the bar stays drawn.
+- **Shared colour scales.** A source's `coloraxis` (and `coloraxis2`, …) stays its plot's own: each plot's colour axes get fresh ids, so two plots never share a scale by accident, and an axis's bar stands in its plot's strip like a trace's. In a collected group, colour axes that draw the same guide merge into one, so their traces share one scale and one bar, which stays while any of them is drawn. Which traces use an axis, and when its bar is drawn, follow Plotly (a numeric colour array, a `colorscale`, `cmin` and `cmax`, or a `colorbar` on a trace that colours from it); a trace on an axis draws no bar of its own. `meta.compose.panels[].colorAxes` maps each source axis id to its output id.
 - **Legacy titles.** ggplotly's colour-bar `title` string, `titlefont` and `titleside` are converted to `title.text`, `title.font` and `title.side`, which plotly.js 4 draws.
-- **Dragging.** In the editor, a legend or a colour bar can be dragged anywhere on the figure, and stays where it was dropped. The recipe stores its page position (`RecipePanel.legend`, `RecipeComposition.legend` for a collect scope's legend, `RecipePanel.colorbars` keyed by trace), and its strip is given back to the plot. `editor.resetGuides()` puts every guide back. A guide dropped outside the plotting area makes Plotly widen the margins, which moves the plot.
+- **Dragging.** In the editor, a legend or a colour bar can be dragged anywhere on the figure, and stays where it was dropped. The recipe stores its page position (`RecipePanel.legend`, `RecipeComposition.legend` for a collect scope's legend, `RecipePanel.colorbars` keyed by trace, or `coloraxis:<id>` for a shared colour axis's bar), and its strip is given back to the plot. `editor.resetGuides()` puts every guide back. A guide dropped outside the plotting area makes Plotly widen the margins, which moves the plot.
 - **Naming.** Data keys use Plotly's spelling (`colorbar`, `colorbars`); functions and prose use British spelling (`setColourBarPosition`, `visibleColourBars`).
 
 ## Recipes
@@ -193,7 +194,7 @@ function FigureEditor({ recipe, sources, onSave }) {
   - patchwork keeps each plot's colours. Set explicit trace colours when they must match the source plots.
 - **Current v0.2 limits:**
   - polar, ternary, geo, map, 3D, carpet and splom panels
-  - nonempty templates, and shared colour axes (`coloraxis`)
+  - nonempty templates
   - visible range sliders, including the default on candlestick and OHLC (set `xaxis.rangeslider: { visible: false }`)
   - a source's own secondary legends (`legend2`…), animation frames, transforms, update menus and sliders
   - container-referenced decorations
