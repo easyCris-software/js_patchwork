@@ -137,11 +137,13 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   }
   /**
    * A legend's style is the first source legend among its plots (tree order), without its place (compose places
-   * it) or `visible` (on plotly.js 2.35.2 a hidden secondary legend hides every legend). A scope keeps a title only
-   * when its contributing plots agree on it.
+   * it) or `visible` (on plotly.js 2.35.2 a hidden secondary legend hides every legend). A scope reads it from the
+   * plots that list entries in it (K2), or from all its plots when none does, and keeps a title only when its
+   * contributing plots agree on it.
    */
   const legendStyleOf = (nodes: readonly PanelNode[], scope: boolean): Layout => {
-    const base = nodes.map(n => n.figure.layout?.legend).find(isObj)
+    const listing = scope ? nodes.filter(contributes) : []
+    const base = (listing.length > 0 ? listing : nodes).map(n => n.figure.layout?.legend).find(isObj)
     const style: Layout = {}
     if (base !== undefined) for (const [k, v] of Object.entries(base)) if (!LEGEND_PLACE_KEYS.includes(k)) style[k] = v
     if (scope && style.title !== undefined) {

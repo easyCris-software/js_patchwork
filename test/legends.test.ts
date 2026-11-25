@@ -260,3 +260,19 @@ describe('M2 gate', () => {
     expect(crowded?.message).toBe("A legend needs more height than its plot leaves it; it is anchored at the plot's top and may overlap what is below.")
   })
 })
+
+describe('a collected legend style', () => {
+  const styled = { orientation: 'h', bgcolor: '#f00' }
+  const heatmapWithLegendStyle: Figure = { data: [{ type: 'heatmap', z: [[0, 1]] }], layout: { legend: styled } }
+  const collected = (children: Figure[]) => compose(wrap(children.map(f => plot(f)), { guides: 'collect' })).layout.legend as Layout
+
+  it("takes a scope legend's style from the first plot that lists entries (K2)", () => {
+    for (const legend of [collected([heatmapWithLegendStyle, two('a')]), collected([two('a'), heatmapWithLegendStyle])]) {
+      expect(legend.orientation).toBeUndefined()
+      expect(legend.bgcolor).toBeUndefined()
+    }
+    const silent = two('z', { showlegend: false, legend: styled })
+    expect(collected([silent, two('a')]).bgcolor).toBeUndefined()
+    expect(collected([heatmapWithLegendStyle, two('a', { legend: { bgcolor: '#0f0' } })]).bgcolor).toBe('#0f0')
+  })
+})
