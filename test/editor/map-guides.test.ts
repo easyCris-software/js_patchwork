@@ -2,7 +2,7 @@
 // fractions of the plotting area the drag was measured against (measured on both bundles, probes/probe-drag.mjs),
 // which is the area of the render that emitted the event (the editor records it per view).
 import { describe, expect, it } from 'vitest'
-import { mapEvent, type MapContext, type PlotlyEvent } from '../../src/editor/map-events'
+import { mapEvent, resolveAnchors, type MapContext, type PlotlyEvent } from '../../src/editor/map-events'
 import { composeRecipe, createRecipe, findPanel, parseRecipe, setColourBarPosition, swapNodes, type Recipe, type SourceMap } from '../../src/index'
 import { ownerKey } from '../../src/recipe/sources'
 import type { ComposeMeta, Figure, Layout, Trace } from '../../src/types'
@@ -130,5 +130,37 @@ describe('guide drags', () => {
   it('reverts a guide drag it cannot place', () => {
     const r = createRecipe(['a']), ctx = context(r)
     expect(mapEvent(relayout({ 'legend.x': 0.5, 'legend.y': 0.5 }), { ...ctx, pageBounds: () => undefined })).toMatchObject({ apply: null, revert: true })
+  })
+})
+
+// v0.3 Task 19 (T22): the anchors a dragged guide is stored with, when the drawn guide names none, as Plotly
+// resolves them (measured on both bundles, 2026-11-25).
+describe('resolveAnchors', () => {
+  it("resolves an anchorless legend's anchors by Plotly's thirds rule", () => {
+    expect(resolveAnchors('legend', { x: 0.9, y: 0.1, xanchor: 'auto', yanchor: 'auto' })).toEqual({ xanchor: 'right', yanchor: 'bottom' })
+    expect(resolveAnchors('legend', { x: 0.5, y: 0.5, xanchor: 'auto', yanchor: 'auto' })).toEqual({ xanchor: 'center', yanchor: 'middle' })
+    expect(resolveAnchors('legend', { x: 0.2, y: 0.9, xanchor: 'auto', yanchor: 'auto' })).toEqual({ xanchor: 'left', yanchor: 'top' })
+    expect(resolveAnchors('legend', { x: 2 / 3, y: 1 / 3, xanchor: 'auto', yanchor: 'auto' })).toEqual({ xanchor: 'right', yanchor: 'bottom' })
+    // Unset: Plotly's xanchor default is left; a vertical legend's yanchor is auto, a horizontal one's top.
+    expect(resolveAnchors('legend', { x: 0.9, y: 0.1 })).toEqual({ xanchor: 'left', yanchor: 'bottom' })
+    expect(resolveAnchors('legend', { x: 0.9, y: 0.1, orientation: 'h' })).toEqual({ xanchor: 'left', yanchor: 'top' })
+    expect(resolveAnchors('legend', { x: 0.9, y: 0.1, xanchor: 'center', yanchor: 'top' })).toEqual({ xanchor: 'center', yanchor: 'top' })
+  })
+
+  it('resolves an anchorless bar by its orientation and reference', () => {
+    expect(resolveAnchors('bar', {})).toEqual({ xanchor: 'left', yanchor: 'middle' })
+    expect(resolveAnchors('bar', { xref: 'container', yref: 'container' })).toEqual({ xanchor: 'right', yanchor: 'middle' })
+    expect(resolveAnchors('bar', { orientation: 'h' })).toEqual({ xanchor: 'center', yanchor: 'bottom' })
+    expect(resolveAnchors('bar', { orientation: 'h', xref: 'container', yref: 'container' })).toEqual({ xanchor: 'center', yanchor: 'top' })
+    expect(resolveAnchors('bar', { orientation: 'h', xanchor: 'right', yanchor: 'middle' })).toEqual({ xanchor: 'right', yanchor: 'middle' })
+  })
+
+  it('stores a dragged auto-anchored legend with the anchors Plotly drew it with', () => {
+    const s = sources(), r = createRecipe(['a'])
+    const ctx = context(r, s)
+    const shown = { ...(ctx.figure.layout.legend as Layout), x: 0.9, y: 0.1, xanchor: 'auto', yanchor: 'auto' }
+    const auto = { ...ctx, figure: { ...ctx.figure, layout: { ...ctx.figure.layout, legend: shown } } }
+    const stored = findPanel(mapEvent(relayout({ 'legend.x': 0.9, 'legend.y': 0.1 }), auto).apply!(r), 'p2').legend!
+    expect([stored.xanchor, stored.yanchor]).toEqual(['right', 'bottom'])
   })
 })

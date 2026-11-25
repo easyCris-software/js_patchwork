@@ -1,7 +1,7 @@
 // Review P2: a guide dropped inside the figure stays where it was dropped when Plotly's automargin widens the
 // margins (long y-axis labels: 60 → hundreds of px), through the drop, a resize and a reopen. Both bundles.
 import { describe, expect, it } from 'vitest'
-import { dragGuide, saveAndReopen } from './checks/helpers'
+import { dragGuide, exportSvg, saveAndReopen } from './checks/helpers'
 import { afterRender, useBrowser, withEditor } from './serve'
 
 useBrowser()
@@ -47,5 +47,31 @@ describe.each(['plotly2', 'plotly4'])('a dragged guide with automatic margins on
     const reopened = await box(page)
     expect(Math.abs(reopened.x - dropped.x), 'reopened x').toBeLessThanOrEqual(6)
     expect(Math.abs(reopened.y - dropped.y), 'reopened y').toBeLessThanOrEqual(6)
+  }, { recipe: 'margins' }))
+
+  it("keeps a dragged guide's anchor and length at two sizes and in a fresh export with long labels (T22)", () => withEditor(bundle, async page => {
+    const before = await box(page), fig = await figureBox(page)
+    await dragGuide(page, bar, 'centre', fig.x + fig.width / 2 - (before.x + before.width / 2), fig.y + fig.height / 2 - (before.y + before.height / 2))
+    await settle(page)
+    const stored = () => page.evaluate(() => Object.values(__api.findPanel(__editor.recipe, 'p2').colorbars ?? {})[0] as { xanchor: string; yanchor: string })
+    const drawnAnchors = () => page.evaluate(() => { const b = (document.querySelector('.jsp-plot') as any)._fullData[0].colorbar; return { xanchor: b.xanchor, yanchor: b.yanchor } })
+    const kept = await stored()
+    expect(await drawnAnchors(), 'drawn with the anchors it was stored with').toEqual({ xanchor: kept.xanchor, yanchor: kept.yanchor })
+    const length = (await box(page)).height
+    for (const width of ['800px', '']) {
+      await afterRender(page, () => page.evaluate(w => { document.getElementById('editor')!.style.width = w }, width))
+      await settle(page)
+      expect(await stored(), `stored anchors at width ${width || 'default'}`).toEqual(kept)
+      expect(await drawnAnchors()).toEqual({ xanchor: kept.xanchor, yanchor: kept.yanchor })
+      expect(Math.abs((await box(page)).height - length), `bar length at width ${width || 'default'}`).toBeLessThanOrEqual(1)
+    }
+    // A fresh export draws the bar once, with the same length.
+    const svg = await exportSvg(page)
+    const exported = await page.evaluate(s => {
+      const doc = new DOMParser().parseFromString(s, 'image/svg+xml'), fills = doc.querySelectorAll('g.colorbar .cbfills rect')
+      return { bars: doc.querySelectorAll('g.colorbar').length, height: Array.from(fills).reduce((sum, r) => sum + Number(r.getAttribute('height') ?? 0), 0) }
+    }, svg)
+    expect(exported.bars).toBe(1)
+    expect(Math.abs(exported.height - length), 'exported bar length').toBeLessThanOrEqual(2)
   }, { recipe: 'margins' }))
 })

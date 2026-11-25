@@ -50,6 +50,34 @@ const LEGEND = /^(legend\d*)\.(x|y)$/
 const BAR = /^(?:(marker|line)\.)?colorbar\.(x|y)$/
 const AXIS_BAR = /^(coloraxis\d*)\.colorbar\.(x|y)$/
 const X_ANCHORS = ['left', 'center', 'right'], Y_ANCHORS = ['top', 'middle', 'bottom']
+
+/**
+ * The anchors Plotly draws a guide with when it names none of its own (T22, measured on both bundles). A legend's
+ * `auto` anchor resolves by thirds of its position (right from 2/3, left to 1/3, else centre; top from 2/3, bottom to
+ * 1/3, else middle); unset, its x anchor is `left`, and its y anchor `auto` when vertical, `top` when horizontal.
+ * A bar defaults by orientation and reference: vertical `left` (paper) or `right` (container) and `middle`;
+ * horizontal `center` and `bottom` (paper) or `top` (container).
+ */
+export function resolveAnchors(kind: 'legend' | 'bar', guide: Obj): { xanchor: GuidePosition['xanchor']; yanchor: GuidePosition['yanchor'] } {
+  const own = (value: unknown, names: readonly string[]) => (names.includes(value as string) ? value as never : undefined)
+  const horizontal = guide.orientation === 'h'
+  if (kind === 'bar') {
+    const container = (ref: unknown) => ref === 'container'
+    return {
+      xanchor: own(guide.xanchor, X_ANCHORS) ?? (horizontal ? 'center' : container(guide.xref) ? 'right' : 'left'),
+      yanchor: own(guide.yanchor, Y_ANCHORS) ?? (horizontal ? (container(guide.yref) ? 'top' : 'bottom') : 'middle'),
+    }
+  }
+  const at = (value: unknown, fallback: number) => (finiteNumber(value) ? value : fallback)
+  const x = at(guide.x, horizontal ? 0 : 1.02), y = at(guide.y, horizontal ? -0.1 : 1)
+  const byThirdsX = x >= 2 / 3 ? 'right' : x <= 1 / 3 ? 'left' : 'center'
+  const byThirdsY = y >= 2 / 3 ? 'top' : y <= 1 / 3 ? 'bottom' : 'middle'
+  const yAuto = guide.yanchor === 'auto' || (guide.yanchor === undefined && !horizontal)
+  return {
+    xanchor: own(guide.xanchor, X_ANCHORS) ?? (guide.xanchor === 'auto' ? byThirdsX : 'left'),
+    yanchor: own(guide.yanchor, Y_ANCHORS) ?? (yAuto ? byThirdsY : 'top'),
+  }
+}
 const finiteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 /**
@@ -302,11 +330,7 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     if (bounds === undefined || ownerId === undefined) continue
     const shown = isObj(ctx.figure.layout[id]) ? (ctx.figure.layout[id] as Obj) : {}
     const page = (letter: 'x' | 'y') => clamp(finiteNumber(drop[letter]) ? toPage(letter, drop[letter], bounds) : shownPage(letter, shown, bounds))
-    const at: GuidePosition = {
-      x: page('x'), y: page('y'),
-      xanchor: X_ANCHORS.includes(shown.xanchor as string) ? shown.xanchor as GuidePosition['xanchor'] : 'left',
-      yanchor: Y_ANCHORS.includes(shown.yanchor as string) ? shown.yanchor as GuidePosition['yanchor'] : 'top',
-    }
+    const at: GuidePosition = { x: page('x'), y: page('y'), ...resolveAnchors('legend', shown) }
     note('move-legend')
     ops.push(r => setLegendPosition(r, ownerId, at))
   }
@@ -321,13 +345,7 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
         const shown = isObj(container) && isObj(container.colorbar) ? (container.colorbar as Obj) : {}
         const reported = (letter: 'x' | 'y') => { const v = drop[letter]; return Array.isArray(v) ? v[k % v.length] : v }
         const page = (letter: 'x' | 'y') => { const now = reported(letter); return clamp(finiteNumber(now) ? toPage(letter, now, bounds) : shownPage(letter, shown, bounds)) }
-        // Plotly's defaults when a bar sets no anchor: left and middle, or centre and bottom for a horizontal bar.
-        const horizontal = shown.orientation === 'h'
-        const at: GuidePosition = {
-          x: page('x'), y: page('y'),
-          xanchor: X_ANCHORS.includes(shown.xanchor as string) ? shown.xanchor as GuidePosition['xanchor'] : horizontal ? 'center' : 'left',
-          yanchor: Y_ANCHORS.includes(shown.yanchor as string) ? shown.yanchor as GuidePosition['yanchor'] : horizontal ? 'bottom' : 'middle',
-        }
+        const at: GuidePosition = { x: page('x'), y: page('y'), ...resolveAnchors('bar', shown) }
         const key = ownerKey('trace', source.figure.data, owner.index, source.revision)
         note('move-colour-bar')
         ops.push(r => setColourBarPosition(r, owner.panel, key, at))
@@ -344,12 +362,7 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     const shown = isObj(axis.colorbar) ? (axis.colorbar as Obj) : {}
     if (bounds === undefined || owner === undefined) continue
     const page = (letter: 'x' | 'y') => clamp(finiteNumber(drop[letter]) ? toPage(letter, drop[letter], bounds) : shownPage(letter, shown, bounds))
-    const horizontal = shown.orientation === 'h'
-    const at: GuidePosition = {
-      x: page('x'), y: page('y'),
-      xanchor: X_ANCHORS.includes(shown.xanchor as string) ? shown.xanchor as GuidePosition['xanchor'] : horizontal ? 'center' : 'left',
-      yanchor: Y_ANCHORS.includes(shown.yanchor as string) ? shown.yanchor as GuidePosition['yanchor'] : horizontal ? 'bottom' : 'middle',
-    }
+    const at: GuidePosition = { x: page('x'), y: page('y'), ...resolveAnchors('bar', shown) }
     const { panel, id } = owner
     note('move-colour-bar')
     ops.push(r => setColourBarPosition(r, panel, `coloraxis:${id}`, at))
