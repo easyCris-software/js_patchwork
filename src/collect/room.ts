@@ -1,0 +1,128 @@
+import { layoutKeyFor } from '../axes'
+import { CARTESIAN_TRACE_TYPES, discoverAxes } from '../remap'
+import { textWidth } from '../text'
+import type { Area, Figure, Trace } from '../types'
+import type { Side } from './runs'
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+const finite = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
+const fontSize = (font: unknown, fallback: number) => finite(isObj(font) ? font.size : undefined, fallback)
+const titleOf = (raw: unknown): Obj => (typeof raw === 'string' ? { text: raw } : isObj(raw) ? raw : {})
+const hasText = (title: Obj) => typeof title.text === 'string' && title.text.trim() !== ''
+
+/** The breathing space a shrunk gap keeps beyond what survives in it, about patchwork's 5.5 pt panel spacing. */
+export const BREATHING_PX = 8
+
+/** The axes of `figure` drawn on `side`. */
+function axesOn(figure: Figure, side: Side): Obj[] {
+  const letter = side === 'bottom' || side === 'top' ? 'x' : 'y'
+  const layout: Obj = figure.layout ?? {}
+  return discoverAxes(figure)[letter].map(id => layout[layoutKeyFor(layout, id)]).map(a => (isObj(a) ? a : {}))
+    .filter(a => (letter === 'x' ? (a.side === 'top' ? 'top' : 'bottom') : (a.side === 'right' ? 'right' : 'left')) === side)
+}
+
+/** The widest y tick label, in px: `ticktext` when given, category strings, else four characters at 0.6 em. */
+function yLabelWidth(figure: Figure, axis: Obj): number | undefined {
+  const size = fontSize(axis.tickfont, 12)
+  if (Array.isArray(axis.ticktext)) return Math.max(0, ...axis.ticktext.map(t => textWidth(String(t), size)))
+  if (axis.type === 'date' || axis.type === 'multicategory') return undefined
+  const strings = figure.data.filter(t => CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter'))
+    .flatMap((t: Trace) => (Array.isArray(t.y) ? t.y.filter((v): v is string => typeof v === 'string') : []))
+  if (axis.type === 'category' || strings.length > 0) return Math.max(0, ...strings.map(s => textWidth(s, size)))
+  return 0.6 * size * 4
+}
+
+/**
+ * The room, in px, a panel's axis decorations on `side` take outside its plotting area (axis-collection spec §6.5):
+ * outside tick marks (their `ticklen`, 5 by default), tick labels (a line of 1.5 em for x; for y the widest label,
+ * from `ticktext`, category strings or four characters at 0.6 em), the title (1.4 em at the title font plus 4 px) and
+ * 6 px of padding; 0 when nothing is drawn there. `hidden.labels` drops the labels and their tick marks, as a collected
+ * axis does; `hidden.title` drops the title. Undefined when the labels cannot be estimated (a date or multicategory
+ * y axis without `ticktext`), so the gap keeps its size.
+ */
+export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; title: boolean }): number | undefined {
+  let room = 0
+  for (const axis of axesOn(figure, side)) {
+    if (axis.visible === false) continue
+    const labelsShown = !hidden.labels && axis.showticklabels !== false
+    const ticks = !hidden.labels && (axis.ticks === 'outside') ? finite(axis.ticklen, 5) : 0
+    let labels = 0
+    if (labelsShown) {
+      const width = side === 'bottom' || side === 'top' ? 1.5 * fontSize(axis.tickfont, 12) : yLabelWidth(figure, axis)
+      if (width === undefined) return undefined
+      labels = width
+    }
+    const title = titleOf(axis.title)
+    const named = !hidden.title && hasText(title) ? 1.4 * fontSize(title.font, 14) + 4 : 0
+    if (ticks + labels + named > 0) room = Math.max(room, ticks + labels + named + 6)
+  }
+  return room
+}
+
+/**
+ * The room, in px, a panel's heading and tag take outside its plotting area: above it (the panel title at its font,
+ * 12 px by default, or the 14 px tag, each 1.2 em) and, for the tag, to its left (its width plus the 4 px shift).
+ */
+export function headingRoom(figure: Figure, tag?: string): { up: number; left: number } {
+  const title = titleOf((figure.layout ?? {}).title)
+  const up = Math.max(hasText(title) ? 1.2 * fontSize(title.font, 12) : 0, tag ? 1.2 * 14 : 0)
+  return { up, left: tag ? textWidth(tag, 14) + 4 : 0 }
+}
+
+/** A group's direct child as the gap estimate sees it: a panel with its figure and tag, or a barrier. */
+export interface RoomCell { id: string; area: Area; kind: 'panel' | 'barrier'; figure?: Figure; tag?: string }
+const NOTHING_HIDDEN = { labels: false, title: false }
+
+/**
+ * Each boundary's gap after collection (spec §6.5), in paper units, from the decorations that face it before and after
+ * collection: for a column boundary, the right-side axes of the panels ending left of it plus the left-side axes and
+ * tags of the panels starting right of it; for a row boundary, the bottom axes of the panels ending above it plus the
+ * top axes, headings and tags of the panels starting below it. A boundary a barrier touches, or whose estimate is
+ * unknown, keeps its gap. Gaps are paper fractions of the plot area, `px` its size. Returns the single gaps unchanged
+ * when no boundary shrinks, so the layout is exactly as before.
+ */
+export function collectedGaps(
+  cells: readonly RoomCell[], hidden: (cell: string, side: Side) => { labels: boolean; title: boolean },
+  gap: { x: number; y: number }, cols: number, rows: number, px: { width: number; height: number },
+): { x: number | number[]; y: number | number[] } {
+  const along = (letter: 'x' | 'y') => {
+    const count = letter === 'x' ? cols : rows, size = letter === 'x' ? px.width : px.height, g = letter === 'x' ? gap.x : gap.y
+    let changed = false
+    const out = Array.from({ length: Math.max(0, count - 1) }, (_, k) => {
+      const before = cells.filter(c => (letter === 'x' ? c.area.r : c.area.b) === k + 1)
+      const after = cells.filter(c => (letter === 'x' ? c.area.l : c.area.t) === k + 2)
+      if ([...before, ...after].some(c => c.kind === 'barrier' || c.figure === undefined)) return g
+      const out1 = (c: RoomCell, hide: { labels: boolean; title: boolean }) => edgeRoom(c.figure!, letter === 'x' ? 'right' : 'bottom', hide)
+      const in1 = (c: RoomCell, hide: { labels: boolean; title: boolean }) => {
+        const own = edgeRoom(c.figure!, letter === 'x' ? 'left' : 'top', hide)
+        const heading = headingRoom(c.figure!, c.tag)
+        return own === undefined ? undefined : Math.max(own, letter === 'x' ? heading.left : heading.up)
+      }
+      const need = (hiding: boolean) => {
+        const a = before.map(c => out1(c, hiding ? hidden(c.id, letter === 'x' ? 'right' : 'bottom') : NOTHING_HIDDEN))
+        const b = after.map(c => in1(c, hiding ? hidden(c.id, letter === 'x' ? 'left' : 'top') : NOTHING_HIDDEN))
+        if ([...a, ...b].some(v => v === undefined)) return undefined
+        return Math.max(0, ...(a as number[])) + Math.max(0, ...(b as number[]))
+      }
+      const full = need(false), surviving = need(true)
+      if (full === undefined || surviving === undefined) return g
+      const gapPx = g * size, nextPx = shrunkGap(gapPx, full, surviving)
+      if (nextPx === gapPx) return g
+      changed = true
+      return nextPx / size
+    })
+    return changed ? out : g
+  }
+  return { x: along('x'), y: along('y') }
+}
+
+/**
+ * A boundary's gap after collection (spec §6.5): reduced by at most the positive saving, never below what survives
+ * plus 8 px where the gap has room for it, and never above the original, so a zero gap stays zero and a gap with
+ * nothing removed keeps its size.
+ */
+export function shrunkGap(gapPx: number, beforePx: number, survivingPx: number): number {
+  if (!(beforePx > survivingPx)) return gapPx
+  return Math.min(gapPx, Math.max(0, Math.max(gapPx - (beforePx - survivingPx), survivingPx + BREATHING_PX)))
+}

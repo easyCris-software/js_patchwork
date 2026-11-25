@@ -62,7 +62,12 @@ export function planGroup(
           const p = proofKey(proofOf(cell, input))
           return p === null ? null : `${d}\u0001${p}`
         }
-        for (const run of axisRuns(cells, side, scaled)) plan.axes.push({ ...run, letter, axes: axesOf(run.members) })
+        // Members of one span share their plotting rect, so equal source domains give equal drawn domains (§6.1):
+        // a run whose sources draw the axis on different fractions of the panel is dropped before any gap shrinks.
+        const domain = (cell: string) => JSON.stringify(axisObject(on(cell, letter, side)!).domain ?? [0, 1])
+        for (const run of axisRuns(cells, side, scaled)) {
+          if (new Set(run.members.map(domain)).size === 1) plan.axes.push({ ...run, letter, axes: axesOf(run.members) })
+        }
         for (const run of axisRuns(cells, side, drawn)) {
           const ps = run.members.map(c => proofOf(c, on(c, letter, side)!))
           const keys = new Set(ps.map(proofKey))

@@ -1,7 +1,7 @@
 import { emitTies, type LinkInput } from './collect/ties'
 import { AxisAllocator, keyFromAxisId } from './axes'
 import { ComposeError } from './errors'
-import { areaRects, FULL_RECT, resolveGap } from './geometry'
+import { areaRects, FULL_RECT, resolveGap, type GapSpec } from './geometry'
 import {
   axisRoom, barIdentity, barOf, colourAxisIdentity, drawnColourAxes, guideStrip, isSourcePositioned, LEGEND_GAP, legendEntries, legendSize, listsEntry, normalizeBar, PIE_LIKE, placeColourBars, placeLegend,
   showsLegend, visibleColourBars,
@@ -23,6 +23,7 @@ import { effectiveCollection } from './collect/options'
 import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
 import type { AxisInput } from './collect/proof'
 import type { RunCell } from './collect/runs'
+import { collectedGaps, type RoomCell } from './collect/room'
 
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
@@ -402,6 +403,8 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   // Axis collection (axis-collection plan, Task 7): each collecting group's plan, by cell id, with the placed index
   // of each panel cell; resolved to panel and output axis ids at assembly.
   const groupPlans: { group: string; plan: GroupPlan; placedOf: Map<string, number> }[] = []
+  // Tags by panel occurrence: pure in the tree, so the gap estimate (Task 8) can read them before the walk.
+  const tags = assignTags(top, top.annotation)
   const groupKeys = new Map<CompositionNode, string>([[top, top.id ?? 'root']])
   let collectionSet = false as boolean
   const linkOf = new Map<string, string>()
@@ -468,18 +471,30 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     if (node.layout.axes !== undefined || node.layout.axisTitles !== undefined) collectionSet = true
     const settings = effectiveCollection(node.layout)
     let collection: { plan: GroupPlan; placedOf: Map<string, number> } | undefined
+    // The gaps this group lays out with: one per axis, or one per boundary once collection frees room (Task 8).
+    let gaps: GapSpec = gap
     if ((settings.axes !== 'keep' || settings.titles !== 'keep') && count > 0) {
-      const cells: RunCell[] = [], inputs = new Map<string, AxisInput[]>()
+      const cells: RunCell[] = [], inputs = new Map<string, AxisInput[]>(), rooms: RoomCell[] = []
+      let nth = occurrence // each child's first panel occurrence, as the loop below counts them, for its tag
       node.children.forEach((raw, i) => {
         const area = placement.areas[i], child = toNode(raw)
+        const first = nth
+        nth += child.kind === 'panel' ? 1 : child.kind === 'composition' ? panelOccurrences(child).length : 0
         if (area === undefined || child.kind === 'spacer') return
         cells.push({ id: `c${i}`, area, kind: child.kind === 'panel' ? 'panel' : 'barrier' })
         if (child.kind === 'panel') inputs.set(`c${i}`, axisInputsOf(child))
+        rooms.push({ id: `c${i}`, area, kind: child.kind === 'panel' ? 'panel' : 'barrier', ...(child.kind === 'panel' && { figure: child.figure, tag: tags[first] || undefined }) })
       })
-      const cellsOut = cells.map(c => (cells.some(o => o !== c && overlaps(o.area, c.area)) ? { ...c, kind: 'barrier' as const } : c))
-      const plan = planGroup(cellsOut, inputs, settings, { toggleSafe: internal.visibility !== undefined, pooled: () => mode === 'collect' })
+      const barrier = (c: { id: string; area: Area }) => cells.some(o => o.id !== c.id && overlaps(o.area, c.area))
+      const plan = planGroup(cells.map(c => (barrier(c) ? { ...c, kind: 'barrier' as const } : c)), inputs, settings,
+        { toggleSafe: internal.visibility !== undefined, pooled: () => mode === 'collect' })
       collection = { plan, placedOf: new Map() }
       groupPlans.push({ group: groupKeys.get(node) ?? node.id ?? 'root', ...collection })
+      const hidden = new Set<string>()
+      for (const run of plan.axes) for (const m of run.members) if (m !== run.kept) hidden.add(`${m}|${run.side}|labels`)
+      for (const run of plan.titles) for (const m of run.members) if (m !== run.kept) hidden.add(`${m}|${run.side}|title`)
+      gaps = collectedGaps(rooms.map(c => (barrier(c) ? { ...c, kind: 'barrier' as const } : c)),
+        (c, side) => ({ labels: hidden.has(`${c}|${side}|labels`), title: hidden.has(`${c}|${side}|title`) }), gap, placement.ncol, placement.nrow, plotPx)
     }
 
     // Track strips (guides plan, Task 5; aligned across nesting levels in Task 7). This group's own strips may take
@@ -513,7 +528,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         for (const panel of skipped) dropped.push({ node: panel, occurrence: occurrence++, warning })
         return
       }
-      const { rect, cell } = areaRects(area, tracks, container, gap, trackStrips)
+      const { rect, cell } = areaRects(area, tracks, container, gaps, trackStrips)
       if (child.kind === 'panel') {
         // The panel's bars stand beyond its own axis labels on that side (M1 gate, reviewers A2 and B4).
         const own = mode === 'collect' ? undefined : stripOf(child)
@@ -557,7 +572,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     })
     // Declared areas or fixed-grid cells no child occupies are add-only vacancies.
     declared?.areas.slice(count).forEach((area, k) => {
-      slots.push({ kind: 'vacancy', id: null, parent, index: count + k, rect: areaRects(area, tracks, container, gap, trackStrips).cell, ...addTarget(count + k) })
+      slots.push({ kind: 'vacancy', id: null, parent, index: count + k, rect: areaRects(area, tracks, container, gaps, trackStrips).cell, ...addTarget(count + k) })
     })
   }
   const rootMode = top.layout.guides ?? 'auto'
@@ -793,7 +808,6 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   }
 
   // Decorations: each panel's own, then panel titles, tags, subtitle and caption.
-  const tags = assignTags(top, top.annotation)
   const annotations: Layout[] = []
   const owners: AnnotationOwner[] = []
   for (const r of remapped) { annotations.push(...r.annotations); owners.push(...r.annotationOwners) }
