@@ -336,6 +336,26 @@ describe('pooled entries and the visibility a recipe gives (K4)', () => {
   })
 })
 
+describe('horizontal legends wider than their cell (K1)', () => {
+  const OVERLAP = "A horizontal legend is wider than its plot's cell and may overlap its neighbour; widen the figure, shorten its labels, or drag it."
+  /** Four 12-character entries in a horizontal legend. */
+  const horizontal = (): Figure => ({
+    data: [1, 2, 3, 4].map(k => ({ type: 'scatter', mode: 'markers', x: [1, 2], y: [k, k + 1], name: `Entry name ${k}` })),
+    layout: { legend: { orientation: 'h' } },
+  })
+  const overlaps = (out: { warnings: ComposeWarning[] }) => out.warnings.filter(w => w.message === OVERLAP)
+
+  it('warns when two adjacent horizontal legends are wider than their cells', () => {
+    expect(overlaps(compose(row(horizontal(), horizontal()), { width: 500, height: 400 }))).toEqual([{ code: 'guides-crowded', message: OVERLAP, panels: ['panel-1', 'panel-2'] }])
+    expect(overlaps(compose(row(horizontal(), horizontal()), { width: 1600, height: 400 }))).toEqual([])
+  })
+
+  it("does not warn for a lone panel's horizontal legend", () => {
+    const long: Figure = { ...horizontal(), data: horizontal().data.map(t => ({ ...t, name: `${t.name as string} with a much longer label` })) }
+    expect(overlaps(compose([long], { width: 300, height: 400 }))).toEqual([])
+  })
+})
+
 describe('pies in a collected legend (K6)', () => {
   it("keeps pies in different groups apart in a collected legend's estimate", () => {
     const pie = (label: string, group?: string): Figure => ({ data: [{ type: 'pie', labels: [label], values: [1], ...(group === undefined ? {} : { legendgroup: group }) }] })

@@ -363,6 +363,8 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   let scopes = 0
   /** The id of the group that starts each collect scope (null when it has none). */
   const scopeGroups = new Map<number, string | null>()
+  /** Placed indexes of plots whose own horizontal legend is wider than their cell (K1). */
+  const wideLegends: number[] = []
   /** The group that starts each collect scope, whose `mergeLegends` decides whether the scope pools (K4). */
   const scopeStarts = new Map<number, CompositionNode>()
   const walk = (
@@ -442,6 +444,8 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
           const placedLegend = placeLegend(legendPlanned.size, frame, plotPx, legendPlanned.horizontal, below)
           frame = placedLegend.bars
           legend = placedLegend.legend
+          // A horizontal legend is centred under its plot: wider than its cell, it spills over a neighbour (K1).
+          if (legendPlanned.horizontal && legendPlanned.size.width > (cell.x1 - cell.x0) * plotPx.width) wideLegends.push(placed.length)
           if (placedLegend.crowded) { const crowd = { warning: tallWarning(), placedIndexes: [placed.length] }; warnings.push(crowd.warning); crowded.push(crowd) }
         }
         if (withBars.has(i)) for (const c of crowds) c.placedIndexes.push(placed.length)
@@ -470,6 +474,11 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   const rootMode = top.layout.guides ?? 'auto'
   if (rootMode === 'collect') { scopeGroups.set(scopes + 1, top.id ?? null); scopeStarts.set(scopes + 1, top) }
   walk(top, FULL_RECT, rootMode, rootMode === 'collect' ? ++scopes : undefined, undefined, rootMode === 'collect')
+  // A lone plot has no neighbour to overlap (Review Focus 5).
+  if (wideLegends.length > 0 && placed.length > 1) {
+    const warning = { code: 'guides-crowded' as const, message: "A horizontal legend is wider than its plot's cell and may overlap its neighbour; widen the figure, shorten its labels, or drag it.", panels: [] as string[] }
+    warnings.push(warning); crowded.push({ warning, placedIndexes: wideLegends })
+  }
 
   // Ids: explicit ids are reserved first; the rest are numbered by occurrence, skipping reserved ones.
   const reserved = new Set<string>()

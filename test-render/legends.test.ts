@@ -105,6 +105,16 @@ describe.each(['plotly2', 'plotly4'])('per-panel legends with %s', bundle => {
     }
   }))
 
+  it('two adjacent narrow horizontal legends overlap, and compose warns (K1)', () => open(async page => {
+    const horizontal = { data: [1, 2, 3, 4].map(k => ({ type: 'scatter', mode: 'markers', x: [1, 2], y: [k, k + 1], name: `Entry name ${k}` })), layout: { legend: { orientation: 'h' } } }
+    const figure = compose(row(horizontal, horizontal), { width: 500, height: 400 })
+    expect(figure.warnings).toContainEqual(expect.objectContaining({ code: 'guides-crowded', panels: ['panel-1', 'panel-2'], message: expect.stringMatching(/^A horizontal legend is wider/) }))
+    const m = await measure(page, figure, { width: 500, height: 400 })
+    expect(m.legends).toHaveLength(2)
+    const [a, b] = m.legends.map(l => l.box)
+    expect(a!.x1 > b!.x0 && b!.x1 > a!.x0 && a!.y1 > b!.y0 && b!.y1 > a!.y0, 'the drawn legend boxes overlap').toBe(true)
+  }))
+
   it('merges identical legends when collected', () => open(async page => {
     const m = await measure(page, draw(wrap([pA(), pA()], { guides: 'collect' })))
     expect(m.legends.map(l => l.entries)).toEqual([['vs 0', 'vs 1']])
