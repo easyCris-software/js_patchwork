@@ -91,8 +91,13 @@ const pairLength = (a: unknown, b: unknown) => {
   const la = length(a), lb = length(b)
   return la !== undefined && lb !== undefined ? Math.min(la, lb) : la ?? lb ?? 0
 }
+/** An array's values (typed arrays included, a typed-array spec decoded), or undefined for anything else. */
+export function dataValues(v: unknown): ArrayLike<unknown> | undefined {
+  if (Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView))) return v as ArrayLike<unknown>
+  return decodeTypedArraySpec(v)
+}
 /** Plotly's `fast-isnumeric`: a finite number, or text that reads as one. */
-const isNumeric = (v: unknown) => (typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)))
+export const isNumeric = (v: unknown) => (typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)))
 
 /** A heatmap's `z` as Plotly accepts it: 1-D with nonempty `x` and `y`, else rows of arrays, one nonempty, one number. */
 function validZ(trace: Trace): boolean {
@@ -157,8 +162,15 @@ export function dropsForNoData(trace: Trace): boolean {
       const prices = Math.min(...['open', 'high', 'low', 'close'].map(k => length(trace[k]) ?? 0))
       return Math.min(prices, length(trace.x) ?? prices) === 0
     }
-    case 'pie': case 'funnelarea':
-      return pairLength(trace.labels, trace.values) === 0
+    case 'pie': case 'funnelarea': {
+      // Plotly needs items, and with values given, one of its first `len` values a number above 0 (K5).
+      const len = pieLength(trace)
+      if (len === 0) return true
+      const values = length(trace.values) === undefined ? undefined : dataValues(trace.values)
+      if (values === undefined) return false
+      for (let i = 0; i < Math.min(len, values.length); i++) if (isNumeric(values[i]) && Number(values[i]) > 0) return false
+      return true
+    }
     case 'heatmap': case 'contour':
       return !validZ(trace)
     case 'histogram2d': case 'histogram2dcontour':

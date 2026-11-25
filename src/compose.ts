@@ -165,9 +165,12 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     const seen = new Set<string>(), texts: string[] = [], groups: Array<string | null> = [], titles: Array<GroupTitle | null> = []
     lists.forEach((entries, m) => entries.texts.forEach((text, k) => {
       const key = entries.keys[k] ?? null, source = entries.groups[k] ?? null, pie = key?.startsWith('pie:') === true
-      if (key !== null && (pooled || pie)) { if (seen.has(key)) return; seen.add(key) }
+      const group = source !== null ? `source:${m}:${source}` : pie ? 'pie' : pooled && key !== null && uses.get(key)! > 1 ? `collected:${key}` : null
+      // Plotly lists a pie label once per legend group, so pies of different groups keep their own entries (K6).
+      const once = pie ? `${group}|${key}` : key
+      if (once !== null && (pooled || pie)) { if (seen.has(once)) return; seen.add(once) }
       texts.push(text)
-      groups.push(source !== null ? `source:${m}:${source}` : pie ? 'pie' : pooled && key !== null && uses.get(key)! > 1 ? `collected:${key}` : null)
+      groups.push(group)
       titles.push(entries.titles[k] ?? null)
     }))
     return { style, size: legendSize(texts, style, plotPx.width, groups, titles), horizontal: style.orientation === 'h' }

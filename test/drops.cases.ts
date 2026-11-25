@@ -21,4 +21,9 @@ export const DROP_TABLE: ReadonlyArray<{ name: string; trace: Trace; dropped: bo
   { name: 'histogram, only y', trace: { type: 'histogram', y: [2, 3, 4] }, dropped: false },
   { name: 'histogram, empty x and y, horizontal', trace: { type: 'histogram', x: [], y: [2, 3, 4], orientation: 'h' }, dropped: true },
   { name: 'histogram, x omitted, y, horizontal', trace: { type: 'histogram', y: [2, 3, 4], orientation: 'h' }, dropped: false },
+  { name: 'pie with only zero values', trace: { type: 'pie', labels: ['a', 'b'], values: [0, 0] }, dropped: true },
+  { name: 'pie with a negative and a positive value', trace: { type: 'pie', labels: ['a', 'b'], values: [-1, 2] }, dropped: false },
+  { name: 'pie with labels only', trace: { type: 'pie', labels: ['a', 'b'] }, dropped: false },
+  { name: 'pie with base64 f8 values and no labels', trace: { type: 'pie', values: spec('f8', new Float64Array([1, 2, 3])) }, dropped: false },
+  { name: 'funnelarea with only negative values', trace: { type: 'funnelarea', labels: ['a', 'b'], values: [-1, -2] }, dropped: true },
 ]

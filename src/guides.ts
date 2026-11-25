@@ -1,4 +1,4 @@
-import { cachedFor, dataLength, decodeTypedArraySpec, dropsForNoData, pieLength } from './data'
+import { cachedFor, dataLength, dataValues, decodeTypedArraySpec, dropsForNoData, isNumeric, pieLength } from './data'
 import { groupId, legendKey } from './legend'
 import type { GuidePosition, Rect, Trace } from './types'
 
@@ -218,6 +218,32 @@ export function listsEntry(trace: Trace): boolean {
 /** Pie-like types: a shown one counts twice, and its legend lists its slice labels. */
 export const PIE_LIKE: ReadonlySet<string> = new Set(['pie', 'funnelarea'])
 
+/**
+ * The distinct slice labels Plotly draws for a pie or funnel area, in order (K5), as its pie calc does: over the
+ * first `pieLength` items, a value that is not a number is skipped; labels come from `labels` (an empty one is its
+ * index), else `label0 + i * dlabel`; duplicate labels add up, and a label whose total is below zero is not drawn.
+ */
+export function pieSlices(trace: Trace): string[] {
+  if (dropsForNoData(trace)) return []
+  const len = pieLength(trace)
+  const values = dataLength(trace.values) === undefined ? undefined : dataValues(trace.values)
+  const labels = dataLength(trace.labels) === undefined ? undefined : dataValues(trace.labels)
+  const number = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback)
+  const label0 = number(trace.label0, 0), dlabel = number(trace.dlabel, 1)
+  const totals = new Map<string, number>()
+  for (let i = 0; i < len; i++) {
+    let v = 1
+    if (values !== undefined) {
+      if (!isNumeric(values[i])) continue
+      v = Number(values[i])
+    }
+    const raw = labels !== undefined ? labels[i] : values !== undefined ? label0 + i * dlabel : undefined
+    const label = raw === undefined || raw === '' ? String(i) : String(raw)
+    totals.set(label, (totals.get(label) ?? 0) + v)
+  }
+  return [...totals].filter(([, total]) => total >= 0).map(([label]) => label)
+}
+
 /** What a figure's legend would list, and Plotly's count toward showing it. */
 export interface LegendEntries {
   /** The entries' texts: shown traces' names (`trace <i>` when unnamed), each pie's distinct labels, listed shapes' names. */
@@ -271,8 +297,7 @@ export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, 
       titles.push(groupTitleOf(trace))
       return
     }
-    const labels = (Array.isArray(trace.labels) ? trace.labels : Array.isArray(trace.values) ? trace.values.map((_, k) => k) : []).slice(0, pieLength(trace))
-    for (const label of new Set(labels.map(String))) { texts.push(label); keys.push(`pie:${label}`); groups.push(groupId(trace.legendgroup) ?? null); titles.push(groupTitleOf(trace)) }
+    for (const label of pieSlices(trace)) { texts.push(label); keys.push(`pie:${label}`); groups.push(groupId(trace.legendgroup) ?? null); titles.push(groupTitleOf(trace)) }
   })
   const shapes = Array.isArray(figure.layout?.shapes) ? figure.layout.shapes : []
   for (const shape of shapes) {

@@ -329,6 +329,18 @@ describe('pooled entries and the visibility a recipe gives (K4)', () => {
   })
 })
 
+describe('pies in a collected legend (K6)', () => {
+  it("keeps pies in different groups apart in a collected legend's estimate", () => {
+    const pie = (label: string, group?: string): Figure => ({ data: [{ type: 'pie', labels: [label], values: [1], ...(group === undefined ? {} : { legendgroup: group }) }] })
+    const heatmap: Figure = { data: [{ type: 'heatmap', z: [[0, 1], [2, 3]] }] }
+    const len = (figs: Figure[]) =>
+      (compose(wrap(figs.map(f => plot(f)), { guides: 'collect' }), { width: 960, height: 640 }).data.find(t => t.type === 'heatmap')!.colorbar as Layout).len as number
+    const grouped = len([pie('A', 'g1'), pie('A', 'g2'), heatmap])
+    expect(grouped).toBeCloseTo(len([pie('A', 'g1'), pie('B', 'g2'), heatmap]), 9)
+    expect(grouped).not.toBeCloseTo(len([pie('A'), pie('A'), heatmap]), 4)
+  })
+})
+
 describe('a collected legend style', () => {
   const styled = { orientation: 'h', bgcolor: '#f00' }
   const heatmapWithLegendStyle: Figure = { data: [{ type: 'heatmap', z: [[0, 1]] }], layout: { legend: styled } }
