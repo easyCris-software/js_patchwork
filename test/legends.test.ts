@@ -10,6 +10,7 @@ import { ownerKey } from '../src/recipe/sources'
 import { setMergeLegends } from '../src/recipe/structure'
 import type { Recipe } from '../src/recipe/types'
 import type { ComposeMeta, ComposeWarning, Figure, Layout, Trace } from '../src/types'
+import { textWidth } from '../src/text'
 import { LEGEND_TABLE } from './legends.cases'
 import { deepFreeze } from './helpers'
 
@@ -119,17 +120,20 @@ describe('legends in compose', () => {
 describe('legend size', () => {
   it("estimates a legend's size from the measured table", () => {
     // Measured (both bundles): two one-letter entries at 12 px draw 53 x 48; four entries at 16 px are 106 tall;
-    // a title row adds 19 px at 12 px.
-    expect(legendSize(['a', 'b'], {}, 1000)).toEqual({ width: 46 + 0.6 * 12, height: 48 })
+    // a title row adds 19 px at 12 px. Text widths come from the measured character table (v0.3 Task 15).
+    const widest = 46 + Math.max(textWidth('a', 12), textWidth('b', 12))
+    expect(legendSize(['a', 'b'], {}, 1000)).toEqual({ width: widest, height: 48 })
+    expect(widest).toBeGreaterThanOrEqual(53)
     expect(legendSize(['a', 'b', 'c', 'd'], { font: { size: 16 } }, 1000).height).toBe(10 + 4 * 24)
-    expect(legendSize(['a', 'b'], { title: { text: 'Group' } }, 1000)).toEqual({ width: 46 + 0.6 * 12, height: 67 })
-    expect(legendSize(['a', 'b'], { title: { text: 'A much longer legend title' } }, 1000).width).toBeCloseTo(12 + 0.6 * 12 * 26, 9)
+    expect(legendSize(['a', 'b'], { title: { text: 'Group' } }, 1000)).toEqual({ width: widest, height: 67 })
+    expect(legendSize(['a', 'b'], { title: { text: 'A much longer legend title' } }, 1000).width).toBeCloseTo(12 + textWidth('A much longer legend title', 12), 9)
     expect(legendSize([], {}, 1000)).toEqual({ width: 46, height: 10 })
   })
   it('lays a horizontal legend out in rows no wider than the given width', () => {
-    const texts = ['MMMMMMM1', 'MMMMMMM2', 'MMMMMMM3'], entry = 46 + 0.6 * 12 * 8
-    expect(legendSize(texts, { orientation: 'h' }, 1000)).toEqual({ width: 3 * entry, height: 29 })
-    expect(legendSize(texts, { orientation: 'h' }, 250)).toEqual({ width: 2 * entry, height: 48 })
+    const texts = ['MMMMMMM1', 'MMMMMMM2', 'MMMMMMM3'], entry = 46 + textWidth('MMMMMMM1', 12)
+    const wide = legendSize(texts, { orientation: 'h' }, 1000), narrow = legendSize(texts, { orientation: 'h' }, 2.5 * entry)
+    expect(wide.width).toBeCloseTo(3 * entry, 9); expect(wide.height).toBe(29)
+    expect(narrow.width).toBeCloseTo(2 * entry, 9); expect(narrow.height).toBe(48)
   })
 })
 
@@ -209,16 +213,19 @@ describe('M2 gate', () => {
   it("adds Plotly's group gaps to a grouped legend's size (A-I2, measured)", () => {
     // Measured on both bundles: three 1-letter entries are 67 tall; one in a group beside two plain ones, 87;
     // two in one group and one plain, 77; all three in one group, 67. Horizontal: each group is a column.
-    const t = ['a', 'b', 'c'], entry = 46 + 0.6 * 12
+    const t = ['a', 'b', 'c'], entry = 46 + Math.max(...t.map(s => textWidth(s, 12)))
     expect(legendSize(t, {}, 1000, ['g1', null, null]).height).toBe(87)
     expect(legendSize(t, {}, 1000, ['g1', 'g2', 'g3']).height).toBe(87)
     expect(legendSize(t, {}, 1000, ['g1', 'g1', null]).height).toBe(77)
     expect(legendSize(t, {}, 1000, ['g1', 'g1', 'g1']).height).toBe(67)
     expect(legendSize(t, {}, 1000, [null, null, null]).height).toBe(67)
     expect(legendSize(t, { tracegroupgap: 20 }, 1000, ['g1', null, null]).height).toBe(10 + 3 * 19 + 2 * 20) // three blocks, two gaps
-    expect(legendSize(t, { orientation: 'h' }, 1000, ['g1', 'g1', null])).toEqual({ width: 2 * entry, height: 48 })
+    // Horizontal: each block is as wide as its widest entry, side by side.
+    const e = (s: string) => 46 + textWidth(s, 12)
+    expect(legendSize(t, { orientation: 'h' }, 1000, ['g1', 'g1', null])).toEqual({ width: Math.max(e('a'), e('b')) + e('c'), height: 48 })
     expect(legendSize(t, { orientation: 'h' }, 1000, ['g1', 'g1', 'g1'])).toEqual({ width: entry, height: 67 })
-    expect(legendSize(t, { orientation: 'h' }, 1000, ['g1', null, null])).toEqual({ width: 3 * entry, height: 29 })
+    expect(legendSize(t, { orientation: 'h' }, 1000, ['g1', null, null]).width).toBeCloseTo(e('a') + e('b') + e('c'), 9)
+    expect(legendSize(t, { orientation: 'h' }, 1000, ['g1', null, null]).height).toBe(29)
   })
 
   it("keeps a grouped legend's bars below the legend as Plotly draws it (A-I2)", () => {

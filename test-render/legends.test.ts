@@ -89,6 +89,22 @@ describe.each(['plotly2', 'plotly4'])('per-panel legends with %s', bundle => {
   }))
 
   // R, (pA | pA) collected: one box, one legend.
+  it('holds the drawn legend in its estimate for capitals, digits and lowercase (T1)', () => open(async page => {
+    for (const [name, texts] of [['capitals', ['MEASURED WIDTH', 'WIDE CAPITALS']], ['digits', ['0123456789012', '9876543210987']], ['lowercase', ['measured width', 'lower letters']]] as const) {
+      const figure = { data: texts.map((text, k) => ({ type: 'scatter', x: [1, 2], y: [k, k + 1], name: text })) }
+      const drawn = await page.evaluate(async f => {
+        const gd = document.getElementById('chart') as any
+        await (window as any).Plotly.newPlot(gd, f.data, { width: 960, height: 640 })
+        const width = gd.querySelector('.infolayer .legend .bg').getBoundingClientRect().width
+        ;(window as any).Plotly.purge(gd)
+        return width as number
+      }, figure)
+      const estimate = legendSize(texts, {}, 960).width
+      expect(estimate, `${name} on ${bundle}: the estimate holds the drawn legend`).toBeGreaterThanOrEqual(drawn)
+      expect(estimate, `${name} on ${bundle}: within 15% of it`).toBeLessThanOrEqual(drawn * 1.15)
+    }
+  }))
+
   it('merges identical legends when collected', () => open(async page => {
     const m = await measure(page, draw(wrap([pA(), pA()], { guides: 'collect' })))
     expect(m.legends.map(l => l.entries)).toEqual([['vs 0', 'vs 1']])

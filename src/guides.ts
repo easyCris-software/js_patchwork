@@ -1,5 +1,6 @@
 import { cachedFor, dataLength, dataValues, decodeTypedArraySpec, dropsForNoData, isNumeric, pieLength } from './data'
 import { groupId, legendKey } from './legend'
+import { textWidth } from './text'
 import type { GuidePosition, Rect, Trace } from './types'
 
 type Obj = Record<string, unknown>
@@ -352,8 +353,8 @@ export const LEGEND_GAP = 10
 /**
  * A legend's drawn box, in px, estimated from Plotly's drawn boxes (guides plan, M2: measured on both bundles).
  * An entry row is `max(19, 1.5 × font)` tall (font: `style.font.size`, 12 by default), and the box is 10 px plus
- * its rows, plus one row for a title. An entry is `46 + 0.6 × font × its length` wide, a title `12 + 0.6 × its
- * font × its length`; 0.6 em is an average letter, so a label in capitals can be wider. A horizontal legend
+ * its rows, plus one row for a title. An entry is `46` px plus its text wide, a title `12` px plus its text, each
+ * text measured from per-character advance widths (`textWidth`, T1). A horizontal legend
  * (`orientation: 'h'`) lays its entries side by side, after a title, in rows no wider than `maxWidth`.
  *
  * `groups` (aligned with `texts`) gives each entry's legend group in the drawn figure, or null. When any entry
@@ -363,7 +364,7 @@ export const LEGEND_GAP = 10
  *
  * `titles` (aligned with `texts`) gives each entry's legend group title, or null (M2 review L1, measured on both
  * bundles). A block with a title on any member, or an entry with one outside any group, gets a heading row of
- * `max(16, 1.3 × size) + 3` px, `18 + 0.6 × size × its length` wide, at the title's own size, else
+ * `max(16, 1.3 × size) + 3` px, `18` px plus its text wide, at the title's own size, else
  * `style.grouptitlefont.size`, else Plotly's `round(1.1 × font)`. A vertical legend stacks the headings; a
  * horizontal one puts each block's heading above its entries, or a lone entry's heading beside it as an item of
  * its own. Plotly rounds the box up, and so does this estimate when it holds headings.
@@ -376,12 +377,12 @@ export function legendSize(
   const titleText = typeof title.text === 'string' ? title.text : ''
   const titleSize = fontSize(title.font, font)
   const row = Math.max(19, 1.5 * font)
-  const titleWidth = titleText === '' ? 0 : 12 + 0.6 * titleSize * titleText.length
-  const entry = (text: string) => 46 + 0.6 * font * text.length
+  const titleWidth = titleText === '' ? 0 : 12 + textWidth(titleText, titleSize)
+  const entry = (text: string) => 46 + textWidth(text, font)
   const titleRow = titleText === '' ? 0 : Math.max(19, 1.5 * titleSize)
   const headingSize = (heading: GroupTitle) => heading.size ?? fontSize(style.grouptitlefont, Math.round(1.1 * font))
   const headingRow = (heading: GroupTitle | null | undefined) => (heading ? Math.max(16, 1.3 * headingSize(heading)) + 3 : 0)
-  const headingWidth = (heading: GroupTitle | null | undefined) => (heading ? 18 + 0.6 * headingSize(heading) * heading.text.length : 0)
+  const headingWidth = (heading: GroupTitle | null | undefined) => (heading ? 18 + textWidth(heading.text, headingSize(heading)) : 0)
   const headed = titles.some(t => t)
   const done = (box: { width: number; height: number }) => (headed ? { width: box.width, height: Math.ceil(box.height - 1e-9) } : box)
   if (groups.some(g => g !== null && g !== undefined)) {
