@@ -256,7 +256,8 @@ export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, 
   const texts: string[] = [], keys: Array<string | null> = [], groups: Array<string | null> = [], titles: Array<GroupTitle | null> = []
   let counted = 0, listed = false
   figure.data.forEach((trace, index) => {
-    if ((visible ? visible(index, trace) : trace.visible) === false || dropsForNoData(trace)) return
+    const final = visible ? visible(index, trace) : trace.visible
+    if (final === false || dropsForNoData(trace)) return
     const type = typeof trace.type === 'string' ? trace.type : 'scatter'
     const shown = typeLists(type, trace.showlegend)
     if (LISTED.has(type) || shown) counted++
@@ -265,7 +266,7 @@ export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, 
     if (PIE_LIKE.has(type) || trace.showlegend === true) counted++
     if (!PIE_LIKE.has(type)) {
       texts.push(typeof trace.name === 'string' || typeof trace.name === 'number' ? String(trace.name) : `trace ${index}`)
-      keys.push(legendKey(trace))
+      keys.push(legendKey(trace, final))
       groups.push(groupId(trace.legendgroup) ?? null)
       titles.push(groupTitleOf(trace))
       return

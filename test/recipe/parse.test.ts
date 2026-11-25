@@ -19,6 +19,7 @@ it.each([
   ['range', { root: { kind: 'composition', id: 'g1', layout: {}, children: [{ kind: 'panel', id: 'p2', source: 'a', axes: { y: { range: [1] } } }] } }, 'bad-value', 'root.children[0].axes.y.range'],
   ['style key', { root: { kind: 'composition', id: 'g1', layout: {}, children: [{ kind: 'panel', id: 'p2', source: 'a', axes: { x: { style: { colour: 'red' } } } }] } }, 'bad-value', 'root.children[0].axes.x.style.colour'],
   ['axis key', { root: { kind: 'composition', id: 'g1', layout: {}, children: [{ kind: 'panel', id: 'p2', source: 'a', axes: { z: {} } }] } }, 'bad-value', 'root.children[0].axes.z'],
+  ['mergeLegends', { root: { kind: 'composition', id: 'g1', layout: { mergeLegends: 'no' }, children: [] } }, 'bad-value', 'root.layout.mergeLegends'],
   ['duplicate', { nextId: 9, pageNotes: [{ id: 'n7', text: 't', x: 0, y: 0 }, { id: 'n7', text: 'u', x: 1, y: 1 }] }, 'duplicate-id', 'pageNotes[1].id'],
 ])('rejects a bad %s', (_, patch, code, path) => {
   expect(() => parseRecipe({ ...createRecipe(['a']), ...patch })).toThrow(expect.objectContaining({ code, path }))
@@ -75,7 +76,7 @@ it('accepts every optional field of a full recipe', () => {
       { panel: 'p2', axis: 'x', revision: 'a', facts: { type: 'category', categories: ['lo', 'hi'], title: 'Dose' } },
       { panel: 'p4', axis: 'x', revision: 'c', facts: { type: 'category', categories: ['lo', 'hi'] } },
     ] }],
-    root: { kind: 'composition', id: 'g1', layout: { design: 'AB\nCC', widths: [1, 2], guides: 'collect' }, children: [
+    root: { kind: 'composition', id: 'g1', layout: { design: 'AB\nCC', widths: [1, 2], guides: 'collect', mergeLegends: false }, children: [
       { kind: 'panel', id: 'p2', source: 'a', title: null, titleFont: { size: 16 },
         axisStyle: { y: { gridcolor: 'red', showgrid: null } },
         axes: { x: { title: 'Dose (mg)', range: ['lo', 'hi'], rangeFacts: { type: 'category', categories: ['lo', 'hi'] }, style: { tickfont: { size: 9 } } }, y2: { range: 'auto' } },

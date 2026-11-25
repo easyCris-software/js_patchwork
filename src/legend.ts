@@ -32,9 +32,11 @@ const isScalarColour = (value: unknown) => typeof value === 'string' && value !=
 /**
  * The style key that must match for two entries to collect, or null when a
  * trace's legend entry cannot be safely shared (spec §8's conservative subset).
+ * A `legendonly` trace still has a key (K4): a legend click then never splits a
+ * pooled entry. `visible` is the trace's final visibility, when a recipe sets it.
  */
-export function legendKey(trace: Trace): string | null {
-  if (trace.showlegend === false || (trace.visible !== undefined && trace.visible !== true) || dropsForNoData(trace)) return null
+export function legendKey(trace: Trace, visible: unknown = trace.visible): string | null {
+  if (trace.showlegend === false || visible === false || dropsForNoData(trace)) return null
   if (trace.legendgroup !== undefined || typeof trace.name !== 'string' || trace.name === '') return null
   if (trace.opacity !== undefined) return null
   const marker = isObj(trace.marker) ? trace.marker : {}
@@ -72,34 +74,42 @@ export function legendKey(trace: Trace): string | null {
 
 /**
  * Per panel, its traces with existing legend groups namespaced to the panel
- * and, within each collecting scope, duplicate entries hidden and linked to
- * the first visible one. A panel with `pool: false` keeps its entries apart.
- * Untouched traces keep their original objects.
+ * and, within each collecting scope, duplicate entries linked in one legend
+ * group. The entry shows on the first member that is drawn (`visible` true or
+ * unset), otherwise on the first (K4); the others are hidden from the legend.
+ * `visible` gives a trace's final visibility by index, when a recipe sets it.
+ * A panel with `pool: false` keeps its entries apart. Untouched traces keep
+ * their original objects.
  */
 export function collectLegends(
-  panels: ReadonlyArray<{ traces: Trace[]; mode: GuidesMode; scope?: number; pool?: boolean }>,
+  panels: ReadonlyArray<{ traces: Trace[]; mode: GuidesMode; scope?: number; pool?: boolean; visible?: (traceIndex: number) => unknown }>,
 ): Trace[][] {
   const out = panels.map((panel, index) =>
     panel.traces.map(trace => namespaceLegendGroup(trace, index)),
   )
-  const firstByKey = new Map<string, { panel: number; trace: number; group: string }>()
-  let sets = 0
+  // Members by scoped key, in first-seen order; a key's set number is its first-seen rank, as before K4.
+  const members = new Map<string, { scope: number; set: number; list: Array<{ panel: number; trace: number; drawn: boolean }> }>()
   panels.forEach((panel, p) => {
     if (panel.mode !== 'collect' || panel.pool === false) return
     panel.traces.forEach((trace, t) => {
-      const key = legendKey(trace)
+      const visible = panel.visible ? panel.visible(t) : trace.visible
+      const key = legendKey(trace, visible)
       if (key === null) return
-      const scoped = `${panel.scope ?? 0}|${key}`
-      const first = firstByKey.get(scoped)
-      if (!first) {
-        firstByKey.set(scoped, { panel: p, trace: t, group: `${COLLECTED_PREFIX}${panel.scope ?? 0}:${sets++}` })
-        return
-      }
-      const firstRow = out[first.panel] as Trace[]
-      const firstTrace = firstRow[first.trace] as Trace
-      if (firstTrace.legendgroup !== first.group) firstRow[first.trace] = { ...firstTrace, legendgroup: first.group }
-      ;(out[p] as Trace[])[t] = { ...trace, legendgroup: first.group, showlegend: false }
+      const scope = panel.scope ?? 0, scoped = `${scope}|${key}`
+      let entry = members.get(scoped)
+      if (!entry) members.set(scoped, entry = { scope, set: members.size, list: [] })
+      entry.list.push({ panel: p, trace: t, drawn: visible !== 'legendonly' })
     })
   })
+  for (const { scope, set, list } of members.values()) {
+    if (list.length < 2) continue
+    const group = `${COLLECTED_PREFIX}${scope}:${set}`
+    const shown = list.find(m => m.drawn) ?? list[0]!
+    for (const m of list) {
+      const row = out[m.panel] as Trace[]
+      const trace = row[m.trace] as Trace
+      row[m.trace] = m === shown ? { ...trace, legendgroup: group } : { ...trace, legendgroup: group, showlegend: false }
+    }
+  }
   return out
 }

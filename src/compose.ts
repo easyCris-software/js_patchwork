@@ -7,7 +7,7 @@ import {
   floatAt, floatColourBar, type BarHost, type GroupTitle, type GuideFrame,
 } from './guides'
 import { withDataCache } from './data'
-import { collectLegends, effectiveGuides, groupId, namespaceLegendGroup } from './legend'
+import { collectLegends, effectiveGuides, groupId, isCollectedGroup, namespaceLegendGroup } from './legend'
 import { mergeFigureSettings } from './merge'
 import { declaredAreas, placeChildren, trackSizes, type Placement } from './placement'
 import { remapPanel, type RemappedPanel } from './remap'
@@ -157,8 +157,8 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
    * text's group is the one it will have in the composed figure (M2 gate, reviewer A I2): a source group (per
    * plot), the legend's pie group, or a collected group linking duplicates. Groups make Plotly draw it grouped.
    */
-  const legendPlan = (nodes: readonly PanelNode[], scope: boolean): LegendPlan => {
-    const style = legendStyleOf(nodes, scope), members = scope ? nodes.filter(contributes) : nodes, pooled = scope && pools(style)
+  const legendPlan = (nodes: readonly PanelNode[], scope: boolean, merge = true): LegendPlan => {
+    const style = legendStyleOf(nodes, scope), members = scope ? nodes.filter(contributes) : nodes, pooled = scope && merge && pools(style)
     const lists = members.map(node => legendEntries(node.figure, visibleIn(node)))
     const uses = new Map<string, number>()
     for (const entries of lists) for (const key of entries.keys) if (key != null) uses.set(key, (uses.get(key) ?? 0) + 1)
@@ -259,7 +259,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       room.right = Math.max(room.right, own.right); room.bottom = Math.max(room.bottom, own.bottom)
     }
     // Room for the bars that will stand in the strip: those that stand (in creation order) and were not dragged.
-    const legend = panels.some(contributes) ? legendPlan(panels, true) : undefined
+    const legend = panels.some(contributes) ? legendPlan(panels, true, node.layout.mergeLegends !== false) : undefined
     const rank = (n: PanelNode) => { const k = n.id === undefined ? -1 : options.panelOrder?.indexOf(n.id) ?? -1; return k < 0 ? Infinity : k }
     const ranked = [...panels].sort((a, b) => rank(a) - rank(b))
     const entries = ranked.flatMap(panel => barsOf(panel).map(e => ({ node: panel, index: e.index, trace: e.trace, bar: e.bar, identity: barIdentity(e.trace, e.host) })))
@@ -360,6 +360,8 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   let scopes = 0
   /** The id of the group that starts each collect scope (null when it has none). */
   const scopeGroups = new Map<number, string | null>()
+  /** The group that starts each collect scope, whose `mergeLegends` decides whether the scope pools (K4). */
+  const scopeStarts = new Map<number, CompositionNode>()
   const walk = (
     node: CompositionNode, outer: Rect, mode: GuidesMode, scope: number | undefined, at?: { parent: string | null; index: number },
     startsScope = false,
@@ -452,7 +454,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         }
         const childMode = effectiveGuides(mode, child.layout.guides)
         const childScope = childMode !== 'collect' ? undefined : mode === 'collect' ? scope : ++scopes
-        if (childScope !== undefined && mode !== 'collect') scopeGroups.set(childScope, child.id ?? null)
+        if (childScope !== undefined && mode !== 'collect') { scopeGroups.set(childScope, child.id ?? null); scopeStarts.set(childScope, child) }
         // A nested group fills its whole cell; its last strips line up with this track's strip.
         walk(child, cell, childMode, childScope, { parent, index: i }, childMode === 'collect' && mode !== 'collect', { r: cell.x1 - rect.x1, b: rect.y0 - cell.y0 }, crowds)
       }
@@ -463,7 +465,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     })
   }
   const rootMode = top.layout.guides ?? 'auto'
-  if (rootMode === 'collect') scopeGroups.set(scopes + 1, top.id ?? null)
+  if (rootMode === 'collect') { scopeGroups.set(scopes + 1, top.id ?? null); scopeStarts.set(scopes + 1, top) }
   walk(top, FULL_RECT, rootMode, rootMode === 'collect' ? ++scopes : undefined, undefined, rootMode === 'collect')
 
   // Ids: explicit ids are reserved first; the rest are numbered by occurrence, skipping reserved ones.
@@ -552,8 +554,11 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     options.onModeConflict ?? 'refuse',
   )
   warnings.push(...merged.warnings)
-  const pooledScope = (scope: number | undefined) => scope === undefined || pools(scopeLegends.get(scope)?.plan.style ?? {})
-  const traces = collectLegends(order.map(i => ({ traces: remapped[i]!.traces, mode: placed[i]!.mode, scope: placed[i]!.scope, pool: pooledScope(placed[i]!.scope) })))
+  const pooledScope = (scope: number | undefined) =>
+    scope === undefined || (scopeStarts.get(scope)?.layout.mergeLegends !== false && pools(scopeLegends.get(scope)?.plan.style ?? {}))
+  const finalOf = (i: number) => (k: number) => finalVisible(placed[i]!.node.id, k, placed[i]!.node.figure.data[k]!)
+  const traces = collectLegends(order.map(i => ({ traces: remapped[i]!.traces, mode: placed[i]!.mode, scope: placed[i]!.scope, pool: pooledScope(placed[i]!.scope), visible: finalOf(i) })))
+  warnings.push(...mergedEntryWarnings(traces, order.map(i => ({ id: ids[i] as string, visible: finalOf(i), group: scopeGroups.get(placed[i]!.scope!) ?? null }))))
   // Plotly lists a pie label once across every legend of one legend group, so each legend's pies get a group of
   // their own (measured on both bundles); a source's own group is already per panel. Slice clicks stay figure-wide.
   order.forEach((i, rank) => {
@@ -803,6 +808,38 @@ const isObj = (v: unknown): v is Layout => typeof v === 'object' && v !== null &
  * (`groupclick: 'toggleitem'`), where one pooled entry would hide only its first plot's trace (M2 review F3).
  */
 const pools = (style: Layout) => style.groupclick !== 'toggleitem'
+/**
+ * One `legends-merged` warning per pooled entry whose traces differ in final visibility (K4): one entry then
+ * stands for traces the user set apart, and a click shows or hides them together. `rows` are the collected traces
+ * per panel in creation order, with each panel's id, final visibility by trace index and scope group id.
+ */
+function mergedEntryWarnings(
+  rows: ReadonlyArray<readonly Trace[]>,
+  panels: ReadonlyArray<{ id: string; visible: (index: number) => unknown; group: string | null }>,
+): ComposeWarning[] {
+  const byGroup = new Map<string, { name: string; group: string | null; members: Array<{ panel: string; hidden: boolean }> }>()
+  rows.forEach((row, p) => row.forEach((trace, k) => {
+    if (!isCollectedGroup(trace.legendgroup)) return
+    const key = trace.legendgroup as string, panel = panels[p]!
+    let entry = byGroup.get(key)
+    if (!entry) byGroup.set(key, entry = { name: String(trace.name), group: panel.group, members: [] })
+    entry.members.push({ panel: panel.id, hidden: panel.visible(k) === 'legendonly' })
+  }))
+  const warnings: ComposeWarning[] = []
+  const quoted = (ids: string[]) => [...new Set(ids)].map(id => `"${id}"`).join(', ')
+  for (const { name, group, members } of byGroup.values()) {
+    const shown = members.filter(m => !m.hidden).map(m => m.panel), hidden = members.filter(m => m.hidden).map(m => m.panel)
+    if (shown.length === 0 || hidden.length === 0) continue
+    const where = group === null ? 'the group that collects them' : `group "${group}"`
+    warnings.push({
+      code: 'legends-merged',
+      message: `Legend entry "${name}" stands for traces shown in ${quoted(shown)} and hidden in ${quoted(hidden)}; clicking it shows or hides them together. Set mergeLegends: false on ${where} to list them apart.`,
+      panels: [...new Set(members.map(m => m.panel))],
+    })
+  }
+  return warnings
+}
+
 /** A source legend's keys that compose decides itself: its place, and `visible`. */
 const LEGEND_PLACE_KEYS = ['x', 'y', 'xref', 'yref', 'xanchor', 'yanchor', 'visible']
 /** A legend style's title text, whether written as `{ text }` or as a string. */

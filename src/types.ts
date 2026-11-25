@@ -19,6 +19,11 @@ export interface LayoutSpec {
   heights?: number[]
   design?: string | Area[]
   guides?: GuidesMode
+  /**
+   * On the group that starts a collect scope: `false` lists identical legend entries apart instead of merging them
+   * into one (K4). Ignored on any other group.
+   */
+  mergeLegends?: boolean
   tagLevel?: 'keep' | 'new'
 }
 export interface AnnotationSpec {
@@ -37,7 +42,7 @@ export type Node = PanelNode | SpacerNode | CompositionNode
 export type ComposeWarningCode =
   | 'dropped-panels' | 'figure-key-conflict' | 'nested-annotation-ignored'
   | 'missing-source' | 'stale-override' | 'link-skipped' | 'sizes-not-equal' | 'tags-follow-order' | 'titles-differ' | 'render-failed'
-  | 'guides-crowded'
+  | 'guides-crowded' | 'legends-merged'
 export interface ComposeWarning { code: ComposeWarningCode; message: string; panels?: string[] }
 export interface ComposeOptions {
   gap?: { x?: number; y?: number }

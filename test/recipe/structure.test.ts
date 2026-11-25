@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { createRecipe } from '../../src/recipe/create'
-import { addPanel, removePanel, replaceSource, setTrackSizes, swapNodes } from '../../src/recipe/structure'
+import { addPanel, removePanel, replaceSource, setMergeLegends, setTrackSizes, swapNodes } from '../../src/recipe/structure'
 import { allPanels, findNode, findPanel, updatePanel } from '../../src/recipe/tree'
 import type { RecipePanel } from '../../src/recipe/types'
 import { deepFreeze } from '../helpers'
@@ -72,6 +72,16 @@ it('sets or clears one composition\'s track sizes', () => {
   expect(setTrackSizes(createRecipe(['a', 'b'], { widths: [2, 1], heights: [1] }), 'g1', { widths: null }).root.layout).toEqual({ heights: [1] })
   expect(() => setTrackSizes(createRecipe(['a']), 'g1', { widths: [0] })).toThrow(expect.objectContaining({ code: 'bad-value' }))
   expect(() => setTrackSizes(createRecipe(['a']), 'p2', { widths: [1] })).toThrow(expect.objectContaining({ code: 'bad-value' }))
+})
+
+it('sets and clears mergeLegends on a composition (K4)', () => {
+  const r = deepFreeze(createRecipe(['a', 'b'], { guides: 'collect' }))
+  const apart = setMergeLegends(r, 'g1', false)
+  expect(apart.root.layout).toEqual({ guides: 'collect', mergeLegends: false })
+  expect(setMergeLegends(apart, 'g1', undefined).root.layout).toEqual({ guides: 'collect' })
+  expect(setMergeLegends(apart, 'g1', true).root.layout).toEqual({ guides: 'collect' })
+  expect(() => setMergeLegends(r, 'p2', false)).toThrow(expect.objectContaining({ code: 'bad-value' }))
+  expect(() => setMergeLegends(r, 'g9', false)).toThrow(expect.objectContaining({ code: 'unknown-id' }))
 })
 
 it('M1 fix: fills a spacer slot of a flowing group instead of inserting beside it', () => {

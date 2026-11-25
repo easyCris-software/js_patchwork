@@ -48,6 +48,7 @@ Try the [composition example](examples/browser/index.html) or the [interactive e
 - `widths`, `heights`: relative sizes, recycled
 - `design`: a string such as `"AAB\nCCB"`, or `area()`s
 - `guides`: `'auto' | 'collect' | 'keep'`
+- `mergeLegends`: on a collecting group, `false` lists identical legend entries apart (default `true`)
 - `tagLevel`: `'keep' | 'new'`
 
 **Annotation:**
@@ -69,7 +70,7 @@ Try the [composition example](examples/browser/index.html) or the [interactive e
 
 ## Legends and colour bars
 
-- **Legends.** A plot shows a legend exactly when Plotly would show one for it drawn alone, so a single-trace plot shows none. Each legend is its own Plotly legend, beside its plot. `guides: 'collect'` pools a group's legends into one beside the group, merging identical entries: same name, type and explicit colour and style. With `groupclick: 'toggleitem'` each plot keeps its own entry. A pie's slice labels stay in its own legend; a slice click is figure-wide.
+- **Legends.** A plot shows a legend exactly when Plotly would show one for it drawn alone, so a single-trace plot shows none. Each legend is its own Plotly legend, beside its plot. `guides: 'collect'` pools a group's legends into one beside the group, merging identical entries: same name, type and explicit colour and style. Entries merge whether their traces are drawn or hidden in the legend (`'legendonly'`), so a legend click never splits a merged entry; a trace with `visible: false` never merges. When one merged entry stands for traces some of which are drawn and some hidden, compose warns (`legends-merged`), since a click then shows or hides them together. To list identical entries apart, set `mergeLegends: false` on the collecting group (`setMergeLegends` in a recipe). With `groupclick: 'toggleitem'` each plot keeps its own entry. A pie's slice labels stay in its own legend; a slice click is figure-wide.
 - **Which traces draw a colour bar.** js-patchwork reserves room for exactly the bars Plotly draws (`visibleColourBars`, checked against both Plotly versions):
   - heatmaps, contours and 2-D histograms draw one unless `showscale: false`, or a contour's `contours.coloring` is `'none'`;
   - a `marker` or `line` draws one when it sets `showscale: true` or has a `colorbar`. A scatter's marker bar needs drawn markers: a `mode` with markers, or no `mode` and fewer than 20 points. A funnel's marker draws none. A treemap's, sunburst's or icicle's needs `marker.colors`;
@@ -110,6 +111,7 @@ const reopened = parseRecipe(JSON.parse(saved))
 | `setAxisRange`, `copyRange`, `linkAxes`, `unlinkAxes` | Zoom, copy a zoom, zoom axes together |
 | `setTraceVisibility`, `setShapeVisibility`, `setSliceVisibility`, `setFigureSize` | Legend clicks and export size |
 | `setLegendPosition`, `setColourBarPosition` | Where a dragged legend or colour bar stays, as a page position with its anchors; `undefined` puts it back |
+| `setMergeLegends` | Whether a collecting group merges identical legend entries; `false` lists them apart, `undefined` restores merging |
 | `setAxisStyle`, `matchAppearance`, `equalSizes` | Style broadcast, make panels look alike, even out sizes |
 
 - **Ids.** Every node, note and link has an id such as `p2` or `n5`, drawn from one counter (`nextId`). Ids are never reused, even after a removal. `toRecipe` always allocates fresh ids and ignores `plot()` ids.

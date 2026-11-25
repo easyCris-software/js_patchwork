@@ -71,7 +71,6 @@ describe('collection boundaries', () => {
     const cases: Trace[] = [
       { type: 'bar', x: [1], y: [1], name: 'T' },
       { type: 'pie', name: 'T', marker: { colors: ['red'] } },
-      { ...bar('T', 'red'), visible: 'legendonly' },
       { ...bar('T', 'red'), visible: false },
       { ...bar('T', 'red'), showlegend: false },
       { ...bar('T', 'red'), opacity: 0.5 },
@@ -81,6 +80,29 @@ describe('collection boundaries', () => {
       const out = collectLegends([{ traces: [trace], mode: 'collect' }, { traces: [{ ...trace }], mode: 'collect' }])
       expect(out.flat().filter(t => t.showlegend === false && trace.showlegend !== false)).toEqual([])
     }
+  })
+  it('pools legend-only duplicates, but never a visible: false one (K4)', () => {
+    const shown = bar('T', 'red'), legendOnly = { ...bar('T', 'red'), visible: 'legendonly' }
+    expect(hidden(collectLegends([{ traces: [legendOnly], mode: 'collect' }, { traces: [{ ...legendOnly }], mode: 'collect' }]))).toHaveLength(1)
+    expect(hidden(collectLegends([{ traces: [shown], mode: 'collect' }, { traces: [legendOnly], mode: 'collect' }]))).toHaveLength(1)
+    const off = { ...bar('T', 'red'), visible: false }
+    expect(hidden(collectLegends([{ traces: [shown], mode: 'collect' }, { traces: [off], mode: 'collect' }]))).toEqual([])
+    // The visibility a recipe gives wins over the source's.
+    const revealed = collectLegends([{ traces: [shown], mode: 'collect' }, { traces: [off], mode: 'collect', visible: () => true }])
+    expect(hidden(revealed)).toHaveLength(1)
+    const removed = collectLegends([{ traces: [shown], mode: 'collect' }, { traces: [{ ...shown }], mode: 'collect', visible: () => false }])
+    expect(hidden(removed)).toEqual([])
+  })
+  it("shows the visible member as a pooled entry's representative (K4)", () => {
+    const legendOnly = { ...bar('T', 'red'), visible: 'legendonly' }, shown = bar('T', 'red')
+    const out = collectLegends([{ traces: [legendOnly], mode: 'collect' }, { traces: [shown], mode: 'collect' }])
+    expect(out[0]![0]).toMatchObject({ showlegend: false })
+    expect(out[1]![0]).not.toHaveProperty('showlegend')
+    expect(out[1]![0]!.legendgroup).toBe(out[0]![0]!.legendgroup)
+    expect(isCollectedGroup(out[1]![0]!.legendgroup)).toBe(true)
+    // With every member hidden in the legend, the first represents the entry.
+    const all = collectLegends([{ traces: [legendOnly], mode: 'collect' }, { traces: [{ ...legendOnly }], mode: 'collect' }])
+    expect(all[0]![0]).not.toHaveProperty('showlegend'); expect(all[1]![0]).toMatchObject({ showlegend: false })
   })
   it('keeps a line-only and a marker-only scatter apart', () => {
     const line: Trace = { type: 'scatter', x: [1], y: [1], mode: 'lines', name: 'T', line: { color: 'red' } }

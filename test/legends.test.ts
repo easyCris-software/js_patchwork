@@ -2,7 +2,14 @@
 import { describe, expect, it } from 'vitest'
 import { legendEntries, legendSize, placeLegend, showsLegend } from '../src/guides'
 import { compose, plot, row, wrap } from '../src/index'
-import type { ComposeMeta, Figure, Layout, Trace } from '../src/types'
+import { isCollectedGroup } from '../src/legend'
+import { composeRecipe } from '../src/recipe/compose-recipe'
+import { createRecipe } from '../src/recipe/create'
+import { setTraceVisibility } from '../src/recipe/edits'
+import { ownerKey } from '../src/recipe/sources'
+import { setMergeLegends } from '../src/recipe/structure'
+import type { Recipe } from '../src/recipe/types'
+import type { ComposeMeta, ComposeWarning, Figure, Layout, Trace } from '../src/types'
 import { LEGEND_TABLE } from './legends.cases'
 import { deepFreeze } from './helpers'
 
@@ -258,6 +265,67 @@ describe('M2 gate', () => {
     const many: Figure = { data: Array.from({ length: 30 }, (_, k) => ({ type: 'scatter', x: [1], y: [k], name: `t${k}` })) }
     const crowded = compose([many], { width: 700, height: 300 }).warnings.find(w => w.code === 'guides-crowded')
     expect(crowded?.message).toBe("A legend needs more height than its plot leaves it; it is anchored at the plot's top and may overlap what is below.")
+  })
+})
+
+describe('pooled entries and the visibility a recipe gives (K4)', () => {
+  const line = (name: string, visible?: Trace['visible']): Figure =>
+    ({ data: [{ type: 'scatter', mode: 'lines', name, x: [1, 2], y: [1, 2], line: { color: '#f00' }, ...(visible === undefined ? {} : { visible }) }] })
+  const heat: Figure = { data: [{ type: 'heatmap', z: [[0, 1], [2, 3]] }] }
+  const size = { width: 960, height: 640 }
+  /** Sources a and b each hold a red line; c a heatmap; the root (g1) collects. `recipeB` sets b's (p3's) visibility. */
+  const composed = (b: Figure, recipeB?: true | 'legendonly', edit: (r: Recipe) => Recipe = r => r) => {
+    const s = { a: line('T'), b, c: heat }
+    let r = edit(createRecipe(['a', 'b', 'c'], { guides: 'collect' }))
+    if (recipeB !== undefined) r = setTraceVisibility(r, 'p3', ownerKey('trace', b.data, 0, 'b'), recipeB)
+    return composeRecipe(r, s, size)
+  }
+  const entries = (data: Trace[], name: string) => data.filter(t => t.name === name && t.showlegend !== false).length
+  const barLen = (data: Trace[]) => (data.find(t => t.type === 'heatmap')!.colorbar as Layout).len as number
+  const mergedWarnings = (out: { warnings: ComposeWarning[] }) => out.warnings.filter(w => w.code === 'legends-merged')
+
+  it('pools a duplicate the same way whichever side hid it (K4)', () => {
+    for (const out of [composed(line('T')), composed(line('T', 'legendonly'), true), composed(line('T'), 'legendonly')]) {
+      expect(entries(out.data, 'T')).toBe(1)
+      expect(barLen(out.data)).toBeCloseTo(0.9291, 4)
+    }
+  })
+
+  it('warns when a pooled entry merges shown and hidden traces (K4)', () => {
+    expect(mergedWarnings(composed(line('T')))).toEqual([])
+    expect(mergedWarnings(composed(line('T'), 'legendonly'))).toEqual([{
+      code: 'legends-merged',
+      message: 'Legend entry "T" stands for traces shown in "p2" and hidden in "p3"; clicking it shows or hides them together. Set mergeLegends: false on group "g1" to list them apart.',
+      panels: ['p2', 'p3'],
+    }])
+    expect(mergedWarnings(composed(line('T', 'legendonly'), true))).toEqual([])
+    const hiddenFirst = composeRecipe(createRecipe(['b', 'a'], { guides: 'collect' }), { a: line('T'), b: line('T', 'legendonly') }, size)
+    expect(mergedWarnings(hiddenFirst)).toEqual([{
+      code: 'legends-merged',
+      message: 'Legend entry "T" stands for traces shown in "p3" and hidden in "p2"; clicking it shows or hides them together. Set mergeLegends: false on group "g1" to list them apart.',
+      panels: ['p2', 'p3'],
+    }])
+    // The shown trace represents the entry, so it draws active, not greyed.
+    expect(hiddenFirst.data.find(t => t.name === 'T' && t.showlegend !== false)!.visible).toBeUndefined()
+  })
+
+  it('names the group that collects them when it has no id (K4)', () => {
+    const out = compose(wrap([line('T'), line('T', 'legendonly')], { guides: 'collect' }))
+    expect(out.warnings.filter(w => w.code === 'legends-merged').map(w => w.message)).toEqual([
+      'Legend entry "T" stands for traces shown in "panel-1" and hidden in "panel-2"; clicking it shows or hides them together. Set mergeLegends: false on the group that collects them to list them apart.',
+    ])
+  })
+
+  it("keeps a scope's entries apart under mergeLegends: false (K4)", () => {
+    const apart = composed(line('T'), 'legendonly', r => setMergeLegends(r, 'g1', false))
+    expect(entries(apart.data, 'T')).toBe(2)
+    expect(apart.data.some(t => isCollectedGroup(t.legendgroup))).toBe(false)
+    expect(mergedWarnings(apart)).toEqual([])
+    const distinct = composeRecipe(createRecipe(['a', 'b', 'c'], { guides: 'collect' }), { a: line('T'), b: line('U'), c: heat }, size)
+    expect(barLen(apart.data)).toBeCloseTo(barLen(distinct.data), 9)
+    expect(barLen(apart.data)).not.toBeCloseTo(0.9291, 4)
+    const plain = compose(wrap([line('T'), line('T'), heat], { guides: 'collect', mergeLegends: false }))
+    expect(entries(plain.data, 'T')).toBe(2)
   })
 })
 

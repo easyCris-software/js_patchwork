@@ -55,8 +55,13 @@ export async function editorColourAxisDrag(page: Page) {
 /** Hides two collected identical bars with one click, keeps it through save and reopen, and undoes the whole gesture. (Recipe 'collected'.) */
 export async function editorLegendCollected(page: Page) {
   const legendItems = () => page.evaluate(() => Array.from(document.querySelectorAll('.jsp-plot .infolayer g.traces > text[class^="legend"]')).map(t => t.textContent))
+  /** Each drawn entry and whether it is dimmed, as Plotly draws an entry whose traces are hidden. */
+  const drawnEntries = () => page.evaluate(() => (Array.from(document.querySelectorAll('.jsp-plot .infolayer g.traces')) as Element[])
+    .map(g => ({ text: g.textContent ?? '', dim: Number(getComputedStyle(g).opacity) < 1 })))
   expect(await legendItems()).toEqual(['Ctl'])
   await clickLegend(page, 'Ctl')
+  // The click recomposes with both traces hidden by the recipe; the pooled entry stays one entry, greyed (K4).
+  expect(await drawnEntries()).toEqual([{ text: 'Ctl', dim: true }])
   const hidden = await page.evaluate(() => ({ traces: __api.allPanels(__editor.recipe).map((p: any) => p.traces), live: (document.querySelector('.jsp-plot') as any)._fullData.map((t: any) => t.visible) }))
   expect(hidden.live).toEqual(['legendonly', 'legendonly'])
   expect(hidden.traces).toEqual([{ 'index:["k",0]': { visible: 'legendonly' } }, { 'index:["m",0]': { visible: 'legendonly' } }])
@@ -69,6 +74,7 @@ export async function editorLegendCollected(page: Page) {
   await clickLegend(page, 'Ctl')
   expect(await page.evaluate(() => (document.querySelector('.jsp-plot') as any)._fullData.map((t: any) => t.visible))).toEqual([true, true])
   expect(await page.evaluate(() => __api.allPanels(__editor.recipe).map((p: any) => p.traces ?? null))).toEqual([null, null])
+  expect(await drawnEntries()).toEqual([{ text: 'Ctl', dim: false }])
 }
 
 /** A pie label shared by two pies is hidden with one click and stays hidden through reopen and SVG export. (Recipe 'pies'.) */

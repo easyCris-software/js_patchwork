@@ -151,3 +151,14 @@ export function setTrackSizes(
   }
   return replaceAt(r, path, { ...comp, layout })
 }
+
+/**
+ * Whether the collect scope this composition starts merges identical legend entries (K4). `false` lists them
+ * apart; `true` or `undefined` returns to merging, the default, and removes the key.
+ */
+export function setMergeLegends(r: Recipe, id: string, merge: boolean | undefined): Recipe {
+  const { node: comp, path } = composition(r, id)
+  if (merge !== undefined && typeof merge !== 'boolean') throw new RecipeError('bad-value', 'mergeLegends must be true or false')
+  const { mergeLegends: _, ...layout } = comp.layout
+  return replaceAt(r, path, { ...comp, layout: merge === false ? { ...layout, mergeLegends: false } : layout })
+}

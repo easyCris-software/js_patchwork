@@ -43,9 +43,10 @@ const plainObject = (v: unknown, path: string) => { if (!isObj(v)) fail('bad-val
 const objectOrNull = (v: unknown, path: string) => { if (v !== null && !isObj(v)) fail('bad-value', path, 'expected an object or null') }
 
 function layoutSpec(v: unknown, path: string) {
-  const layout = object(v, path, ['ncol', 'nrow', 'byrow', 'widths', 'heights', 'design', 'guides', 'tagLevel'])
+  const layout = object(v, path, ['ncol', 'nrow', 'byrow', 'widths', 'heights', 'design', 'guides', 'mergeLegends', 'tagLevel'])
   for (const key of ['ncol', 'nrow']) optional(layout, key, path, (n, p) => { if (!isPositiveInteger(n)) fail('bad-value', p, 'expected a positive integer') })
   optional(layout, 'byrow', path, boolean)
+  optional(layout, 'mergeLegends', path, boolean)
   for (const key of ['widths', 'heights']) {
     optional(layout, key, path, (sizes, p) => {
       if (!Array.isArray(sizes)) fail('bad-value', p, 'expected an array of track weights')
