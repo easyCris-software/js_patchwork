@@ -1,8 +1,8 @@
 import { RecipeError } from './errors'
 import { allocateId, isAxisId } from './ids'
-import { checkAnnotationPatch, checkAxisFacts, checkNote } from './parse'
-import { allPanels, findNode, updatePanel } from './tree'
-import type { AnnotationPatch, AxisFacts, AxisMember, AxisOverride, Note, NoteInput, Recipe } from './types'
+import { checkAnnotationPatch, checkAxisFacts, checkGuidePosition, checkNote } from './parse'
+import { allPanels, findNode, updateOwner, updatePanel } from './tree'
+import type { AnnotationPatch, AxisFacts, AxisMember, AxisOverride, GuidePosition, Note, NoteInput, Recipe } from './types'
 
 type Obj = Record<string, unknown>
 
@@ -165,6 +165,28 @@ export function setShapeVisibility(r: Recipe, panel: string, key: string, visibl
 export function setSliceVisibility(r: Recipe, label: string, visible: boolean | undefined): Recipe {
   if (visible !== undefined && typeof visible !== 'boolean') throw new RecipeError('bad-value', 'slice visibility is true or false')
   return put(r, 'sliceVisibility', orNothing(put(r.sliceVisibility ?? {}, label, visible)))
+}
+
+/** A stored position's own copy, checked, keeping only its four fields. */
+function guidePosition(at: GuidePosition): GuidePosition {
+  checkGuidePosition(at, 'position')
+  return { x: at.x, y: at.y, xanchor: at.xanchor, yanchor: at.yanchor }
+}
+
+/**
+ * Stores where a legend was dragged (guides plan, M3): a panel's own legend, or, for a composition, the legend of
+ * the collect scope it starts. `undefined` returns it to its automatic place.
+ */
+export function setLegendPosition(r: Recipe, owner: string, at: GuidePosition | undefined): Recipe {
+  const position = at === undefined ? undefined : guidePosition(at)
+  return updateOwner(r, owner, n => put(n, 'legend', position))
+}
+
+/** Stores where a panel's colour bar was dragged, keyed by its trace's owner key; `undefined` returns it to its strip. */
+export function setColourBarPosition(r: Recipe, panel: string, key: string, at: GuidePosition | undefined): Recipe {
+  if (typeof key !== 'string' || key === '') throw new RecipeError('bad-value', 'expected an owner key')
+  const position = at === undefined ? undefined : guidePosition(at)
+  return updatePanel(r, panel, p => put(p, 'colorbars', orNothing(put(p.colorbars ?? {}, key, position))))
 }
 
 /** Fixes the exported pixel size; `null` clears a dimension, `undefined` leaves it. */

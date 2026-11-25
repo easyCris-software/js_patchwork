@@ -1,4 +1,6 @@
-import type { AnnotationSpec, Figure, LayoutSpec } from '../types'
+import type { AnnotationSpec, Figure, GuidePosition, LayoutSpec } from '../types'
+
+export type { GuidePosition }
 
 export const RECIPE_FORMAT = 'js-patchwork.recipe' as const
 
@@ -43,7 +45,14 @@ export interface Recipe {
   }
 }
 export type RecipeNode = RecipePanel | RecipeSpacer | RecipeComposition
-export interface RecipeComposition { kind: 'composition'; id: string; layout: LayoutSpec; children: RecipeNode[] }
+export interface RecipeComposition {
+  kind: 'composition'
+  id: string
+  layout: LayoutSpec
+  children: RecipeNode[]
+  /** Where the legend of the collect scope this group starts was dragged (guides plan, M3). */
+  legend?: GuidePosition
+}
 export interface RecipeSpacer { kind: 'spacer'; id: string }
 export interface RecipePanel {
   kind: 'panel'
@@ -63,6 +72,10 @@ export interface RecipePanel {
   traces?: Record<string, { visible: true | 'legendonly' }>
   shapes?: Record<string, { visible: true | 'legendonly' }>
   notes?: Note[]
+  /** Where this plot's own legend was dragged (guides plan, M3). */
+  legend?: GuidePosition
+  /** Where its colour bars were dragged, keyed by trace owner key (Plotly's spelling, as in `colorbar`). */
+  colorbars?: Record<string, GuidePosition>
 }
 export interface AxisOverride {
   title?: string | null

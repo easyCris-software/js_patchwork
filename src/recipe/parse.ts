@@ -110,6 +110,16 @@ export function checkAnnotationPatch(v: unknown, path: string): void {
 }
 export { axisFacts as checkAxisFacts }
 
+const X_ANCHORS = ['left', 'center', 'right'], Y_ANCHORS = ['top', 'middle', 'bottom']
+/** A stored guide position (guides plan, M3): finite page fractions and named anchors, all four required. */
+export function checkGuidePosition(v: unknown, path: string): void {
+  const at = object(v, path, ['x', 'y', 'xanchor', 'yanchor'])
+  finite(at.x, join(path, 'x'))
+  finite(at.y, join(path, 'y'))
+  if (!X_ANCHORS.includes(at.xanchor as string)) fail('bad-value', join(path, 'xanchor'), 'expected left, center or right')
+  if (!Y_ANCHORS.includes(at.yanchor as string)) fail('bad-value', join(path, 'yanchor'), 'expected top, middle or bottom')
+}
+
 function axisFacts(v: unknown, path: string) {
   const facts = object(v, path, ['type', 'categories', 'title'])
   if (!AXIS_TYPES.includes(facts.type as string)) fail('bad-value', join(path, 'type'), `expected one of ${AXIS_TYPES.join(', ')}`)
@@ -172,7 +182,7 @@ class Walk {
     if (kind !== 'panel' && kind !== 'spacer' && kind !== 'composition') fail('bad-node', join(path, 'kind'), 'expected panel, spacer or composition')
     const k = kind as keyof typeof NODE_PREFIX
     if (k === 'composition') {
-      strictKeys(node, ['kind', 'id', 'layout', 'children'], path)
+      strictKeys(node, ['kind', 'id', 'layout', 'children', 'legend'], path)
       this.claim(node.id, NODE_PREFIX[k], join(path, 'id'), k)
       layoutSpec(node.layout, join(path, 'layout'))
       if (!Array.isArray(node.children)) fail('bad-node', join(path, 'children'), 'expected an array of children')
@@ -181,11 +191,12 @@ class Walk {
         fail('bad-value', join(path, 'layout'), `${nrow} × ${ncol} cells cannot hold ${(node.children as unknown[]).length} children`)
       }
       ;(node.children as unknown[]).forEach((child, i) => this.node(child, join(join(path, 'children'), i)))
+      optional(node, 'legend', path, checkGuidePosition)
     } else if (k === 'spacer') {
       strictKeys(node, ['kind', 'id'], path)
       this.claim(node.id, NODE_PREFIX[k], join(path, 'id'), k)
     } else {
-      strictKeys(node, ['kind', 'id', 'source', 'title', 'titleFont', 'axisStyle', 'axes', 'annotations', 'traces', 'shapes', 'notes'], path)
+      strictKeys(node, ['kind', 'id', 'source', 'title', 'titleFont', 'axisStyle', 'axes', 'annotations', 'traces', 'shapes', 'notes', 'legend', 'colorbars'], path)
       this.claim(node.id, NODE_PREFIX[k], join(path, 'id'), k)
       string(node.source, join(path, 'source'))
       optional(node, 'title', path, stringOrNull)
@@ -206,6 +217,8 @@ class Walk {
       optional(node, 'traces', path, (t, p) => record(t, p, visibility))
       optional(node, 'shapes', path, (s, p) => record(s, p, visibility))
       optional(node, 'notes', path, (n, p) => this.notes(n, p))
+      optional(node, 'legend', path, checkGuidePosition)
+      optional(node, 'colorbars', path, (c, p) => record(c, p, checkGuidePosition))
     }
   }
 

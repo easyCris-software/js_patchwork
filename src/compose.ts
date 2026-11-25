@@ -4,7 +4,7 @@ import { areaRects, FULL_RECT, resolveGap } from './geometry'
 import {
   axisRoom, barIdentity, barOf, guideStrip, isSourcePositioned, LEGEND_GAP, legendEntries, legendSize, listsEntry, normalizeBar, PIE_LIKE, placeColourBars, placeLegend,
   showsLegend, visibleColourBars,
-  type BarHost, type GroupTitle, type GuideFrame,
+  floatAt, floatColourBar, type BarHost, type GroupTitle, type GuideFrame,
 } from './guides'
 import { collectLegends, effectiveGuides, groupId, namespaceLegendGroup } from './legend'
 import { mergeFigureSettings } from './merge'
@@ -13,7 +13,7 @@ import { remapPanel, type RemappedPanel } from './remap'
 import { assignTags } from './tags'
 import { panelOccurrences, toNode, wrap } from './tree'
 import type {
-  AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, GuidesMode, Layout, LegendMeta, Node,
+  AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, GuidePosition, GuidesMode, Layout, LegendMeta, Node,
   PanelMeta, PanelNode, Rect, SlotMeta, Trace,
 } from './types'
 
@@ -50,6 +50,16 @@ export function compose(root: Node | Figure | Array<Node | Figure>, options: Com
 export interface ComposeInternal {
   /** Final trace visibility by panel id and source trace index (a recipe's legend clicks); it decides which bars draw. */
   visibility?: ReadonlyMap<string, ReadonlyMap<number, unknown>>
+  /**
+   * Dragged guides (guides plan, M3). A legend by its owner's id: a panel (its own legend) or the composition that
+   * starts a collect scope (the scope's legend). Colour bars by panel id and source trace index, with the trace's
+   * owner key for warnings. Each floats at its stored place and takes no strip room; one that no longer draws is
+   * skipped with `stale-override`.
+   */
+  floating?: {
+    legends?: ReadonlyMap<string, GuidePosition>
+    bars?: ReadonlyMap<string, ReadonlyMap<number, { at: GuidePosition; key: string }>>
+  }
 }
 
 export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal = {}): ComposeResult {
@@ -78,6 +88,12 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const barsOf = (node: PanelNode) => node.figure.data.flatMap((trace, index) =>
     visibleColourBars(trace, finalVisible(node.id, index, trace)).map(host => ({ trace, index, host, bar: normalizeBar(barOf(trace, host) ?? {}) })))
     .filter(e => !isSourcePositioned(e.bar))
+  // Dragged guides (guides plan, M3) float at their stored place and give their strip room back.
+  const draggedLegend = (id: string | undefined) => (id === undefined ? undefined : internal.floating?.legends?.get(id))
+  const draggedBars = (node: PanelNode) => (node.id === undefined ? undefined : internal.floating?.bars?.get(node.id))
+  const dragged = (node: PanelNode, index: number) => draggedBars(node)?.has(index) === true
+  /** A panel's bars that stand in its own strip: those `barsOf` lists, less the dragged ones. */
+  const stripBarsOf = (node: PanelNode) => barsOf(node).filter(e => !dragged(node, e.index))
 
   // Legends (guides plan, M2): a plot's own legend, or a collect scope's pooled one, with its style and size.
   const visibleIn = (node: PanelNode) => (index: number, trace: Trace) => finalVisible(node.id, index, trace)
@@ -145,7 +161,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const strips = new Map<PanelNode, ReturnType<typeof stripsFor>>()
   const stripOf = (node: PanelNode) => {
     let s = strips.get(node)
-    if (s === undefined) strips.set(node, s = stripsFor(barsOf(node).map(e => e.bar), axisRoom(node.figure), ownLegendOf(node)))
+    if (s === undefined) strips.set(node, s = stripsFor(stripBarsOf(node).map(e => e.bar), axisRoom(node.figure), draggedLegend(node.id) ? undefined : ownLegendOf(node)))
     return s
   }
   const crowded: Array<{ warning: ComposeWarning; placedIndexes: number[] }> = []
@@ -175,17 +191,21 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     for (const panel of panels) {
       const own = axisRoom(panel.figure)
       room.right = Math.max(room.right, own.right); room.bottom = Math.max(room.bottom, own.bottom)
+    }
+    // Bars of one identity take room once, unless the first in creation order (the one that stands) was dragged.
+    const rank = (n: PanelNode) => { const k = n.id === undefined ? -1 : options.panelOrder?.indexOf(n.id) ?? -1; return k < 0 ? Infinity : k }
+    for (const panel of [...panels].sort((a, b) => rank(a) - rank(b))) {
       for (const e of barsOf(panel)) {
         const identity = barIdentity(e.trace, e.host)
         if (identity !== undefined) { if (seen.has(identity)) continue; seen.add(identity) }
-        distinct.push(e.bar)
+        if (!dragged(panel, e.index)) distinct.push(e.bar)
       }
     }
     scopeGuides.set(node, guides = { distinct, room, legend: panels.some(contributes) ? legendPlan(panels, true) : undefined })
     return guides
   }
   /** The strips a collect scope needs for its distinct bars and its legend, beyond the widest axis labels of its panels. */
-  const scopeStripOf = (node: CompositionNode) => { const g = scopeGuidesOf(node); return stripsFor(g.distinct, g.room, g.legend) }
+  const scopeStripOf = (node: CompositionNode) => { const g = scopeGuidesOf(node); return stripsFor(g.distinct, g.room, draggedLegend(node.id) ? undefined : g.legend) }
   /** Each collect scope's legend: its plan and its place. */
   const scopeLegends = new Map<number, { plan: LegendPlan; at: Layout }>()
   const ZERO = { r: 0, b: 0 }
@@ -244,8 +264,9 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
       right: { x0: Math.min(area.x1 + roomR, container.x1), x1: container.x1, y0: area.y0, y1: area.y1 },
       bottom: { x0: area.x0, x1: area.x1, y0: container.y0, y1: Math.max(area.y0 - roomB, container.y0) },
     }
-    const { distinct, legend } = scopeGuidesOf(node)
-    if (legend !== undefined) {
+    const { distinct, legend } = scopeGuidesOf(node), drop = draggedLegend(node.id)
+    if (legend !== undefined && drop !== undefined) scopeLegends.set(scope, { plan: legend, at: floatAt(drop) })
+    else if (legend !== undefined) {
       const placedLegend = placeLegend(legend.size, frame, plotPx, legend.horizontal, distinct.some(bar => (bar.orientation === 'h') === legend.horizontal))
       frame = placedLegend.bars
       scopeLegends.set(scope, { plan: legend, at: placedLegend.legend })
@@ -335,10 +356,11 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
           bottom: { x0: rect.x0, x1: rect.x1, y0: cell.y0, y1: Math.max(rect.y0 - (own?.roomB ?? 0), cell.y0) },
         }
         // The plot's own legend stands in its strip, before its bars (guides plan, M2).
-        const legendPlanned = mode === 'collect' ? undefined : ownLegendOf(child)
+        const legendPlanned = mode === 'collect' ? undefined : ownLegendOf(child), drop = legendPlanned && draggedLegend(child.id)
         let legend: Layout | undefined
-        if (legendPlanned !== undefined) {
-          const below = barsOf(child).some(e => (e.bar.orientation === 'h') === legendPlanned.horizontal)
+        if (drop) legend = floatAt(drop)
+        else if (legendPlanned !== undefined) {
+          const below = stripBarsOf(child).some(e => (e.bar.orientation === 'h') === legendPlanned.horizontal)
           const placedLegend = placeLegend(legendPlanned.size, frame, plotPx, legendPlanned.horizontal, below)
           frame = placedLegend.bars
           legend = placedLegend.legend
@@ -399,7 +421,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const remapped: RemappedPanel[] = new Array(placed.length)
   for (const i of order) {
     const p = placed[i]!
-    remapped[i] = remapPanel(p.node.figure, p.rect, alloc, ids[i] as string, p.frame, (index, trace) => finalVisible(p.node.id, index, trace))
+    remapped[i] = remapPanel(p.node.figure, p.rect, alloc, ids[i] as string, p.frame, (index, trace) => finalVisible(p.node.id, index, trace), draggedBars(p.node))
   }
 
   for (const i of order) warnings.push(...remapped[i]!.warnings)
@@ -504,16 +526,39 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     const container = e.host === '' ? undefined : trace[e.host]
     list[e.index] = e.host === '' ? { ...trace, ...patch } : { ...trace, [e.host]: { ...(typeof container === 'object' && container !== null ? container : {}), ...patch } }
   }
+  /** Collected bars that stand, as `placed index|trace index`: a dragged one that does not stand is stale. */
+  const standingBars = new Set<string>()
   for (const [scope, entries] of scopeEntries) {
     const frame = scopeFrames.get(scope)
     if (frame === undefined) continue
     const style = scopeLegends.get(scope)?.plan.style ?? {}, standing: typeof entries = []
     for (const e of entries) {
       const merged = e.identity !== undefined && standing.some(s => s.identity === e.identity && staysWith(composed(s), composed(e), style))
-      if (merged) patchHost(e, { showscale: false }); else standing.push(e)
+      if (merged) patchHost(e, { showscale: false }); else { standing.push(e); standingBars.add(`${e.i}|${e.index}`) }
     }
-    const bars = placeColourBars(standing.map(e => e.bar), frame)
-    standing.forEach((e, k) => patchHost(e, { colorbar: bars[k] }))
+    // A dragged bar that stands floats at its place, with its length along the scope; the others share the strip.
+    const inStrip = standing.filter(e => !dragged(placed[e.i]!.node, e.index))
+    const bars = placeColourBars(inStrip.map(e => e.bar), frame)
+    inStrip.forEach((e, k) => patchHost(e, { colorbar: bars[k] }))
+    for (const e of standing) {
+      const drop = draggedBars(placed[e.i]!.node)?.get(e.index)
+      if (drop !== undefined) patchHost(e, { colorbar: floatColourBar(e.bar, drop.at, frame.panel) })
+    }
+  }
+  // A dragged guide whose owner draws none any more is skipped (guides plan, M3).
+  const staleGuide = (id: string, what: string) =>
+    warnings.push({ code: 'stale-override', message: `${ids.includes(id) ? 'Panel' : 'Group'} "${id}": ${what}; the edit is skipped.`, panels: [id] })
+  for (const owner of internal.floating?.legends?.keys() ?? []) {
+    if (!legends.some(l => (l.owner.kind === 'panel' ? l.owner.panel === owner : l.owner.composition === owner))) staleGuide(owner, 'its dragged legend no longer draws')
+  }
+  for (const [panelId, bars] of internal.floating?.bars ?? []) {
+    const i = ids.indexOf(panelId), p = placed[i]
+    for (const [index, { key }] of bars) {
+      const trace = p?.node.figure.data[index]
+      let drawn = p !== undefined && trace !== undefined && visibleColourBars(trace, finalVisible(p.node.id, index, trace)).length > 0
+      if (drawn && p!.mode === 'collect' && p!.scope !== undefined && barsOf(p!.node).some(e => e.index === index)) drawn = standingBars.has(`${i}|${index}`)
+      if (!drawn) staleGuide(panelId, `its dragged colour bar ${key} no longer draws`)
+    }
   }
 
   // Decorations: each panel's own, then panel titles, tags, subtitle and caption.

@@ -9,7 +9,7 @@ import { applyOverrides } from './overrides'
 import { parseRecipe } from './parse'
 import { resolveOwner, resolveSource, type ResolvedSource } from './sources'
 import { allPanels } from './tree'
-import type { Note, Recipe, RecipeNode, RecipePanel, SourceMap } from './types'
+import type { GuidePosition, Note, Recipe, RecipeNode, RecipePanel, SourceMap } from './types'
 
 type Obj = Record<string, unknown>
 
@@ -71,7 +71,29 @@ export function composeRecipe(recipe: Recipe, sources: SourceMap, options: Compo
     }
     if (byIndex.size > 0) visibility.set(panel.id, byIndex)
   }
-  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility })
+  // Dragged guides (guides plan, M3): legends by owner id, colour bars by panel and resolved trace index.
+  const legends = new Map<string, GuidePosition>()
+  const visit = (node: RecipeNode) => {
+    if (node.kind === 'spacer') return
+    if (node.legend !== undefined) legends.set(node.id, node.legend)
+    if (node.kind === 'composition') node.children.forEach(visit)
+  }
+  visit(recipe.root)
+  const bars = new Map<string, Map<number, { at: GuidePosition; key: string }>>()
+  for (const panel of panels) {
+    if (panel.colorbars === undefined) continue
+    const source = resolved.get(panel.id), byIndex = new Map<number, { at: GuidePosition; key: string }>()
+    for (const [key, at] of Object.entries(panel.colorbars)) {
+      const index = source === undefined ? undefined : resolveOwner('trace', source.figure.data, key, source.revision)
+      if (index === undefined) {
+        warnings.push({ code: 'stale-override', message: `Panel "${panel.id}": colour bar ${key} no longer resolves; the edit is skipped.`, panels: [panel.id] })
+        continue
+      }
+      byIndex.set(index, { at, key })
+    }
+    if (byIndex.size > 0) bars.set(panel.id, byIndex)
+  }
+  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars } })
   warnings.push(...composed.warnings)
 
   const meta = (composed.layout.meta as { compose: ComposeMeta }).compose

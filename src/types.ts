@@ -82,6 +82,11 @@ export interface SlotMeta {
   rect: Rect
   addTarget?: { into: string; at: number }
 }
+/**
+ * Where a dragged legend or colour bar stays (guides plan, M3): its anchor point as fractions of the whole figure
+ * (Plotly's container coordinates, y up), with the anchors it had when dragged.
+ */
+export interface GuidePosition { x: number; y: number; xanchor: 'left' | 'center' | 'right'; yanchor: 'top' | 'middle' | 'bottom' }
 /** A Plotly legend of the composed figure and who owns it (guides plan, M2): a plot, or a collect scope. */
 export interface LegendMeta {
   id: string

@@ -1,6 +1,6 @@
 import { dropsForNoData, pieLength } from './data'
 import { groupId, legendKey } from './legend'
-import type { Rect, Trace } from './types'
+import type { GuidePosition, Rect, Trace } from './types'
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -71,6 +71,26 @@ export function normalizeBar(bar: Obj): Obj {
   if (bar.titleside !== undefined && title.side === undefined) title.side = bar.titleside
   const { titlefont: _font, titleside: _side, ...rest } = bar
   return { ...rest, title }
+}
+
+/**
+ * A dragged guide's place (guides plan, M3): its stored page position, clamped to the page, in Plotly's container
+ * coordinates. Plotly draws a container-referenced legend or bar exactly there on both bundles, whatever auto-margin
+ * does to the plot area (measured; the plan's paper coordinates would move with the plot area).
+ */
+export function floatAt(at: GuidePosition): Obj {
+  const clamp = (v: number) => Math.min(1, Math.max(0, v))
+  return { x: clamp(at.x), y: clamp(at.y), xanchor: at.xanchor, yanchor: at.yanchor, xref: 'container', yref: 'container' }
+}
+
+/**
+ * A dragged colour bar: at its stored place, with its automatic length along its plot (or scope) `panel`: a fraction
+ * `len` scales to the panel's span, as a bar alone in its strip; `lenmode: 'pixels'` keeps its length.
+ */
+export function floatColourBar(bar: Obj, at: GuidePosition, panel: Rect): Obj {
+  const span = bar.orientation === 'h' ? panel.x1 - panel.x0 : panel.y1 - panel.y0
+  const length = bar.lenmode === 'pixels' ? { len: bar.len, lenmode: 'pixels' } : { len: finite(bar.len, 1) * span, lenmode: 'fraction' }
+  return { ...bar, ...floatAt(at), ...length }
 }
 
 /** A bar its source placed itself (`x` or `y` given): it is mapped into the panel and floats, taking no strip. */

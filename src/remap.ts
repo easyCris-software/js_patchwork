@@ -1,8 +1,8 @@
 import { AxisAllocator, axisIdFromKey, keyFromAxisId, parseAxisRef } from './axes'
 import { ComposeError, type ComposeErrorCode } from './errors'
-import { barOf, normalizeBar, placeColourBars, visibleColourBars, type BarHost, type GuideFrame } from './guides'
+import { barOf, floatColourBar, normalizeBar, placeColourBars, visibleColourBars, type BarHost, type GuideFrame } from './guides'
 import { groupId } from './legend'
-import type { AnnotationOwner, ComposeWarning, Figure, Layout, Rect, Trace } from './types'
+import type { AnnotationOwner, ComposeWarning, Figure, GuidePosition, Layout, Rect, Trace } from './types'
 
 /** Trace types drawn on x/y axes that v0.1 can place in a cell. */
 export const CARTESIAN_TRACE_TYPES: readonly string[] = [
@@ -141,6 +141,8 @@ export function remapPanel(
   figure: Figure, rect: Rect, alloc: AxisAllocator, panelId: string, frame?: GuideFrame,
   /** A trace's final visibility (after a recipe's legend clicks), which decides whether its bar draws. */
   visible?: (index: number, trace: Trace) => unknown,
+  /** Dragged colour bars by source trace index (guides plan, M3): they float at their stored place, out of the strip's stack. */
+  floating?: ReadonlyMap<number, { at: GuidePosition }>,
 ): RemappedPanel {
   const layout: Obj = figure.layout ?? {}
   const fail = (code: ComposeErrorCode, path: string, why: string): never => {
@@ -248,7 +250,13 @@ export function remapPanel(
   figure.data.forEach((trace, index) => {
     for (const host of visibleColourBars(trace, visible ? visible(index, trace) : trace.visible)) barSlots.push({ trace: index, host })
   })
-  const placedBars = placeColourBars(barSlots.map(s => normalizeBar(barOf(figure.data[s.trace]!, s.host) ?? {})), guideFrame)
+  const barOfSlot = (s: { trace: number; host: BarHost }) => normalizeBar(barOf(figure.data[s.trace]!, s.host) ?? {})
+  const stacked = barSlots.filter(s => floating?.has(s.trace) !== true)
+  const stackedBars = placeColourBars(stacked.map(barOfSlot), guideFrame)
+  const placedBars = barSlots.map(s => {
+    const dragged = floating?.get(s.trace)
+    return dragged === undefined ? stackedBars[stacked.indexOf(s)]! : floatColourBar(barOfSlot(s), dragged.at, guideFrame.panel)
+  })
 
   const hideLegend = layout.showlegend === false
   const panelGroup = (group: string) => `js-patchwork:${JSON.stringify([panelId, group])}`

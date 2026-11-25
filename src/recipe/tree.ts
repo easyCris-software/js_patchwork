@@ -54,6 +54,13 @@ export function updatePanel(r: Recipe, id: string, fn: (p: RecipePanel) => Recip
   return replaceAt(r, found.path, fn(found.node))
 }
 
+/** A copy of `r` with the panel or composition `id` replaced by `fn(node)`; throws `unknown-id` for anything else. */
+export function updateOwner(r: Recipe, id: string, fn: <T extends RecipePanel | RecipeComposition>(n: T) => T): Recipe {
+  const found = findNode(r, id)
+  if (found === undefined || found.node.kind === 'spacer') throw new RecipeError('unknown-id', `no panel or composition "${id}"`)
+  return replaceAt(r, found.path, fn(found.node))
+}
+
 /** Every panel, depth-first. */
 export function allPanels(r: Recipe): RecipePanel[] {
   const out: RecipePanel[] = []
