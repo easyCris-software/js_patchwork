@@ -1,0 +1,131 @@
+// Collection in compose (axis-collection plan, Task 7; spec §5, §6.1-§6.3).
+import { describe, expect, it } from 'vitest'
+import { keyFromAxisId } from '../../src/axes'
+import { compose, composeRecipe, createRecipe, linkAxes, replaceSource, setAxisCollection, wrap } from '../../src/index'
+import type { ComposeMeta, ComposeResult, Figure, Layout } from '../../src/types'
+import { recipeOf, tCol, tRow } from '../recipe/fixtures'
+import { categoryX, fixedX, formatted, hiddenX, logY, otherData, p1, p6, shaped, size, xDomain } from './fixtures'
+
+const metaOf = (out: ComposeResult) => (out.layout.meta as { compose: ComposeMeta }).compose
+const isObj = (v: unknown): v is Layout => typeof v === 'object' && v !== null && !Array.isArray(v)
+const tied = (out: ComposeResult) => Object.entries(out.layout).filter(([k, v]) => /^[xy]axis\d*$/.test(k) && isObj(v) && 'matches' in v)
+const axisRunsOf = (out: ComposeResult) => metaOf(out).collectedAxes!.filter(r => r.kind === 'axes')
+
+describe('collection in compose', () => {
+  it('a collected 2 × 2 hides interior labels, ties each run and records it', () => {
+    const out = compose(wrap([p1, p1, p1, p1], { ncol: 2, axes: 'collect' }), size)
+    const runs = axisRunsOf(out)
+    expect(runs.map(r => [r.side, r.kept.panel, r.members.map(m => m.panel)])).toEqual([
+      ['bottom', 'panel-3', ['panel-1', 'panel-3']], ['bottom', 'panel-4', ['panel-2', 'panel-4']],
+      ['left', 'panel-1', ['panel-1', 'panel-2']], ['left', 'panel-3', ['panel-3', 'panel-4']]])
+    expect(runs.every(r => r.group === 'root' && r.id === `root|axes|${r.side}|${r.kept.panel}`)).toBe(true)
+    for (const r of runs) {
+      expect((out.layout[keyFromAxisId(r.kept.output)] as Layout).showticklabels).toBeUndefined()
+      for (const m of r.members) {
+        if (m === r.kept) continue
+        expect(out.layout[keyFromAxisId(m.output)]).toMatchObject({ showticklabels: false, ticks: '', showline: true, mirror: true, matches: r.kept.output })
+      }
+    }
+  })
+
+  it('collection with nothing to collect changes nothing but the meta field', () => {
+    const keep = compose(wrap([p1, p6], { ncol: 2 })), on = compose(wrap([p1, p6], { ncol: 2, axes: 'collect', axisTitles: 'keep' }))
+    const { collectedAxes, ...rest } = metaOf(on)
+    expect(collectedAxes).toEqual([])
+    expect({ ...on, layout: { ...on.layout, meta: { compose: rest } } }).toEqual(keep)
+    expect(on.warnings).toEqual(keep.warnings)
+    expect(metaOf(compose(wrap([p1], { axes: 'collect' }))).collectedAxes).toEqual([])
+  })
+
+  it('no options, or explicit keep: no new metadata and no change', () => {
+    expect('collectedAxes' in metaOf(compose(wrap([p1, p1], { ncol: 2 })))).toBe(false)
+    const { collectedAxes, ...rest } = metaOf(compose(wrap([p1, p1], { ncol: 2, axes: 'keep' })))
+    expect(collectedAxes).toEqual([])
+    expect(rest).toEqual(metaOf(compose(wrap([p1, p1], { ncol: 2 }))))
+  })
+
+  it('unequal plotting lengths keep an autorange run apart', () => {
+    // The same traces, but one source draws its x axis on 80% of its panel: the lengths differ after remapping.
+    const out = compose(wrap([xDomain(p1, [0, 0.8]), p1], { ncol: 1, axes: 'collect', axisTitles: 'keep' }), size)
+    expect(axisRunsOf(out).filter(r => r.letter === 'x')).toEqual([])
+    expect(tied(out)).toEqual([])
+  })
+
+  it('autoranged plots with different data keep their labels and raise axes-kept once', () => {
+    const other = otherData(p1)
+    const out = compose(wrap([p1, other, p1, other], { ncol: 2, axes: 'collect', axisTitles: 'keep' }), size)
+    const kept = out.warnings.filter(w => w.code === 'axes-kept')
+    expect(kept).toHaveLength(1)
+    expect(kept[0]!.panels).toEqual(['panel-1', 'panel-2', 'panel-3', 'panel-4'])
+    expect(kept[0]!.message).toContain('link their axes, or copy a range from a fixed one, to collect them')
+    expect(axisRunsOf(out).filter(r => r.letter === 'y')).toEqual([])
+  })
+
+  it('unlike axes stay drawn and raise no warning', () => {
+    const reference = fixedX(p1, [0, 40])
+    const cases: Array<[Figure, 'x' | 'y']> = [[logY(reference), 'y'], [formatted(reference, '.2f'), 'y'], [categoryX(p1), 'x'], [fixedX(p1, [0, 50]), 'x']]
+    for (const [unlike, letter] of cases) {
+      // y runs go along a row (two columns); x runs go down a column (two rows)
+      const out = compose(wrap([reference, unlike], { ncol: letter === 'y' ? 2 : 1, axes: 'collect', axisTitles: 'keep' }), size)
+      expect(axisRunsOf(out).filter(r => r.letter === letter)).toEqual([])
+      expect(out.warnings.map(w => w.code)).not.toContain('axes-kept')
+    }
+  })
+
+  it('the x = 100 shape keeps both axes separate and untied', () => {
+    const out = compose(wrap([p1, shaped(p1)], { ncol: 1, axes: 'collect', axisTitles: 'keep' }), size)
+    expect(axisRunsOf(out).filter(r => r.letter === 'x')).toEqual([])
+    expect(tied(out)).toEqual([])
+  })
+
+  it('a recipe link proves the scale; the link keeps its reference', () => {
+    const linked = linkAxes(createRecipe(['a', 'b'], { ncol: 1 }), [
+      { panel: 'p2', axis: 'x', revision: 'a', facts: { type: 'linear' } }, { panel: 'p3', axis: 'x', revision: 'b', facts: { type: 'linear' } }])
+    const r = setAxisCollection(linked.recipe, 'g1', 'collect', 'keep')
+    const out = composeRecipe(r, { a: p1, b: otherData(p1) }, size)
+    expect(metaOf(out).activeLinkIds).toEqual([linked.id])
+    expect(axisRunsOf(out).filter(r => r.letter === 'x').map(r => r.members.map(m => m.panel))).toEqual([['p2', 'p3']])
+    expect(new Set(tied(out).map(([, v]) => (v as Layout).matches))).toEqual(new Set(['x']))
+  })
+
+  it('a link reaching outside the run blocks an autorange bridge', () => {
+    const base = recipeOf(tRow(tCol('p2', 'p3'), 'p4'))
+    const column = (base.root.children[0] as { id: string }).id
+    const withShape = replaceSource(base, 'p4', 'b')
+    const linked = linkAxes(withShape, [
+      { panel: 'p3', axis: 'x', revision: 'a', facts: { type: 'linear' } }, { panel: 'p4', axis: 'x', revision: 'b', facts: { type: 'linear' } }]).recipe
+    const out = composeRecipe(setAxisCollection(linked, column, 'collect', 'keep'), { a: p1, b: shaped(p1) }, size)
+    expect(axisRunsOf(out).some(r => r.members.some(m => m.panel === 'p3'))).toBe(false)
+  })
+
+  it('a missing source breaks a run', () => {
+    const r = setAxisCollection(createRecipe(['a', 'a', 'gone'], { ncol: 1 }), 'g1', 'collect')
+    const out = composeRecipe(r, { a: p1 }, size)
+    expect(out.warnings.map(w => w.code)).toContain('missing-source')
+    expect(axisRunsOf(out).filter(r => r.letter === 'x').map(r => r.members.map(m => m.panel))).toEqual([['p2', 'p3']])
+  })
+
+  it('titles-only collection writes no ties', () => {
+    const out = compose(wrap([p1, p1, p1, p1], { ncol: 2, axisTitles: 'collect' }), size)
+    expect(tied(out)).toEqual([])
+    expect(metaOf(out).collectedAxes!.length).toBeGreaterThan(0)
+    expect(metaOf(out).collectedAxes!.every(r => r.kind === 'titles')).toBe(true)
+  })
+
+  it('a one-track title run blanks the duplicates and keeps the kept title', () => {
+    const out = compose(wrap([p1, p1], { ncol: 1, axes: 'collect' }), size)
+    const titles = metaOf(out).collectedAxes!.find(r => r.kind === 'titles' && r.letter === 'x')!
+    expect(titles).toMatchObject({ side: 'bottom', kept: { panel: 'panel-2' }, title: 'native' })
+    expect((out.layout[keyFromAxisId(titles.kept.output)] as Layout).title).toEqual({ text: 'mpg' })
+    expect((out.layout[keyFromAxisId(titles.members[0]!.output)] as Layout).title).toEqual({ text: '' })
+  })
+
+  it('a source-hidden member keeps its settings and breaks the run; a null keeper end is skipped', () => {
+    const middle = compose(wrap([p1, hiddenX(p1), p1], { ncol: 1, axes: 'collect', axisTitles: 'keep' }), size)
+    expect(axisRunsOf(middle).filter(r => r.letter === 'x')).toEqual([])
+    expect((middle.layout.xaxis2 as Layout).showticklabels).toBe(false)
+    expect((middle.layout.xaxis as Layout).showticklabels).toBeUndefined()
+    const end = compose(wrap([p1, p1, hiddenX(p1)], { ncol: 1, axes: 'collect', axisTitles: 'keep' }), size)
+    expect(axisRunsOf(end).filter(r => r.letter === 'x').map(r => [r.kept.panel, r.members.map(m => m.panel)])).toEqual([['panel-2', ['panel-1', 'panel-2']]])
+  })
+})

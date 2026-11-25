@@ -51,7 +51,7 @@ export type Node = PanelNode | SpacerNode | CompositionNode
 export type ComposeWarningCode =
   | 'dropped-panels' | 'figure-key-conflict' | 'nested-annotation-ignored'
   | 'missing-source' | 'stale-override' | 'link-skipped' | 'sizes-not-equal' | 'tags-follow-order' | 'titles-differ' | 'render-failed'
-  | 'guides-crowded' | 'legends-merged'
+  | 'guides-crowded' | 'legends-merged' | 'axes-kept'
 export interface ComposeWarning { code: ComposeWarningCode; message: string; panels?: string[] }
 export interface ComposeOptions {
   gap?: { x?: number; y?: number }
@@ -72,6 +72,26 @@ export type AnnotationOwner =
   | { kind: 'subtitle' } | { kind: 'caption' }
   | { kind: 'panel-note'; panel: string; note: string }
   | { kind: 'page-note'; note: string }
+  /** A title drawn once for a collected title run (`meta.compose.collectedAxes`, by the run's `id`). */
+  | { kind: 'axis-title'; run: string }
+/**
+ * A run of plots whose axes (or axis titles) one group collects (`LayoutSpec.axes`, `LayoutSpec.axisTitles`): `kept`
+ * draws it for every member. An axis run's members are tied with `matches`, so they zoom together; a title run's
+ * title is drawn once, by the kept axis (`native`) or as one annotation across the members (`annotation`).
+ */
+export interface CollectedAxisRun {
+  /** Stable within the result: `<group>|<kind>|<side>|<kept panel>`. */
+  id: string
+  kind: 'axes' | 'titles'
+  letter: 'x' | 'y'
+  side: 'bottom' | 'top' | 'left' | 'right'
+  /** The recipe composition's id, or `root`, `root.2`, … by child index for a group without one. */
+  group: string
+  kept: { panel: string; axis: string; output: string }
+  /** Every member, the kept one included: its panel, source axis id and output axis id. */
+  members: Array<{ panel: string; axis: string; output: string }>
+  title?: 'native' | 'annotation'
+}
 export interface PanelMeta {
   id: string
   /** The plotting area (the panel's axis domains). */
@@ -120,6 +140,8 @@ export interface ComposeMeta {
   activeLinkIds: string[]
   /** One entry per drawn legend, in id order (`legend`, `legend2`, …). */
   legends: LegendMeta[]
+  /** The collected axis and title runs, when any group sets `axes` or `axisTitles` (omitted otherwise). */
+  collectedAxes?: CollectedAxisRun[]
   /**
    * Each shared colour axis written (`coloraxis`, `coloraxis2`, …) and the panel and source axis it belongs to: the
    * one that stands when collected axes merge (guides plan, M4; review P2). A drag of its bar is stored there.

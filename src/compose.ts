@@ -1,5 +1,5 @@
 import { emitTies, type LinkInput } from './collect/ties'
-import { AxisAllocator } from './axes'
+import { AxisAllocator, keyFromAxisId } from './axes'
 import { ComposeError } from './errors'
 import { areaRects, FULL_RECT, resolveGap } from './geometry'
 import {
@@ -11,13 +11,18 @@ import { withDataCache } from './data'
 import { collectLegends, effectiveGuides, groupId, isCollectedGroup, namespaceLegendGroup } from './legend'
 import { mergeFigureSettings } from './merge'
 import { declaredAreas, placeChildren, trackSizes, type Placement } from './placement'
-import { remapPanel, type RemappedPanel } from './remap'
+import { discoverAxes, remapPanel, type RemappedPanel } from './remap'
 import { assignTags } from './tags'
 import { findNodeById, panelOccurrences, toNode, wrap } from './tree'
 import type {
-  AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, GuidePosition, GuidesMode, Layout, LegendMeta, Node,
+  AnnotationOwner, Area, CollectedAxisRun, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, GuidePosition, GuidesMode, Layout, LegendMeta, Node,
   PanelMeta, PanelNode, Rect, SlotMeta, Trace,
 } from './types'
+import type { AxisFacts } from './recipe/types'
+import { effectiveCollection } from './collect/options'
+import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
+import type { AxisInput } from './collect/proof'
+import type { RunCell } from './collect/runs'
 
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
@@ -79,6 +84,8 @@ export interface ComposeInternal {
    * link's members to its first and lists the ids in `meta.compose.activeLinkIds`.
    */
   links?: readonly LinkInput[]
+  /** Each panel's source axis facts at its current revision, by panel id and source axis id (axis collection). */
+  axisFacts?: ReadonlyMap<string, Readonly<Record<string, AxisFacts>>>
 }
 
 /**
@@ -392,6 +399,30 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     return area
   }
 
+  // Axis collection (axis-collection plan, Task 7): each collecting group's plan, by cell id, with the placed index
+  // of each panel cell; resolved to panel and output axis ids at assembly.
+  const groupPlans: { group: string; plan: GroupPlan; placedOf: Map<string, number> }[] = []
+  const groupKeys = new Map<CompositionNode, string>([[top, top.id ?? 'root']])
+  let collectionSet = false as boolean
+  const linkOf = new Map<string, string>()
+  for (const link of internal.links ?? []) for (const m of link.members) linkOf.set(`${m.panel}|${m.axis}`, link.id)
+  /** A panel's primary axes as the proofs see them: one per letter, only when it has a single axis of that letter. */
+  const axisInputsOf = (node: PanelNode): AxisInput[] => {
+    const ids = discoverAxes(node.figure)
+    return (['x', 'y'] as const).flatMap(letter => {
+      if (ids[letter].length !== 1) return []
+      const axis = ids[letter][0]!
+      const facts = node.id === undefined ? undefined : internal.axisFacts?.get(node.id)?.[axis]
+      const link = node.id === undefined ? undefined : linkOf.get(`${node.id}|${axis}`)
+      const visible = (index: number) => {
+        const v = finalVisible(node.id, index, node.figure.data[index]!)
+        return v === false ? false : v === 'legendonly' ? 'legendonly' as const : true as const
+      }
+      return [{ panel: node.id ?? '', figure: node.figure, axis, visible, ...(facts && { facts }), ...(link !== undefined && { link }) }]
+    })
+  }
+  const overlaps = (a: Area, b: Area) => a.t <= b.b && b.t <= a.b && a.l <= b.r && b.l <= a.r
+
   // Lay out the tree: each placed panel occurrence gets a cell, a guides mode and a collection scope.
   const placed: Placed[] = []
   const slots: PendingSlot[] = []
@@ -431,6 +462,25 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     const warning: ComposeWarning = { code: 'dropped-panels', message: `${placement.dropped} child(ren) had no design area and were dropped.`, panels: [] }
     if (placement.dropped > 0) warnings.push(warning)
     const addTarget = (at: number) => (parent === null ? {} : { addTarget: { into: parent, at } })
+
+    // Axis collection (Task 7): the group's direct, placed children. Nested groups and overlapping areas are
+    // barriers; spacers and vacancies draw no axes and are left out (spec §6.1).
+    if (node.layout.axes !== undefined || node.layout.axisTitles !== undefined) collectionSet = true
+    const settings = effectiveCollection(node.layout)
+    let collection: { plan: GroupPlan; placedOf: Map<string, number> } | undefined
+    if ((settings.axes !== 'keep' || settings.titles !== 'keep') && count > 0) {
+      const cells: RunCell[] = [], inputs = new Map<string, AxisInput[]>()
+      node.children.forEach((raw, i) => {
+        const area = placement.areas[i], child = toNode(raw)
+        if (area === undefined || child.kind === 'spacer') return
+        cells.push({ id: `c${i}`, area, kind: child.kind === 'panel' ? 'panel' : 'barrier' })
+        if (child.kind === 'panel') inputs.set(`c${i}`, axisInputsOf(child))
+      })
+      const cellsOut = cells.map(c => (cells.some(o => o !== c && overlaps(o.area, c.area)) ? { ...c, kind: 'barrier' as const } : c))
+      const plan = planGroup(cellsOut, inputs, settings, { toggleSafe: internal.visibility !== undefined, pooled: () => mode === 'collect' })
+      collection = { plan, placedOf: new Map() }
+      groupPlans.push({ group: groupKeys.get(node) ?? node.id ?? 'root', ...collection })
+    }
 
     // Track strips (guides plan, Task 5; aligned across nesting levels in Task 7). This group's own strips may take
     // at most 35% of it; the floor inherited from the parent was sized and capped there, so it is applied after
@@ -489,6 +539,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         const scopeCrowd = scope === undefined ? undefined : scopeCrowds.get(scope)
         if (scopeCrowd && mode === 'collect' && (barsOf(child).length > 0 || axisBarsOf(child).length > 0 || contributes(child))) scopeCrowd.placedIndexes.push(placed.length)
         slots.push({ kind: 'panel', id: null, parent, index: i, rect: cell, placed: placed.length })
+        collection?.placedOf.set(`c${i}`, placed.length)
         placed.push({ node: child, occurrence: occurrence++, rect, cell, frame, ...(legend && { legend }), mode, scope })
       } else if (child.kind === 'spacer') {
         slots.push({ kind: 'spacer', id: child.id ?? null, parent, index: i, rect: cell, ...addTarget(i) })
@@ -500,6 +551,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         const childScope = childMode !== 'collect' ? undefined : mode === 'collect' ? scope : ++scopes
         if (childScope !== undefined && mode !== 'collect') { scopeGroups.set(childScope, child.id ?? null); scopeStarts.set(childScope, child) }
         // A nested group fills its whole cell; its last strips line up with this track's strip.
+        groupKeys.set(child, child.id ?? `${groupKeys.get(node) ?? 'root'}.${i}`)
         walk(child, cell, childMode, childScope, { parent, index: i }, childMode === 'collect' && mode !== 'collect', { r: cell.x1 - rect.x1, b: rect.y0 - cell.y0 }, crowds)
       }
     })
@@ -860,11 +912,51 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       data[k] = host === '' ? { ...trace, colorbar: bar } : { ...trace, [host]: { ...container, colorbar: bar } }
     }
   })
-  // Recipe links validated before compose (axis collection, Task 6): their ties are written here, one reference per
-  // link, by the emitter collected runs will share.
+  // Axis collection (axis-collection plan, Task 7), per group: each run's members resolved to panel and output axis
+  // ids. An axis run whose members' drawn domains along its letter differ after remapping and strips is dropped
+  // (spec §6.1); the others hide their repeated labels and tick marks and are tied to the kept axis. A title run
+  // blanks every member's title but the kept one's.
+  const collected: CollectedAxisRun[] = []
+  const runTies: string[][] = []
+  const sameDomain = (a: unknown, b: unknown) => Array.isArray(a) && Array.isArray(b) && a.length === 2 && b.length === 2
+    && Math.abs((a[0] as number) - (b[0] as number)) <= 1e-9 && Math.abs((a[1] as number) - (b[1] as number)) <= 1e-9
+  const axisAt = (output: string) => (isObj(layout[keyFromAxisId(output)]) ? (layout[keyFromAxisId(output)] as Layout) : {})
+  for (const g of groupPlans) {
+    const resolve = (cell: string, axis: string) => {
+      const at = g.placedOf.get(cell)!
+      return { panel: ids[at] as string, axis, output: remapped[at]!.axisMap[axis]! }
+    }
+    const entry = (kind: 'axes' | 'titles', run: PlannedAxisRun | PlannedTitleRun) => {
+      const members = run.members.map(c => resolve(c, run.axes[c]!))
+      const kept = members[run.members.indexOf(run.kept)]!
+      return { id: `${g.group}|${kind}|${run.side}|${kept.panel}`, kind, letter: run.letter, side: run.side, group: g.group, kept, members }
+    }
+    for (const run of g.plan.axes) {
+      const e = entry('axes', run)
+      if (!e.members.every(m => sameDomain(axisAt(m.output).domain, axisAt(e.kept.output).domain))) continue
+      for (const m of e.members) if (m !== e.kept) layout[keyFromAxisId(m.output)] = { ...axisAt(m.output), showticklabels: false, ticks: '' }
+      runTies.push([e.kept.output, ...e.members.filter(m => m !== e.kept).map(m => m.output)])
+      collected.push(e)
+    }
+    for (const run of g.plan.titles) {
+      const e = entry('titles', run)
+      for (const m of e.members) {
+        if (m === e.kept) continue
+        const axis = axisAt(m.output), title = axis.title
+        layout[keyFromAxisId(m.output)] = { ...axis, title: isObj(title) ? { ...title, text: '' } : { text: '' } }
+      }
+      collected.push({ ...e, title: 'native' })
+    }
+    if (g.plan.kept.length > 0) {
+      const named = g.plan.kept.map(c => ids[g.placedOf.get(c)!] as string)
+      warnings.push({ code: 'axes-kept', message: `Axes of ${named.join(', ')} draw alike but their ranges are not provably equal; link their axes, or copy a range from a fixed one, to collect them.`, panels: named })
+    }
+  }
+  // Recipe links validated before compose (Task 6) and collected runs share one emitter: the links go first, so an
+  // explicit link keeps its reference (spec §6.3).
   const outputOf = (panel: string, axis: string) => remapped[ids.indexOf(panel)]?.axisMap[axis]
   const links = internal.links ?? []
-  emitTies(layout, links.map(link => link.members.map(m => outputOf(m.panel, m.axis)).filter((out): out is string => out !== undefined)))
+  emitTies(layout, [...links.map(link => link.members.map(m => outputOf(m.panel, m.axis)).filter((out): out is string => out !== undefined)), ...runTies])
   const meta: ComposeMeta = {
     version: '0.2',
     panels,
@@ -873,6 +965,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     slots: slots.map(({ placed: at, ...slot }) => (at === undefined ? slot : { ...slot, id: ids[at] as string })),
     activeLinkIds: links.map(link => link.id),
     legends,
+    ...(collectionSet && { collectedAxes: collected }),
   }
   const writtenAxes = [...colourAxesOut.keys()].filter(id => !mergedAxes.has(id)).map(id => ({ id, ...axisOwners.get(id)! }))
   if (writtenAxes.length > 0) meta.colorAxes = writtenAxes

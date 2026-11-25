@@ -143,7 +143,7 @@ export function composeRecipeDrawn(
     if (byIndex.size > 0) bars.set(panel.id, byIndex)
     if (byAxis.size > 0) axes.set(panel.id, byAxis)
   }
-  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars, axes }, links: links.active, ...(drawnMargins && { drawnMargins }), ...(measuredLegends && { measuredLegends }) })
+  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars, axes }, links: links.active, axisFacts: new Map([...resolved].map(([id, s]) => [id, s.axisFacts])), ...(drawnMargins && { drawnMargins }), ...(measuredLegends && { measuredLegends }) })
   warnings.push(...composed.warnings)
 
   const meta = (composed.layout.meta as { compose: ComposeMeta }).compose
