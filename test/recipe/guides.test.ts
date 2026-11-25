@@ -231,4 +231,18 @@ describe('floated and source colour bars side by side (K11)', () => {
     expect(allFinite(out.data)).toBe(true)
     expect(allFinite(out.layout)).toBe(true)
   })
+
+  it('gives an untitled horizontal bar dragged above the plot an empty title (Task 17)', () => {
+    // Measured on both bundles: such a bar pushes the top margin to 118 px untitled and 100 px with an empty title.
+    const s: Record<string, Figure> = { a: { data: [heat({ colorbar: { orientation: 'h' } }), heat({ colorbar: { orientation: 'h', title: { text: 'Level' } } })] } }
+    const r = setColourBarPosition(setColourBarPosition(createRecipe(['a']), 'p2', barKey(s, 'a', 0), at(0.5, 0.97, 'center', 'bottom')), 'p2', barKey(s, 'a', 1), at(0.5, 0.97, 'center', 'bottom'))
+    const out = composeRecipe(r, s, size)
+    const [untitled, titled] = [0, 1].map(k => out.data[k]!.colorbar as Layout)
+    expect(untitled!.y as number).toBeGreaterThanOrEqual(1)
+    expect(untitled!.title).toEqual({ text: '' })
+    expect((titled!.title as Layout).text).toBe('Level')
+    // Inside the plot area the bar pushes nothing, and keeps no title.
+    const inside = composeRecipe(setColourBarPosition(createRecipe(['a']), 'p2', barKey(s, 'a', 0), at(0.5, 0.5, 'center', 'bottom')), s, size)
+    expect((inside.data[0]!.colorbar as Layout).title).toBeUndefined()
+  })
 })

@@ -115,6 +115,30 @@ describe.each(['plotly2', 'plotly4'])('per-panel legends with %s', bundle => {
     expect(a!.x1 > b!.x0 && b!.x1 > a!.x0 && a!.y1 > b!.y0 && b!.y1 > a!.y0, 'the drawn legend boxes overlap').toBe(true)
   }))
 
+  // plotly.js 2.35.2 has no legend maxheight, so only 3.1 and later scroll a legend taller than its strip. Plotly
+  // already scrolls a vertical legend taller than the plot; a horizontal one may grow to half the figure, past the
+  // strip the 35% cap leaves it, unless capped.
+  it.runIf(bundle === 'plotly4')('scrolls an oversized horizontal legend within its strip (T2)', () => open(async page => {
+    const many = { data: Array.from({ length: 60 }, (_, k) => ({ type: 'scatter', x: [1, 2], y: [k, k + 1], name: `entry ${k}` })), layout: { legend: { orientation: 'h' } } }
+    const figure = draw(row(many as any, pB()))
+    expect(figure.warnings.map(w => w.code)).toContain('guides-crowded')
+    const m = await measure(page, figure)
+    const box = legendOf(m, 'entry 0').box, own = m.panels[0]!
+    expect(box.y0, 'below its plot').toBeGreaterThanOrEqual(own.plot.y1)
+    expect(box.y1, 'within its cell').toBeLessThanOrEqual(own.cell.y1 + 1)
+  }))
+
+  it('holds grouped legends at a custom gap (T6)', () => open(async page => {
+    const one = (name: string, group?: string) => ({ type: 'scatter', x: [1, 2], y: [1, 2], name, ...(group === undefined ? {} : { legendgroup: group }) })
+    const groups = { data: [one('a', 'g1'), one('b', 'g2'), one('c', 'g3')], layout: { legend: { tracegroupgap: 35 } } }
+    const m = await measure(page, draw(row(groups as any, pB())))
+    expect(Math.round(height(legendOf(m, 'a').box))).toBe(137)
+    const mixed = { data: [one('a', 'g1'), one('b', 'g1'), one('c', 'g2'), one('d'), one('e')] }
+    const estimate = legendSize(['a', 'b', 'c', 'd', 'e'], {}, 960, ['g1', 'g1', 'g2', null, null]).height
+    const n = await measure(page, draw(row(mixed as any, pB())))
+    expect(Math.abs(height(legendOf(n, 'a').box) - estimate)).toBeLessThanOrEqual(1)
+  }))
+
   it('merges identical legends when collected', () => open(async page => {
     const m = await measure(page, draw(wrap([pA(), pA()], { guides: 'collect' })))
     expect(m.legends.map(l => l.entries)).toEqual([['vs 0', 'vs 1']])

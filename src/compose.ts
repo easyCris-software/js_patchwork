@@ -803,14 +803,21 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   // A source legend's place keys are dropped, so only a dragged legend is in container coordinates. A colour bar is
   // converted only when compose floated it (K11): a source's own container-referenced bar stays as written.
   for (const legend of legends) layout[legend.id] = toPaper(layout[legend.id] as Layout)
+  // An untitled horizontal bar above the plot pushes the top margin as if it had a title (measured on both
+  // bundles: 118 px against 100 px with an empty one), so a floated one gets an empty title (Task 17).
+  const floated = (bar: Layout): Layout => {
+    const out = toPaper(bar), title = isObj(out.title) ? out.title : {}
+    const untitled = title.text === undefined || title.text === null || title.text === ''
+    return out.orientation === 'h' && untitled && (out.y as number) >= 1 && out.yanchor === 'bottom' ? { ...out, title: { ...title, text: '' } } : out
+  }
   for (const [id, axis] of Object.entries(layout)) {
-    if (/^coloraxis\d*$/.test(id) && isObj(axis) && isObj(axis.colorbar) && floatedBars.has(axis.colorbar)) layout[id] = { ...axis, colorbar: toPaper(axis.colorbar) }
+    if (/^coloraxis\d*$/.test(id) && isObj(axis) && isObj(axis.colorbar) && floatedBars.has(axis.colorbar)) layout[id] = { ...axis, colorbar: floated(axis.colorbar) }
   }
   data.forEach((trace, k) => {
     for (const host of ['', 'marker', 'line'] as const) {
       const container = host === '' ? trace : trace[host]
       if (!isObj(container) || !isObj(container.colorbar) || !floatedBars.has(container.colorbar)) continue
-      const bar = toPaper(container.colorbar)
+      const bar = floated(container.colorbar)
       data[k] = host === '' ? { ...trace, colorbar: bar } : { ...trace, [host]: { ...container, colorbar: bar } }
     }
   })

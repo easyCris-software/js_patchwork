@@ -1,7 +1,7 @@
 // Guides plan, Task 5: room for colour bars in the grid tracks, as patchwork sets it aside.
 import { describe, expect, it } from 'vitest'
 import { areaRects } from '../src/geometry'
-import { guideStrip } from '../src/guides'
+import { guideStrip, legendSize } from '../src/guides'
 import { column, compose, plot, row, wrap, type ComposeMeta, type Figure } from '../src/index'
 
 const barFigure = (title = 'mpg'): Figure => ({
@@ -81,5 +81,35 @@ describe('compose reserves bar room', () => {
     const floating: Figure = { data: [{ ...barFigure().data[0]!, marker: { color: [1, 2], showscale: true, colorbar: { x: 0.9, y: 0.5 } } }] }
     const m = meta(compose(row(plot(floating), plot(plain())), { width: 960, height: 640 }))
     expect(m.panels[0]!.cell).toEqual(m.panels[0]!.rect)
+  })
+})
+
+describe('v0.3 Task 17: horizontal bar titles, legend height caps', () => {
+  const plotPx = { width: 880, height: 550 }
+  it('gives a horizontal bar room for its title only on the top or bottom side (T3)', () => {
+    const strip = (title?: Record<string, unknown>) => guideStrip([{ orientation: 'h', ...(title === undefined ? {} : { title }) }], 'h', plotPx)
+    expect(strip({ text: 'Level' })).toBe(strip())
+    expect(strip({ text: 'Level', side: 'right' })).toBe(strip())
+    expect(strip({ text: 'Level', side: 'top' })).toBeCloseTo(strip() + 1.4 * 14, 9)
+    expect(strip({ text: 'Level', side: 'bottom', font: { size: 20 } })).toBeCloseTo(strip() + 1.4 * 20, 9)
+    expect(guideStrip([{ orientation: 'h', titleside: 'top', title: 'Level' }], 'h', plotPx)).toBeCloseTo(strip() + 1.4 * 14, 9)
+  })
+
+  it('caps each placed legend at its strip height (T2)', () => {
+    const two: Figure = { data: [1, 2].map(k => ({ type: 'scatter', x: [1, 2], y: [k, k + 1], name: `t${k}` })) }
+    const out = compose(row(plot(two), plot(plain())), { width: 960, height: 640 })
+    const p = meta(out).panels[0]!
+    expect((out.layout.legend as Record<string, unknown>).maxheight).toBeCloseTo((p.rect.y1 - p.rect.y0) * 550, 9)
+    const flat = compose([{ ...two, layout: { legend: { orientation: 'h' } } }], { width: 960, height: 640 })
+    const q = meta(flat).panels[0]!
+    // A horizontal legend's strip is below the plot's axis labels: it holds the legend and is no taller than the cell below the plot.
+    const cap = (flat.layout.legend as Record<string, unknown>).maxheight as number
+    expect(cap).toBeGreaterThanOrEqual(legendSize(['t1', 't2'], { orientation: 'h' }, 880).height)
+    expect(cap).toBeLessThanOrEqual((q.rect.y0 - q.cell.y0) * 550 + 1e-9)
+  })
+
+  it("counts grouped legend gaps by Plotly's rule (T6)", () => {
+    expect(legendSize(['a', 'b', 'c'], { tracegroupgap: 35 }, 1000, ['g1', 'g2', 'g3']).height).toBe(137)
+    expect(legendSize(['a', 'b', 'c'], { tracegroupgap: 35 }, 1000).height).toBe(67)
   })
 })

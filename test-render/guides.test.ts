@@ -136,6 +136,31 @@ describe.each(['plotly2', 'plotly4'])('bar room with %s', bundle => {
     // grows: what the warning announces. Legends that fit keep the margin (test-render/legends.test.ts).
   }))
 
+  it('fits a titled horizontal bar in its strip (T3)', () => open(async page => {
+    const titled: Figure = { data: [{ type: 'heatmap', z: [[0, 1], [2, 3]], colorbar: { orientation: 'h', title: { text: 'Level' } } }] }
+    const m = await measure(page, compose(row(plot(titled), plot(PLOTS.p1)), { width: 960, height: 640 }))
+    const own = m.panels[0]!
+    expect(m.bars).toHaveLength(1)
+    expect(m.bars[0]!.y0, 'below the plot').toBeGreaterThanOrEqual(own.plot.y1)
+    expect(m.bars[0]!.y1, 'inside its cell').toBeLessThanOrEqual(own.cell.y1 + m.slack[0]!)
+  }))
+
+  it('fits stacked bars in their strip (K9)', () => open(async page => {
+    const two: Figure = { data: [
+      { type: 'heatmap', z: [[0, 1], [2, 3]], colorbar: { title: { text: 'first' } } },
+      { type: 'contour', z: [[5, 6], [7, 9]], colorbar: { title: { text: 'second' }, lenmode: 'pixels', len: 150 } },
+    ] }
+    const m = await measure(page, compose(row(plot(two), plot(PLOTS.p1)), { width: 960, height: 640 }))
+    const own = m.panels[0]!
+    expect(m.bars).toHaveLength(2)
+    const [a, b] = [...m.bars].sort((p, q) => p.y0 - q.y0)
+    expect(a!.y1, 'the stacked bars do not overlap').toBeLessThanOrEqual(b!.y0 + 1)
+    for (const [k, bar] of m.bars.entries()) {
+      expect(bar.y0, 'inside the strip').toBeGreaterThanOrEqual(own.cell.y0 - m.slack[k]!)
+      expect(bar.y1, 'inside the strip').toBeLessThanOrEqual(own.cell.y1 + m.slack[k]!)
+    }
+  }))
+
   it("clears the neighbour tick labels when the neighbour's legend fits", () => open(async page => {
     // v0.3 Task 13 (K15–17): the same layout as above with a legend that fits its strip, so nothing is narrowed.
     const fitting: Figure = { ...P1_LEGEND, data: P1_LEGEND.data.map((t, k) => ({ ...t, name: `entry ${k + 1}` })) }

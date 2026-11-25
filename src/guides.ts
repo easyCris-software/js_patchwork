@@ -439,24 +439,26 @@ export function placeLegend(
   size: { width: number; height: number }, frame: GuideFrame, plot: { width: number; height: number }, horizontal: boolean, barsBelow: boolean,
 ): { legend: Obj; bars: GuideFrame; crowded: boolean } {
   const { panel, right, bottom } = frame
-  const refs = { xref: 'paper', yref: 'paper' }
   const gx = LEGEND_GAP / plot.width, gy = LEGEND_GAP / plot.height, h = size.height / plot.height
+  // Each legend is capped at its strip's height (T2): plotly.js 3.1 and later scroll a taller one instead of moving
+  // the margins; 2.35.2 has no `maxheight` and ignores it.
+  const refs = (strip: number) => ({ xref: 'paper', yref: 'paper', maxheight: Math.max(2, strip * plot.height) })
   if (horizontal) {
     const top = bottom.y1 - gy
     return {
-      legend: { ...refs, x: (panel.x0 + panel.x1) / 2, xanchor: 'center', y: top, yanchor: 'top' },
+      legend: { ...refs(top - bottom.y0), x: (panel.x0 + panel.x1) / 2, xanchor: 'center', y: top, yanchor: 'top' },
       bars: { ...frame, bottom: { ...bottom, y1: top - h - gy } },
       crowded: false,
     }
   }
   const x = right.x0 + gx, span = panel.y1 - panel.y0
   if (!barsBelow) {
-    if (h <= span) return { legend: { ...refs, x, xanchor: 'left', y: (panel.y0 + panel.y1) / 2, yanchor: 'middle' }, bars: frame, crowded: false }
-    return { legend: { ...refs, x, xanchor: 'left', y: panel.y1, yanchor: 'top' }, bars: frame, crowded: true }
+    if (h <= span) return { legend: { ...refs(span), x, xanchor: 'left', y: (panel.y0 + panel.y1) / 2, yanchor: 'middle' }, bars: frame, crowded: false }
+    return { legend: { ...refs(span), x, xanchor: 'left', y: panel.y1, yanchor: 'top' }, bars: frame, crowded: true }
   }
   const below = right.y1 - h - gy, least = right.y0 + 0.25 * span
   return {
-    legend: { ...refs, x, xanchor: 'left', y: panel.y1, yanchor: 'top' },
+    legend: { ...refs(span), x, xanchor: 'left', y: panel.y1, yanchor: 'top' },
     bars: { ...frame, right: { ...right, y1: Math.max(below, least) } },
     crowded: below < least,
   }
@@ -641,7 +643,10 @@ export function guideStrip(bars: readonly Obj[], orientation: 'v' | 'h', plot: {
     const text = titleOf(bar).text
     const thickness = finite(bar.thickness, 30) * (bar.thicknessmode === 'fraction' ? (orientation === 'v' ? plot.width : plot.height) : 1)
     if (orientation === 'h') {
-      return Math.max(widest, thickness + 2 * finite(bar.ypad, 10) + 1.5 * tick + (typeof text === 'string' && text !== '' ? 1.4 * titleSize : 0))
+      // A horizontal bar's title takes height only above or below it; Plotly's default side, 'right', takes length (T3).
+      const side = titleOf(bar).side
+      const titled = typeof text === 'string' && text !== '' && (side === 'top' || side === 'bottom')
+      return Math.max(widest, thickness + 2 * finite(bar.ypad, 10) + 1.5 * tick + (titled ? 1.4 * titleSize : 0))
     }
     const longestTick = Array.isArray(bar.ticktext) ? Math.max(0, ...bar.ticktext.map(t => String(t).length)) : 0
     const labels = Math.max(0.6 * tick * 4, 0.6 * titleSize * (typeof text === 'string' ? text.length : 0), 0.6 * tick * longestTick)
