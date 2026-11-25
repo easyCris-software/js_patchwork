@@ -59,6 +59,17 @@ export function axisSources() {
   }
 }
 
+/** A heatmap whose long y-axis labels make Plotly widen the left margin (automargin), with its colour bar (review P2). */
+export function marginSources() {
+  const labels = ['A rather long category label, number one', 'A rather long category label, number two', 'A rather long category label, number three']
+  return {
+    m: {
+      data: [{ type: 'heatmap', y: labels, z: [[1, 2, 3], [3, 1, 2], [2, 3, 1]], colorbar: { title: { text: 'Level' }, len: 0.5 } }],
+      layout: { yaxis: { automargin: true } },
+    },
+  }
+}
+
 /** Two pies sharing the label Control, and a scatter panel with a shape and a trace in one legend group. */
 export function pieSources() {
   const pie = () => ({ data: [{ type: 'pie', labels: ['Control', 'Dose'], values: [1, 2] }] })

@@ -3,7 +3,7 @@
 // (Task 13 ruling: container coordinates would keep a guide put, but Plotly's auto-margin pushes the plotting area
 // clear of a container-referenced guide, so one dropped over the plot would squeeze it.)
 import { describe, expect, it } from 'vitest'
-import { composeRecipe } from '../../src/recipe/compose-recipe'
+import { composeRecipe, composeRecipeDrawn } from '../../src/recipe/compose-recipe'
 import { createRecipe } from '../../src/recipe/create'
 import { setColourBarPosition, setLegendPosition, setTraceVisibility } from '../../src/recipe/edits'
 import { parseRecipe } from '../../src/recipe/parse'
@@ -191,5 +191,17 @@ describe('M4 gate', () => {
     const hidden = composeRecipe(setTraceVisibility(r, 'p2', barKey(s, 'v'), 'legendonly'), s, size)
     expect(hidden.data.map(t => [t.coloraxis, t.visible])).toEqual([['coloraxis', 'legendonly'], ['coloraxis', undefined]])
     expect(hidden.layout.coloraxis2).toBeUndefined()
+  })
+})
+
+describe('review P2: margins Plotly drew', () => {
+  it('places a dragged guide with the margins Plotly drew, when the editor passes them', () => {
+    const s = sources(), r = setColourBarPosition(createRecipe(['b']), 'p2', barKey(s, 'b'), at(0.5, 0.5, 'left', 'middle'))
+    // Automargin widened the left margin to 329 px of a 960 px figure.
+    const drawn = { t: 40, r: 20, b: 50, l: 329 }
+    const bar = composeRecipeDrawn(r, s, size, drawn).data[0]!.colorbar as Layout
+    expect(bar.x).toBeCloseTo((0.5 * 960 - 329) / (960 - 329 - 20), 12)
+    expect(bar.y).toBeCloseTo((0.5 * 640 - 50) / (640 - 40 - 50), 12)
+    expect(composeRecipe(r, s, size).data[0]!.colorbar).toMatchObject(paper(0.5, 0.5))
   })
 })

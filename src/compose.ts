@@ -63,6 +63,11 @@ export interface ComposeInternal {
     /** Shared colour-axis bars by panel id and source axis id (guides plan, M4). */
     axes?: ReadonlyMap<string, ReadonlyMap<string, { at: GuidePosition; key: string }>>
   }
+  /**
+   * The margins, in px, Plotly drew this figure with last (the editor's previous render): a dragged guide's page
+   * position is converted with them, since Plotly's automargin can widen the composed margins (review P2).
+   */
+  drawnMargins?: { t: number; r: number; b: number; l: number }
 }
 
 export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal = {}): ComposeResult {
@@ -756,10 +761,12 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   // a guide Plotly draws in container coordinates stays put, but Plotly's auto-margin then pushes the plotting area
   // clear of it, so a guide dropped over the plot would squeeze the plot (measured on both bundles).
   const pageWidth = options.width ?? 700, pageHeight = options.height ?? 450
+  // The margins Plotly drew last, when the editor knows them; otherwise the composed ones (review P2).
+  const at = internal.drawnMargins ?? margin
   const toPaper = (place: Layout): Layout => (place.xref !== 'container' ? place : {
     ...place, xref: 'paper', yref: 'paper',
-    x: ((place.x as number) * pageWidth - margin.l) / Math.max(1, pageWidth - margin.l - margin.r),
-    y: ((place.y as number) * pageHeight - margin.b) / Math.max(1, pageHeight - margin.t - margin.b),
+    x: ((place.x as number) * pageWidth - at.l) / Math.max(1, pageWidth - at.l - at.r),
+    y: ((place.y as number) * pageHeight - at.b) / Math.max(1, pageHeight - at.t - at.b),
   })
   for (const legend of legends) layout[legend.id] = toPaper(layout[legend.id] as Layout)
   for (const [id, axis] of Object.entries(layout)) {

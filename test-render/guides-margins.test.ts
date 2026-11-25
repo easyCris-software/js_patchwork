@@ -1,0 +1,51 @@
+// Review P2: a guide dropped inside the figure stays where it was dropped when Plotly's automargin widens the
+// margins (long y-axis labels: 60 → hundreds of px), through the drop, a resize and a reopen. Both bundles.
+import { describe, expect, it } from 'vitest'
+import { dragGuide } from './checks/helpers'
+import { afterRender, useBrowser, withEditor } from './serve'
+
+useBrowser()
+
+type Page = import('playwright-core').Page
+const bar = '.jsp-plot .infolayer g.colorbar .cbfills'
+const box = async (page: Page) => (await page.locator(bar).first().boundingBox())!
+/** Waits until no render has started for 400 ms: a corrective render may follow the one an action causes. */
+async function settle(page: Page) {
+  for (let last = -1; ;) {
+    const now = await page.evaluate(() => window.__renderCount)
+    if (now === last) return
+    last = now
+    await page.waitForTimeout(400)
+  }
+}
+const figureBox = (page: Page) => page.evaluate(() => { const r = document.querySelector('.jsp-plot .main-svg')!.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })
+
+describe.each(['plotly2', 'plotly4'])('a dragged guide with automatic margins on %s', bundle => {
+  it('stays where it was dropped through the drop, a resize and a reopen', () => withEditor(bundle, async page => {
+    const left = await page.evaluate(() => (document.querySelector('.jsp-plot') as any)._fullLayout._size.l)
+    expect(left, 'automargin widened the left margin').toBeGreaterThan(150)
+    // Drop the bar's centre at the figure's centre.
+    const before = await box(page), fig = await figureBox(page)
+    const dx = fig.x + fig.width / 2 - (before.x + before.width / 2), dy = fig.y + fig.height / 2 - (before.y + before.height / 2)
+    await dragGuide(page, bar, 'centre', dx, dy)
+    await settle(page)
+    const dropped = await box(page)
+    expect(Math.abs(dropped.x - (before.x + dx)), 'dropped x').toBeLessThanOrEqual(6)
+    expect(Math.abs(dropped.y - (before.y + dy)), 'dropped y').toBeLessThanOrEqual(6)
+    // A resize keeps it at the same fraction of the figure.
+    const fraction = (b: { x: number; width: number }, f: { x: number; width: number }) => (b.x + b.width / 2 - f.x) / f.width
+    const at = fraction(dropped, fig)
+    await afterRender(page, () => page.evaluate(() => { document.getElementById('editor')!.style.width = '800px' }))
+    await settle(page)
+    expect(Math.abs(fraction(await box(page), await figureBox(page)) - at) * (await figureBox(page)).width, 'after a resize').toBeLessThanOrEqual(6)
+    await afterRender(page, () => page.evaluate(() => { document.getElementById('editor')!.style.width = '' }))
+    await settle(page)
+    // Reopened, it is drawn where it was dropped.
+    const saved = await page.evaluate(() => JSON.stringify(__editor.recipe))
+    await afterRender(page, () => page.evaluate(json => __editor.setRecipe(JSON.parse(json)), saved))
+    await settle(page)
+    const reopened = await box(page)
+    expect(Math.abs(reopened.x - dropped.x), 'reopened x').toBeLessThanOrEqual(6)
+    expect(Math.abs(reopened.y - dropped.y), 'reopened y').toBeLessThanOrEqual(6)
+  }, { recipe: 'margins' }))
+})

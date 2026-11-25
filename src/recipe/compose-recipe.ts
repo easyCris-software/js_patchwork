@@ -37,6 +37,15 @@ function noteAnnotation(note: Note, x: number, y: number): Layout {
  * applies visibility overrides and notes. Neither input is mutated.
  */
 export function composeRecipe(recipe: Recipe, sources: SourceMap, options: ComposeOptions = {}): ComposeResult {
+  return composeRecipeDrawn(recipe, sources, options)
+}
+
+/**
+ * `composeRecipe`, placing dragged guides with the margins Plotly drew last (the editor's previous render), so a
+ * guide stays where it was dropped when Plotly's automargin widened the composed margins (review P2). Internal to
+ * the editor; not exported from the package.
+ */
+export function composeRecipeDrawn(recipe: Recipe, sources: SourceMap, options: ComposeOptions = {}, drawnMargins?: { t: number; r: number; b: number; l: number }): ComposeResult {
   parseRecipe(recipe)
   const warnings: ComposeWarning[] = []
   const resolved = new Map<string, ResolvedSource>()
@@ -104,7 +113,7 @@ export function composeRecipe(recipe: Recipe, sources: SourceMap, options: Compo
     if (byIndex.size > 0) bars.set(panel.id, byIndex)
     if (byAxis.size > 0) axes.set(panel.id, byAxis)
   }
-  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars, axes } })
+  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars, axes }, ...(drawnMargins && { drawnMargins }) })
   warnings.push(...composed.warnings)
 
   const meta = (composed.layout.meta as { compose: ComposeMeta }).compose

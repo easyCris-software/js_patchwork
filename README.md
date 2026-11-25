@@ -163,7 +163,7 @@ editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
 
 **Save, reopen and export**
 - Save `JSON.stringify(editor.recipe)`. Reopen with `createEditor(element, { recipe: parseRecipe(JSON.parse(saved)), sources, plotly })` in an element of the same size to get the same figure.
-- `editor.figure` is exactly what `composeRecipe(recipe, sources, { ...composeOptions, width, height })` returns at the element's size, so a server can rebuild the same figure in Node.
+- `editor.figure` is exactly what `composeRecipe(recipe, sources, { ...composeOptions, width, height })` returns at the element's size, so a server can rebuild the same figure in Node. One exception: a dragged legend or colour bar is placed with the margins Plotly drew, which automargin (long axis labels) can make wider than the composed ones. A server composing the same recipe uses the composed margins, so such a guide can sit off its dropped place by the margin Plotly added.
 - `await editor.exportImage({ format: 'svg' | 'png' | 'jpeg' | 'webp', scale? })` waits for the current figure and size to render. It rejects with `EditorError` code `render-failed` if the current drawing failed or `empty-figure` if it has no panels. The image excludes editor chrome, placeholders and transient point selections.
 - `setSources(sources)` refreshes data without an undo step; `setRecipe(recipe)` opens another document; `destroy()` removes everything and purges the plot.
 

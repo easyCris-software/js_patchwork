@@ -1,5 +1,5 @@
 import { keyFromAxisId } from '../axes'
-import { composeRecipe } from '../recipe/compose-recipe'
+import { composeRecipeDrawn } from '../recipe/compose-recipe'
 import { parseRecipe } from '../recipe/parse'
 import { resolveSource } from '../recipe/sources'
 import { addNote } from '../recipe/edits'
@@ -150,12 +150,42 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   }
   // The canonical figure belongs to the current recipe, even while Plotly draws the previous one.
   let cached: { recipe: Recipe; sources: SourceMap; sizeKey: string; figure: ComposeResult } | undefined
+  // The margins Plotly drew last. A dragged guide is placed with them, since automargin can widen the composed
+  // margins; after a render whose margins differ from the ones its guides were placed with, one more render
+  // corrects them (review P2). Without dragged guides nothing changes.
+  let drawnMargins: { t: number; r: number; b: number; l: number } | undefined
+  const hasDraggedGuides = (r: Recipe) => {
+    const visit = (n: Recipe['root'] | Recipe['root']['children'][number]): boolean =>
+      n.kind !== 'spacer' && (n.legend !== undefined || (n.kind === 'panel' ? n.colorbars !== undefined : n.children.some(visit)))
+    return visit(r.root)
+  }
+  type Margins = { t: number; r: number; b: number; l: number }
+  /** The margins each composed figure placed its dragged guides with. */
+  const placedWith = new WeakMap<ComposeResult, Margins>()
   const projection = () => {
-    const recipe = history.current, dimensions = size(), sizeKey = JSON.stringify(dimensions)
+    const recipe = history.current, dimensions = size(), hint = hasDraggedGuides(recipe) ? drawnMargins : undefined
+    const sizeKey = JSON.stringify([dimensions, hint ?? null])
     if (!cached || cached.recipe !== recipe || cached.sources !== sources || cached.sizeKey !== sizeKey) {
-      cached = { recipe, sources, sizeKey, figure: composeRecipe(recipe, sources, { ...options.composeOptions, ...dimensions }) }
+      const figure = composeRecipeDrawn(recipe, sources, { ...options.composeOptions, ...dimensions }, hint)
+      placedWith.set(figure, hint ?? (figure.layout.margin as Margins))
+      cached = { recipe, sources, sizeKey, figure }
     }
     return cached
+  }
+  /** After a render: remember its margins, and redraw once (per recipe and size) when its dragged guides were placed with others. */
+  let corrected: { recipe: Recipe; size: string } | undefined
+  const followMargins = (view: View) => {
+    const bounds = pageBounds(plotDiv)
+    if (bounds === undefined) return
+    const margins: Margins = { l: bounds.l, t: bounds.t, r: bounds.width - bounds.l - bounds.w, b: bounds.height - bounds.t - bounds.h }
+    drawnMargins = margins
+    const used = placedWith.get(view.figure)
+    if (!hasDraggedGuides(view.recipe) || used === undefined) return
+    if (!(['t', 'r', 'b', 'l'] as const).some(k => Math.abs(margins[k] - used[k]) > 0.5)) return
+    const sizeNow = JSON.stringify(size())
+    if (corrected?.recipe === view.recipe && corrected.size === sizeNow) return
+    corrected = { recipe: view.recipe, size: sizeNow }
+    render()
   }
 
   // ---- Plotly events, bound to the view that emitted them.
@@ -225,6 +255,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       drawnBounds = { generation: view.generation, bounds: pageBounds(plotDiv) }
       install(view)
       refreshOverlay()
+      followMargins(view)
       const current = new Set(view.figure.warnings.map(w => JSON.stringify(w)))
       for (const w of view.figure.warnings) if (!announced.has(JSON.stringify(w))) emit('warning', w)
       announced = current
