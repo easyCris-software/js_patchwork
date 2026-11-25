@@ -85,7 +85,7 @@ export async function feature(
   bundle: 'plotly2' | 'plotly4',
   page: 'compose' | 'editor',
   run: (page: Page) => Promise<void>,
-  opts: { recipe?: 'default' | 'collected' | 'pies' | 'ranged'; delay?: boolean } = {},
+  opts: { recipe?: 'default' | 'collected' | 'pies' | 'ranged' | 'bars'; delay?: boolean } = {},
 ): Promise<void> {
   if (!FEATURES.some(f => f.id === id)) throw new Error(`"${id}" is not a registered feature`)
   if (!state.browser) throw new Error('call useHarness() in this file first')

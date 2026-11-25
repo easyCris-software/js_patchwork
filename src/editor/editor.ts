@@ -11,7 +11,7 @@ import { commands, type CommandContext, type CommandOutcome } from './commands'
 import { History } from './history'
 import { createOverlay } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
-import { liveAnnotationSize, liveAxisFacts, plotArea } from './plotly-facts'
+import { liveAnnotationSize, liveAxisFacts, pageBounds, plotArea } from './plotly-facts'
 import { exportCopy, renderCopy } from './render-copy'
 import { Renderer, type View } from './renderer'
 import { EditorError, type CommandResult, type Editor, type EditorEvents, type EditorOptions } from './types'
@@ -135,6 +135,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       annotationPosition: true,
       annotationText: true,
       axisTitleText: options.axisTitlePlaceholders ?? true,
+      colorbarPosition: true,
+      legendPosition: true,
       titleText: true,
     },
     doubleClick: 'autosize',
@@ -166,6 +168,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       recipe: view.recipe, figure: view.figure, sources: view.sources,
       facts: (out: string) => liveAxisFacts(plotDiv, keyFromAxisId(out)),
       annotationSize: (index: number) => liveAnnotationSize(plotDiv, index),
+      pageBounds: () => (drawnBounds?.generation === view.generation ? drawnBounds.bounds : undefined),
     }
     let mapped
     try { mapped = mapEvent(event, ctx) } catch { render(); return }
@@ -198,6 +201,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
 
   // ---- Rendering: one serialized queue; the latest state wins.
   let emittedGeneration = 0
+  let drawnBounds: { generation: number; bounds: ReturnType<typeof pageBounds> } | undefined
   let requested = 0
   let announced = new Set<string>() // compose warnings already emitted for this document
   let renderedSize = ''
@@ -217,6 +221,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     }).then(view => {
       if (disposed || view.generation === emittedGeneration) return
       emittedGeneration = view.generation
+      // The plotting area this view was drawn with: a guide drag is measured against it (guides plan, M3).
+      drawnBounds = { generation: view.generation, bounds: pageBounds(plotDiv) }
       install(view)
       refreshOverlay()
       const current = new Set(view.figure.warnings.map(w => JSON.stringify(w)))

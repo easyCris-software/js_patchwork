@@ -163,15 +163,15 @@ Then the legacy keys are removed. Only colour-bar hosts are touched.
 - **Legend:**
   - `RecipePanel.legend` or, for a collect scope's legend, `RecipeComposition.legend`: `{ x: number; y: number; xanchor: 'left' | 'center' | 'right'; yanchor: 'top' | 'middle' | 'bottom' }`, with `x` and `y` in page fractions;
   - the anchors are the ones the legend had when it was dragged, read from the live layout, because Plotly reports a drag against the current anchors. Compose writes `middle` or `top`, and Plotly's default is `auto`, so a legend redrawn without its anchors would jump by up to its height (M2 plan review, I5);
-  - applied to that legend's `x`, `y`, `xanchor` and `yanchor`, with `xref` and `yref` `'container'` (Task 12 ruling: Plotly draws a container-referenced guide at that page position on both bundles, whatever auto-margin does to the plot area);
+  - applied to that legend's `x`, `y`, `xanchor` and `yanchor`, converted to paper coordinates with compose's final margins and size (Task 13 ruling: container coordinates keep a guide put, but Plotly's auto-margin then pushes the plotting area clear of it, so a guide dropped over the plot would squeeze it; measured on both bundles);
   - a dragged legend floats and gives up its strip room.
 - **Colour bar:**
   - `RecipePanel.colorbars?: Record<string, { x: number; y: number; xanchor: string; yanchor: string }>`, keyed by the trace owner key, with the anchors the bar had when dragged (compose anchors a horizontal bar at `yanchor: 'top'`);
-  - applied as `x`, `y`, the anchors, `xref: 'container'` and `yref: 'container'` (Task 12 ruling, as for legends);
+  - applied as `x`, `y`, the anchors, `xref: 'paper'` and `yref: 'paper'`, converted as for legends;
   - a dragged bar floats: its strip is not reserved, and its `len` stays the automatic one: its fraction of its plot's (or collect scope's) span, as if it stood alone in its strip.
 - **Floating bars are an internal parameter of `composeTree`, not a public `ComposeOptions` field.** The public surface is the recipe setters and the editor's `resetGuides()`.
 - **Bounds.**
-  - In the editor, a drop is clamped so its anchor point stays inside the figure's container, using the live plot area.
+  - In the editor, a drop is clamped so its anchor point stays inside the figure's container. It is converted with the plotting area of the render that emitted the event: by the time Plotly emits it, Plotly has redrawn the guide and may have moved the plotting area (Task 13, measured).
   - `composeRecipe` also clamps a stored position to the container bounds it can compute from its own size and margins. A hand-edited `1e9` therefore can't put a guide off the page.
 - **Reset.** `resetGuides()` (history cause `reset-guides`) removes every stored legend and colour-bar position in one history step.
 - **Staleness.** A stored bar whose trace no longer resolves, or no longer draws a bar, is skipped with `stale-override`.

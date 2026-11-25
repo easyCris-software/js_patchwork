@@ -31,7 +31,7 @@
   <script type="module">
     import * as api from '../../dist/index.js'
     import { createEditor } from '../../dist/editor.js'
-    import { collectedSources, pieSources, rangedSources, sources } from './sources.js'
+    import { barSources, collectedSources, pieSources, rangedSources, sources } from './sources.js'
 
     const params = new URLSearchParams(location.search)
     const deepFreeze = value => {
@@ -46,6 +46,9 @@
       collected: [() => api.createRecipe(['k', 'm'], { guides: 'collect' }), collectedSources],
       pies: [() => api.createRecipe(['p', 'q', 'g']), pieSources],
       ranged: [() => api.createRecipe(['r']), rangedSources],
+      // Margins that differ top and bottom catch an inverted y in a drag; a wide right margin keeps auto-margin from
+      // resizing the plot area during a drag (guides plan, M3).
+      bars: [() => ({ ...api.createRecipe(['l', 'h']), options: { margin: { t: 90, b: 30, r: 200 } } }), barSources],
     }
 
     try {

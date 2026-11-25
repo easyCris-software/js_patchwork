@@ -34,6 +34,20 @@ export function collectedSources() {
   return { k: bar(), m: bar() }
 }
 
+/** A plot with its own legend (Low, High) beside a heatmap with its colour bar (Level), for guide drags. */
+export function barSources() {
+  return {
+    l: {
+      data: [
+        { type: 'scatter', mode: 'markers', name: 'Low', x: [1, 2, 3], y: [1, 2, 1], marker: { color: '#1f77b4' } },
+        { type: 'scatter', mode: 'markers', name: 'High', x: [1, 2, 3], y: [3, 2, 3], marker: { color: '#d62728' } },
+      ],
+    },
+    // A bar shorter than its plot, so a drag can move it down without leaving the figure (auto-margin would then move the plot).
+    h: { data: [{ type: 'heatmap', z: [[1, 2, 3], [3, 1, 2], [2, 3, 1]], showlegend: false, colorbar: { title: { text: 'Level' }, len: 0.6 } }] },
+  }
+}
+
 /** Two pies sharing the label Control, and a scatter panel with a shape and a trace in one legend group. */
 export function pieSources() {
   const pie = () => ({ data: [{ type: 'pie', labels: ['Control', 'Dose'], values: [1, 2] }] })

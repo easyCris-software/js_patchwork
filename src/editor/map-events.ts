@@ -1,13 +1,13 @@
 import { axisIdFromKey, layoutKeyFor } from '../axes'
 import { idNumber } from '../recipe/ids'
 import {
-  removeNote, setAxisRange, setAxisTitle, setFigureText, setPanelTitle, setShapeVisibility, setSliceVisibility, setSourceAnnotation,
-  setTraceVisibility, updateNote,
+  removeNote, setAxisRange, setAxisTitle, setColourBarPosition, setFigureText, setLegendPosition, setPanelTitle, setShapeVisibility,
+  setSliceVisibility, setSourceAnnotation, setTraceVisibility, updateNote,
 } from '../recipe/edits'
 import { isAutoAnchor } from '../remap'
 import { ownerKey, resolveSource, type ResolvedSource } from '../recipe/sources'
 import { allPanels, findNode } from '../recipe/tree'
-import type { AnnotationPatch, AxisFacts, Recipe, SourceMap } from '../recipe/types'
+import type { AnnotationPatch, AxisFacts, GuidePosition, Recipe, SourceMap } from '../recipe/types'
 import type { ComposeMeta, ComposeResult, ComposeWarning, Layout, PanelMeta } from '../types'
 
 export type PlotlyEvent =
@@ -24,7 +24,12 @@ export interface MapContext {
   facts(outputAxis: string): AxisFacts | undefined
   /** The drawn size of composed annotation `index`, as fractions of the plotting area; measured by the editor. */
   annotationSize?(index: number): { width: number; height: number } | undefined
+  /** The plotting area and figure size in px of the render that emitted the event; a guide drag converts through it (guides plan, M3). */
+  pageBounds?(): PageBounds | undefined
 }
+
+/** A drawn figure's plotting area (`l`, `t`, `w`, `h`) inside its full size (`width`, `height`), in px. */
+export interface PageBounds { l: number; t: number; w: number; h: number; width: number; height: number }
 
 export interface MappedEvent {
   apply: ((r: Recipe) => Recipe) | null
@@ -41,6 +46,10 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const ANNOTATION = /^annotations\[(\d+)\]\.(text|x|y|ax|ay)$/
 const SHAPE = /^shapes\[(\d+)\]\.visible$/
 const AXIS = /^([xy]axis\d*)\.(range(?:\[([01])\])?|autorange|title\.text|title)$/
+const LEGEND = /^(legend\d*)\.(x|y)$/
+const BAR = /^(?:(marker|line)\.)?colorbar\.(x|y)$/
+const X_ANCHORS = ['left', 'center', 'right'], Y_ANCHORS = ['top', 'middle', 'bottom']
+const finiteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 /**
  * Where to store a dropped auto-anchored paper annotation, in cell-local units: its centre when that lies in
@@ -257,6 +266,67 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     note('legend')
     const key = ownerKey('shape', items, index, source.revision)
     ops.push(r => setShapeVisibility(r, placed.id, key, value))
+  }
+
+  // ---- Guide drags (guides plan, M3): a dragged legend or colour bar becomes a stored page position. Plotly reports
+  // the dropped position in paper fractions of the plotting area the drag was measured against (measured on both
+  // bundles), which is the area of the render that emitted the event: by the time the event fires, Plotly has
+  // redrawn the guide and may have moved the plotting area. Compose writes guides in paper coordinates.
+  const legendDrops = new Map<string, Obj>()
+  for (const [key, value] of Object.entries(layoutChanges)) {
+    const m = LEGEND.exec(key)
+    if (m) legendDrops.set(m[1]!, { ...(legendDrops.get(m[1]!) ?? {}), [m[2]!]: value })
+  }
+  const barDrops = new Map<string, Obj>() // host ('' | 'marker' | 'line') → reported x, y
+  for (const [key, value] of Object.entries(restyle?.[0] ?? {})) {
+    const m = BAR.exec(key)
+    if (m) barDrops.set(m[1] ?? '', { ...(barDrops.get(m[1] ?? '') ?? {}), [m[2]!]: value })
+  }
+  const bounds = legendDrops.size > 0 || barDrops.size > 0 ? ctx.pageBounds?.() : undefined
+  const clamp = (v: number) => Math.min(1, Math.max(0, v))
+  /** A paper fraction of the live plotting area as a page fraction (y up). */
+  const toPage = (letter: 'x' | 'y', paper: number, b: PageBounds) =>
+    letter === 'x' ? (b.l + paper * b.w) / b.width : 1 - (b.t + (1 - paper) * b.h) / b.height
+  /** Where a drawn guide is now, as a page fraction (compose writes guides in paper coordinates). */
+  const shownPage = (letter: 'x' | 'y', shown: Obj, b: PageBounds) => toPage(letter, finiteNumber(shown[letter]) ? shown[letter] : 0.5, b)
+  for (const [id, drop] of legendDrops) {
+    revert = true
+    const owner = meta.legends.find(l => l.id === id)?.owner
+    const ownerId = owner === undefined ? undefined : owner.kind === 'panel' ? owner.panel : owner.composition ?? undefined
+    if (bounds === undefined || ownerId === undefined) continue
+    const shown = isObj(ctx.figure.layout[id]) ? (ctx.figure.layout[id] as Obj) : {}
+    const page = (letter: 'x' | 'y') => clamp(finiteNumber(drop[letter]) ? toPage(letter, drop[letter], bounds) : shownPage(letter, shown, bounds))
+    const at: GuidePosition = {
+      x: page('x'), y: page('y'),
+      xanchor: X_ANCHORS.includes(shown.xanchor as string) ? shown.xanchor as GuidePosition['xanchor'] : 'left',
+      yanchor: Y_ANCHORS.includes(shown.yanchor as string) ? shown.yanchor as GuidePosition['yanchor'] : 'top',
+    }
+    note('move-legend')
+    ops.push(r => setLegendPosition(r, ownerId, at))
+  }
+  if (barDrops.size > 0) {
+    revert = true
+    const indices = restyle?.[1] ?? ctx.figure.data.map((_, i) => i)
+    for (const [host, drop] of barDrops) {
+      indices.forEach((traceIndex, k) => {
+        const owner = meta.traces[traceIndex], source = owner && sourceOf(owner.panel), trace = ctx.figure.data[traceIndex]
+        if (bounds === undefined || !owner || !source || !trace) return
+        const container = host === '' ? trace : trace[host]
+        const shown = isObj(container) && isObj(container.colorbar) ? (container.colorbar as Obj) : {}
+        const reported = (letter: 'x' | 'y') => { const v = drop[letter]; return Array.isArray(v) ? v[k % v.length] : v }
+        const page = (letter: 'x' | 'y') => { const now = reported(letter); return clamp(finiteNumber(now) ? toPage(letter, now, bounds) : shownPage(letter, shown, bounds)) }
+        // Plotly's defaults when a bar sets no anchor: left and middle, or centre and bottom for a horizontal bar.
+        const horizontal = shown.orientation === 'h'
+        const at: GuidePosition = {
+          x: page('x'), y: page('y'),
+          xanchor: X_ANCHORS.includes(shown.xanchor as string) ? shown.xanchor as GuidePosition['xanchor'] : horizontal ? 'center' : 'left',
+          yanchor: Y_ANCHORS.includes(shown.yanchor as string) ? shown.yanchor as GuidePosition['yanchor'] : horizontal ? 'bottom' : 'middle',
+        }
+        const key = ownerKey('trace', source.figure.data, owner.index, source.revision)
+        note('move-colour-bar')
+        ops.push(r => setColourBarPosition(r, owner.panel, key, at))
+      })
+    }
   }
 
   // ---- Trace visibility from restyle or update.

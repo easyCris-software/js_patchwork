@@ -647,6 +647,25 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
       layout[legend.id] = { ...entry?.plan.style, ...entry?.at }
     }
   }
+  // Dragged guides were placed at their page positions (container coordinates). They are written in paper
+  // coordinates, fractions of the plotting area, converted here with the final margins and size (guides plan, M3):
+  // a guide Plotly draws in container coordinates stays put, but Plotly's auto-margin then pushes the plotting area
+  // clear of it, so a guide dropped over the plot would squeeze the plot (measured on both bundles).
+  const pageWidth = options.width ?? 700, pageHeight = options.height ?? 450
+  const toPaper = (place: Layout): Layout => (place.xref !== 'container' ? place : {
+    ...place, xref: 'paper', yref: 'paper',
+    x: ((place.x as number) * pageWidth - margin.l) / Math.max(1, pageWidth - margin.l - margin.r),
+    y: ((place.y as number) * pageHeight - margin.b) / Math.max(1, pageHeight - margin.t - margin.b),
+  })
+  for (const legend of legends) layout[legend.id] = toPaper(layout[legend.id] as Layout)
+  data.forEach((trace, k) => {
+    for (const host of ['', 'marker', 'line'] as const) {
+      const container = host === '' ? trace : trace[host]
+      if (!isObj(container) || !isObj(container.colorbar) || container.colorbar.xref !== 'container') continue
+      const bar = toPaper(container.colorbar)
+      data[k] = host === '' ? { ...trace, colorbar: bar } : { ...trace, [host]: { ...container, colorbar: bar } }
+    }
+  })
   const meta: ComposeMeta = {
     version: '0.2',
     panels,

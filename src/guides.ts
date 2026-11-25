@@ -74,9 +74,8 @@ export function normalizeBar(bar: Obj): Obj {
 }
 
 /**
- * A dragged guide's place (guides plan, M3): its stored page position, clamped to the page, in Plotly's container
- * coordinates. Plotly draws a container-referenced legend or bar exactly there on both bundles, whatever auto-margin
- * does to the plot area (measured; the plan's paper coordinates would move with the plot area).
+ * A dragged guide's place (guides plan, M3): its stored page position, clamped to the page, held in container
+ * coordinates while the figure is laid out; compose writes it in paper coordinates once its margins are final.
  */
 export function floatAt(at: GuidePosition): Obj {
   const clamp = (v: number) => Math.min(1, Math.max(0, v))

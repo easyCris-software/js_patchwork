@@ -243,7 +243,7 @@ The full design, its truth table and its measurements are in `docs/superpowers/p
 **Collection.** In a `collect` scope, bars that draw the same guide are shown once, beside the scope. "The same guide" means the same orientation, colour scale and direction, range, ticks, title, size and every other bar setting except its place, compared conservatively in the spirit of patchwork's `all.equal`. A range computed from bins (a `histogram2d` without `zmin` and `zmax`) is never known in advance, so its bar is never shared. The shown bar is the first whose trace is still visible.
 - *Amended 2026-11-24 (M2 review).* A bar is shared only where it survives every legend click that leaves the other traces drawn: no click can hide the shown bar's trace on its own, or the click that hides it hides the others too (one legend group, toggled as a group). Otherwise each bar stands, so a figure drawn with Plotly alone never shows a trace without its bar. ggplotly's colour traces are unlisted and still share one bar.
 
-**Dragged bars.** A dragged bar floats at its stored page position and gives up its strip. Compose writes the position with `xref` and `yref` `'container'`, so the bar stays at that page position when Plotly's auto-margin moves the plot area (guides plan, M3 Task 12).
+**Dragged bars.** A dragged bar floats at its stored page position and gives up its strip. Compose writes the position in paper coordinates, converted with its final margins and size. Container coordinates would keep it put, but Plotly's auto-margin pushes the plotting area clear of a container-referenced guide (guides plan, M3 Task 13).
 
 ### Legends (amended 2026-11-24, guides plan M2)
 

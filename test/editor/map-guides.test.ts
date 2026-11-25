@@ -1,0 +1,87 @@
+// Guides plan, M3 Task 13: legend and colour-bar drags become stored page positions. Plotly reports both in paper
+// fractions of the plotting area the drag was measured against (measured on both bundles, probes/probe-drag.mjs),
+// which is the area of the render that emitted the event (the editor records it per view).
+import { describe, expect, it } from 'vitest'
+import { mapEvent, type MapContext, type PlotlyEvent } from '../../src/editor/map-events'
+import { composeRecipe, createRecipe, findPanel, setColourBarPosition, type Recipe, type SourceMap } from '../../src/index'
+import { ownerKey } from '../../src/recipe/sources'
+import type { ComposeMeta, Figure, Layout, Trace } from '../../src/types'
+
+const bounds = { l: 60, t: 90, w: 540, h: 380, width: 800, height: 500 }
+const pageX = (paper: number) => (bounds.l + paper * bounds.w) / bounds.width
+const pageY = (paper: number) => 1 - (bounds.t + (1 - paper) * bounds.h) / bounds.height
+const two = (prefix: string): Figure => ({ data: [1, 2].map(k => ({ type: 'scatter', mode: 'markers', name: `${prefix}${k}`, x: [1, 2], y: [k, k + 1] })) })
+const coloured: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], showlegend: false, marker: { color: [1, 2], colorbar: {} } }
+const sources = (): SourceMap => ({ a: two('a'), b: two('b'), c: { data: [coloured] }, d: { data: [{ type: 'scatter', x: [1], y: [1] }] } })
+const context = (recipe: Recipe, s: SourceMap = sources()): MapContext => ({
+  recipe, figure: composeRecipe(recipe, s, { width: 800, height: 500 }), sources: s, facts: () => undefined, pageBounds: () => bounds,
+})
+const metaOf = (ctx: MapContext) => (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
+const relayout = (data: Record<string, unknown>): PlotlyEvent => ({ type: 'relayout', data })
+const restyle = (data: Record<string, unknown>, traces: number[]): PlotlyEvent => ({ type: 'restyle', data: [data, traces] })
+
+describe('guide drags', () => {
+  it('maps a legend2 drag to setLegendPosition for its owner', () => {
+    const r = createRecipe(['a', 'b']), ctx = context(r)
+    expect(metaOf(ctx).legends.map(l => l.id)).toEqual(['legend', 'legend2'])
+    const shown = ctx.figure.layout.legend2 as Layout
+    const mapped = mapEvent(relayout({ 'legend2.x': 1.1, 'legend2.y': 0.4 }), ctx)
+    expect(mapped).toMatchObject({ cause: 'move-legend', revert: true })
+    const stored = findPanel(mapped.apply!(r), 'p3').legend!
+    expect(stored).toMatchObject({ xanchor: shown.xanchor, yanchor: shown.yanchor })
+    expect(stored.x).toBeCloseTo(pageX(1.1), 12)
+    expect(stored.y).toBeCloseTo(pageY(0.4), 12)
+    expect(findPanel(mapped.apply!(r), 'p2').legend).toBeUndefined()
+  })
+
+  it("maps a collect scope's legend drag to the composition that starts the scope", () => {
+    const r = createRecipe(['a', 'b'], { guides: 'collect' }), ctx = context(r)
+    const stored = mapEvent(relayout({ 'legend.x': 0.5, 'legend.y': 1.05 }), ctx).apply!(r).root.legend!
+    expect(stored.x).toBeCloseTo(pageX(0.5), 12)
+    expect(stored.y).toBeCloseTo(pageY(1.05), 12)
+  })
+
+  it('maps a marker colour bar drag through meta.traces', () => {
+    const r = createRecipe(['d', 'c']), ctx = context(r), s = sources()
+    const index = metaOf(ctx).traces.findIndex(t => t.panel === 'p3' && t.index === 0)
+    const shown = ((ctx.figure.data[index]!.marker as Layout).colorbar as Layout)
+    const mapped = mapEvent(restyle({ 'marker.colorbar.x': 0.8, 'marker.colorbar.y': 0.3 }, [index]), ctx)
+    expect(mapped).toMatchObject({ cause: 'move-colour-bar', revert: true })
+    const key = ownerKey('trace', (s.c as Figure).data, 0, 'c')
+    const stored = findPanel(mapped.apply!(r), 'p3').colorbars![key]!
+    expect(stored).toMatchObject({ xanchor: shown.xanchor, yanchor: shown.yanchor })
+    expect(stored.x).toBeCloseTo(pageX(0.8), 12)
+    expect(stored.y).toBeCloseTo(pageY(0.3), 12)
+  })
+
+  it('maps a drag of a bar that already floats from where Plotly reports it, with the anchors it was stored with', () => {
+    const s = sources(), key = ownerKey('trace', (s.c as Figure).data, 0, 'c')
+    const r = setColourBarPosition(createRecipe(['c']), 'p2', key, { x: 0.9, y: 0.4, xanchor: 'right', yanchor: 'bottom' }), ctx = context(r, s)
+    expect((ctx.figure.data[0]!.marker as Layout).colorbar).toMatchObject({ xref: 'paper', yref: 'paper' })
+    const stored = findPanel(mapEvent(restyle({ 'marker.colorbar.x': 0.7, 'marker.colorbar.y': 0.6 }, [0]), ctx).apply!(r), 'p2').colorbars![key]!
+    expect(stored).toMatchObject({ xanchor: 'right', yanchor: 'bottom' })
+    expect(stored.x).toBeCloseTo(pageX(0.7), 12)
+    expect(stored.y).toBeCloseTo(pageY(0.6), 12)
+  })
+
+  it('clamps a drop outside the figure', () => {
+    const r = createRecipe(['a']), ctx = context(r)
+    const stored = findPanel(mapEvent(relayout({ 'legend.x': 5, 'legend.y': -3 }), ctx).apply!(r), 'p2').legend!
+    expect([stored.x, stored.y]).toEqual([1, 0])
+  })
+
+  it("uses the event's own view", () => {
+    // In the view that emitted the event, `legend` was p3's; in the current recipe p3 draws none and `legend` is p4's.
+    const before = createRecipe(['d', 'a', 'b']), view = context(before)
+    expect(metaOf(view).legends.map(l => l.owner)).toEqual([{ kind: 'panel', panel: 'p3' }, { kind: 'panel', panel: 'p4' }])
+    const now = { ...before, root: { ...before.root, children: before.root.children.map(c => (c.id === 'p3' ? { ...c, source: 'd' } : c)) } } as Recipe
+    const out = mapEvent(relayout({ 'legend.x': 0.5, 'legend.y': 0.5 }), { ...view, recipe: now }).apply!(now)
+    expect(findPanel(out, 'p3').legend).toBeDefined()
+    expect(findPanel(out, 'p4').legend).toBeUndefined()
+  })
+
+  it('reverts a guide drag it cannot place', () => {
+    const r = createRecipe(['a']), ctx = context(r)
+    expect(mapEvent(relayout({ 'legend.x': 0.5, 'legend.y': 0.5 }), { ...ctx, pageBounds: () => undefined })).toMatchObject({ apply: null, revert: true })
+  })
+})

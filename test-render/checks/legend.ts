@@ -3,6 +3,61 @@ import { expect } from 'vitest'
 import { afterRender } from '../serve'
 import { clickLegend, exportSvg, saveAndReopen } from './helpers'
 
+type Box = { x: number; y: number; width: number; height: number }
+/** A real drag of the guide under `selector`, from a point inside it; waits for the render the drop causes. */
+async function dragGuide(page: Page, selector: string, from: 'corner' | 'centre', dx: number, dy: number): Promise<Box> {
+  const box = (await page.locator(selector).first().boundingBox())!
+  const at = from === 'corner' ? { x: box.x + 4, y: box.y + 4 } : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  await afterRender(page, async () => {
+    await page.mouse.move(at.x, at.y); await page.mouse.down()
+    await page.mouse.move(at.x + dx / 2, at.y + dy / 2, { steps: 6 }); await page.mouse.move(at.x + dx, at.y + dy, { steps: 6 }); await page.mouse.up()
+  })
+  return box
+}
+/** The first panel's guide strip (its cell beyond its plotting area), in paper units of the canonical figure. */
+const firstStrip = (page: Page) => page.evaluate(() => { const p = (__editor.figure.layout.meta as any).compose.panels[0]; return p.cell.x1 - p.rect.x1 })
+const stripOf = (page: Page, id: string) => page.evaluate(id => { const p = (__editor.figure.layout.meta as any).compose.panels.find((q: any) => q.id === id); return p.cell.x1 - p.rect.x1 }, id)
+const near = (a: Box, b: Box, tolerance: number, what: string) => {
+  expect(Math.abs(a.x - b.x), `${what} x`).toBeLessThanOrEqual(tolerance)
+  expect(Math.abs(a.y - b.y), `${what} y`).toBeLessThanOrEqual(tolerance)
+}
+
+/**
+ * Drags a guide with the mouse and checks the redrawn place, the strip given back, undo, redo, and a saved recipe
+ * opened with setRecipe (which clears history). (Recipe 'bars': margins t 90, b 30, r 200.)
+ */
+async function dragGuideCheck(page: Page, selector: string, from: 'corner' | 'centre', panel: string, stored: () => Promise<unknown>) {
+  const box = async () => (await page.locator(selector).first().boundingBox())!
+  const strip = await stripOf(page, panel)
+  expect(strip, 'the guide stands in a strip first').toBeGreaterThan(0.02)
+  const before = await dragGuide(page, selector, from, -160, 90)
+  const dropped = await box()
+  // Moved by the dragged px within 6 px: an inverted y would move it up by 90 px instead.
+  near(dropped, { ...before, x: before.x - 160, y: before.y + 90 }, 6, 'dropped')
+  expect(await stripOf(page, panel), 'its strip room is taken back').toBeCloseTo(0, 6)
+  expect(await stored()).toBeDefined()
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  near(await box(), before, 1.5, 'undone')
+  expect(await stripOf(page, panel)).toBeCloseTo(strip, 9)
+  await afterRender(page, () => page.evaluate(() => __editor.redo()))
+  near(await box(), dropped, 1.5, 'redone')
+  const saved = await page.evaluate(() => JSON.stringify(__editor.recipe))
+  await afterRender(page, () => page.evaluate(json => __editor.setRecipe(JSON.parse(json)), saved))
+  expect(await page.evaluate(() => __editor.canUndo)).toBe(false)
+  near(await box(), dropped, 1.5, 'reopened')
+}
+
+/** A panel's legend dragged out of its strip stays where it was dropped. (Recipe 'bars'.) */
+export async function editorLegendDrag(page: Page) {
+  await dragGuideCheck(page, '.jsp-plot .infolayer .legend .bg', 'corner', 'p2', () => page.evaluate(() => __api.findPanel(__editor.recipe, 'p2').legend))
+  expect(await firstStrip(page)).toBeCloseTo(0, 6)
+}
+
+/** A panel's colour bar dragged out of its strip stays where it was dropped. (Recipe 'bars'.) */
+export async function editorColorbarDrag(page: Page) {
+  await dragGuideCheck(page, '.jsp-plot .infolayer g.colorbar .cbfills', 'centre', 'p3', () => page.evaluate(() => __api.findPanel(__editor.recipe, 'p3').colorbars))
+}
+
 /** Hides two collected identical bars with one click, keeps it through save and reopen, and undoes the whole gesture. (Recipe 'collected'.) */
 export async function editorLegendCollected(page: Page) {
   const legendItems = () => page.evaluate(() => Array.from(document.querySelectorAll('.jsp-plot .infolayer g.traces > text[class^="legend"]')).map(t => t.textContent))

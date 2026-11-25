@@ -1,6 +1,7 @@
-// Guides plan, M3 Task 12: stored legend and colour-bar positions. A dragged guide floats at its page position
-// (container fractions; ruling: Plotly draws a container-referenced guide exactly there on both bundles, whatever
-// auto-margin does to the plot area) and gives its strip room back.
+// Guides plan, M3 Task 12: stored legend and colour-bar positions. A dragged guide floats at its page position,
+// written in paper coordinates with compose's final margins and size, and gives its strip room back.
+// (Task 13 ruling: container coordinates would keep a guide put, but Plotly's auto-margin pushes the plotting area
+// clear of a container-referenced guide, so one dropped over the plot would squeeze it.)
 import { describe, expect, it } from 'vitest'
 import { composeRecipe } from '../../src/recipe/compose-recipe'
 import { createRecipe } from '../../src/recipe/create'
@@ -22,6 +23,8 @@ const sources = (): Record<string, Figure> => ({
   c: { data: [{ type: 'scatter', x: [1, 2], y: [1, 2] }] },
 })
 const size = { width: 960, height: 640 }
+/** A page position in the paper coordinates of a 960 × 640 figure with the default margins (l 60, r 20, t 40, b 50). */
+const paper = (x: number, y: number) => ({ x: expect.closeTo((x * 960 - 60) / 880, 9), y: expect.closeTo((y * 640 - 50) / 550, 9), xref: 'paper', yref: 'paper' })
 const at = (x: number, y: number, xanchor: GuidePosition['xanchor'] = 'left', yanchor: GuidePosition['yanchor'] = 'top'): GuidePosition => ({ x, y, xanchor, yanchor })
 const barKey = (s: Record<string, Figure>, source: string, index = 0) => ownerKey('trace', s[source]!.data, index, source)
 const panelOf = (layout: Layout, id: string) => metaOf(layout).panels.find(p => p.id === id)!
@@ -65,7 +68,7 @@ describe('stored guide positions in the recipe', () => {
     const s = sources(), r = createRecipe(['a', 'c'])
     expect(strip(composeRecipe(r, s, size).layout, 'p2')).toBeGreaterThan(0.05)
     const out = composeRecipe(setLegendPosition(r, 'p2', at(0.42, 0.95, 'center', 'top')), s, size)
-    expect(out.layout.legend).toMatchObject({ x: 0.42, y: 0.95, xanchor: 'center', yanchor: 'top', xref: 'container', yref: 'container' })
+    expect(out.layout.legend).toMatchObject({ ...paper(0.42, 0.95), xanchor: 'center', yanchor: 'top' })
     expect(strip(out.layout, 'p2')).toBeCloseTo(0, 9)
     expect(out.warnings).toEqual([])
   })
@@ -74,7 +77,7 @@ describe('stored guide positions in the recipe', () => {
     const s = sources(), r = createRecipe(['a', 'c'], { guides: 'collect' })
     const before = composeRecipe(r, s, size).layout
     const out = composeRecipe(setLegendPosition(r, 'g1', at(0.5, 0.02, 'center', 'bottom')), s, size)
-    expect(out.layout.legend).toMatchObject({ x: 0.5, y: 0.02, xanchor: 'center', yanchor: 'bottom', xref: 'container', yref: 'container' })
+    expect(out.layout.legend).toMatchObject({ ...paper(0.5, 0.02), xanchor: 'center', yanchor: 'bottom' })
     expect(Math.max(...metaOf(out.layout).panels.map(p => p.rect.x1))).toBeGreaterThan(Math.max(...metaOf(before).panels.map(p => p.rect.x1)) + 0.05)
     expect(out.warnings).toEqual([])
   })
@@ -84,7 +87,7 @@ describe('stored guide positions in the recipe', () => {
     expect(strip(composeRecipe(r, s, size).layout, 'p2')).toBeGreaterThan(0.05)
     const out = composeRecipe(setColourBarPosition(r, 'p2', barKey(s, 'b'), at(0.02, 0.5, 'left', 'middle')), s, size)
     const p = panelOf(out.layout, 'p2'), bar = out.data[0]!.colorbar as Layout
-    expect(bar).toMatchObject({ x: 0.02, y: 0.5, xanchor: 'left', yanchor: 'middle', xref: 'container', yref: 'container', lenmode: 'fraction' })
+    expect(bar).toMatchObject({ ...paper(0.02, 0.5), xanchor: 'left', yanchor: 'middle', lenmode: 'fraction' })
     expect(bar.len).toBeCloseTo(p.rect.y1 - p.rect.y0, 9) // the automatic length along its plot
     expect(strip(out.layout, 'p2')).toBeCloseTo(0, 9)
   })
@@ -102,8 +105,8 @@ describe('stored guide positions in the recipe', () => {
     const s = sources()
     const r = setColourBarPosition(setLegendPosition(createRecipe(['a', 'b']), 'p2', at(1e9, -5)), 'p3', barKey(s, 'b'), at(-0.5, 7))
     const out = composeRecipe(r, s, size)
-    expect(out.layout.legend).toMatchObject({ x: 1, y: 0 })
-    expect(out.data[2]!.colorbar).toMatchObject({ x: 0, y: 1 })
+    expect(out.layout.legend).toMatchObject(paper(1, 0))
+    expect(out.data[2]!.colorbar).toMatchObject(paper(0, 1))
   })
 
   it('skips a stored guide whose owner no longer resolves, or no longer draws', () => {
@@ -122,7 +125,7 @@ describe('stored guide positions in the recipe', () => {
     const s = { a: { data: [heat()] }, b: { data: [heat()] } }
     const r = setColourBarPosition(createRecipe(['a', 'b'], { guides: 'collect' }), 'p2', barKey(s, 'a'), at(0.5, 0.95, 'center', 'top'))
     const floating = composeRecipe(r, s, size)
-    expect(floating.data[0]!.colorbar).toMatchObject({ xref: 'container', x: 0.5 })
+    expect(floating.data[0]!.colorbar).toMatchObject(paper(0.5, 0.95))
     expect(floating.data[1]!.showscale).toBe(false)
     expect(Math.max(...metaOf(floating.layout).panels.map(p => p.rect.x1))).toBeCloseTo(1, 9) // no scope strip
     const hidden = composeRecipe(setTraceVisibility(r, 'p2', barKey(s, 'a'), 'legendonly'), s, size)

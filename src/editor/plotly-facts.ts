@@ -4,6 +4,8 @@ import type { AxisFacts } from '../recipe/types'
  * The only module that reads Plotly internals (`_fullLayout`), and only
  * `_size`, an axis's `type` and `_categories`. Titles come from the input
  * layout; an annotation's size comes from its drawn box on the page.
+ * `pageBounds` reads `_size` too: the margins and plotting area that a
+ * dragged guide's paper fractions are measured against.
  */
 type GraphDiv = HTMLElement & { _fullLayout?: Record<string, any>; layout?: Record<string, any> }
 
@@ -11,6 +13,17 @@ type GraphDiv = HTMLElement & { _fullLayout?: Record<string, any>; layout?: Reco
 export function plotArea(gd: HTMLElement): { l: number; t: number; w: number; h: number } {
   const size = (gd as GraphDiv)._fullLayout?._size ?? {}
   return { l: Number(size.l) || 0, t: Number(size.t) || 0, w: Number(size.w) || 0, h: Number(size.h) || 0 }
+}
+
+/**
+ * The plotting area and the drawn figure's full size in pixels, from Plotly's resolved margins (`_size`): what a
+ * guide drag, reported in paper fractions, is converted through to a page position (guides plan, M3).
+ */
+export function pageBounds(gd: HTMLElement): { l: number; t: number; w: number; h: number; width: number; height: number } | undefined {
+  const size = (gd as GraphDiv)._fullLayout?._size
+  if (!size) return undefined
+  const [l, r, t, b, w, h] = ['l', 'r', 't', 'b', 'w', 'h'].map(k => Number(size[k]) || 0) as [number, number, number, number, number, number]
+  return w > 0 && h > 0 ? { l, t, w, h, width: l + w + r, height: t + h + b } : undefined
 }
 
 const TYPES = new Set(['linear', 'log', 'date', 'category', 'multicategory'])
