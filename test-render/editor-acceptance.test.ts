@@ -7,7 +7,7 @@ import { afterRender, clickText, dragHandle, useBrowser, withEditor } from './se
 useBrowser()
 
 const IDS = [
-  'editor-legend-collected', 'editor-legend-slices', 'editor-legend-shape-trace', 'editor-legend-drag', 'editor-colorbar-drag', 'editor-undo-redo', 'editor-save-reopen', 'editor-export',
+  'editor-legend-collected', 'editor-legend-slices', 'editor-legend-shape-trace', 'editor-legend-drag', 'editor-colorbar-drag', 'editor-reset-guides', 'editor-undo-redo', 'editor-save-reopen', 'editor-export',
   'editor-export-empty', 'editor-source-refresh', 'editor-missing-source', 'editor-view-state', 'editor-selection-isolation',
 ]
 

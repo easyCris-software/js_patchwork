@@ -7,7 +7,7 @@ import { swapNodes } from '../recipe/structure'
 import { allPanels } from '../recipe/tree'
 import type { Recipe, SourceMap } from '../recipe/types'
 import type { ComposeMeta, ComposeResult, Layout } from '../types'
-import { commands, type CommandContext, type CommandOutcome } from './commands'
+import { commands, resetGuides, type CommandContext, type CommandOutcome } from './commands'
 import { History } from './history'
 import { createOverlay } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
@@ -271,6 +271,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     copyRange: letter => run('copy-range', ctx => commands.copyRange(ctx, letter)),
     linkAxes: letter => run('link-axes', ctx => commands.linkAxes(ctx, letter)),
     unlinkAxes: letter => run('unlink-axes', ctx => commands.unlinkAxes(ctx, letter)),
+    resetGuides: () => run('reset-guides', ctx => resetGuides(ctx)),
     get recipe() { return history.current },
     get figure() { check(); return projection().figure },
     get selection() { return [...selection] },

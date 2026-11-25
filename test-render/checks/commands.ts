@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender } from '../serve'
-import { applyOp, command, dragZoom, plotBox, recordWarnings, warnings, xRange } from './helpers'
+import { applyOp, command, dragGuide, dragZoom, plotBox, recordWarnings, warnings, xRange } from './helpers'
 
 /** Matches C's appearance to A without touching C's series colours. */
 export async function editorMatchAppearance(page: Page) {
@@ -100,4 +100,42 @@ export async function editorLinkSuspended(page: Page) {
   expect(await warnings(page)).toContain('link-skipped')
   await afterRender(page, () => page.evaluate(() => __editor.setSources({ ...__sources, c: { figure: __sources.c, revision: 'c3', axisFacts: { x: { type: 'linear' } } } })))
   expect(await matches()).toEqual(['x', 'x'])
+}
+
+/**
+ * After a legend drag and a colour-bar drag, resetGuides() returns both to their strips in one undo step, and
+ * answers not-ready while a render is pending. (Recipe 'bars', with a render that can be held.)
+ */
+export async function editorResetGuides(page: Page) {
+  const legend = '.jsp-plot .infolayer .legend .bg', bar = '.jsp-plot .infolayer g.colorbar .cbfills'
+  const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!
+  const automatic = { legend: await box(legend), bar: await box(bar) }
+  await dragGuide(page, legend, 'corner', -160, 90)
+  await dragGuide(page, bar, 'centre', -160, 90)
+  const stored = () => page.evaluate(() => ({ legend: __api.findPanel(__editor.recipe, 'p2').legend ?? null, bars: __api.findPanel(__editor.recipe, 'p3').colorbars ?? null }))
+  const dragged = await stored()
+  expect(dragged.legend).not.toBeNull(); expect(dragged.bars).not.toBeNull()
+  // Mid-render it answers not-ready and changes nothing.
+  const pending = await page.evaluate(async () => {
+    const editor = window.__editor, gate = window.__armNextRender()
+    editor.apply((r: any) => window.__api.setPanelTitle(r, 'p2', 'Held'), 'title')
+    await gate.started
+    const before = JSON.stringify(editor.recipe), result = editor.resetGuides()
+    const unchanged = JSON.stringify(editor.recipe) === before
+    const rendered = new Promise<void>(done => { const off = editor.on('render', () => { off(); done() }) })
+    gate.release(); await rendered
+    return { code: result.ok ? 'ok' : result.code, unchanged }
+  })
+  expect(pending).toEqual({ code: 'not-ready', unchanged: true })
+  await afterRender(page, () => page.evaluate(() => __editor.undo())) // the held title
+  const result = await afterRender(page, () => page.evaluate(() => __editor.resetGuides()))
+  expect(result).toEqual({ ok: true, warnings: [] })
+  expect(await stored()).toEqual({ legend: null, bars: null })
+  const near = (a: { x: number; y: number }, b: { x: number; y: number }, what: string) => {
+    expect(Math.abs(a.x - b.x), `${what} x`).toBeLessThanOrEqual(1.5); expect(Math.abs(a.y - b.y), `${what} y`).toBeLessThanOrEqual(1.5)
+  }
+  near(await box(legend), automatic.legend, 'legend back in its strip'); near(await box(bar), automatic.bar, 'bar back in its strip')
+  // One undo restores both drops.
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  expect(await stored()).toEqual(dragged)
 }

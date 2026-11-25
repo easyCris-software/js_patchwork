@@ -7,7 +7,7 @@ import { equalSizes } from '../recipe/sizes'
 import { resolveSource } from '../recipe/sources'
 import { matchAppearance } from '../recipe/style'
 import { findNode } from '../recipe/tree'
-import type { AxisFacts, Recipe, SourceMap } from '../recipe/types'
+import type { AxisFacts, Recipe, RecipeComposition, RecipeNode, SourceMap } from '../recipe/types'
 import { discoverAxes } from '../remap'
 import type { ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
 import { liveAxisFacts, liveRange } from './plotly-facts'
@@ -34,6 +34,20 @@ const ok = (next: Recipe, warnings: ComposeWarning[] = []): CommandOutcome => ({
 const caught = (error: unknown): CommandOutcome => {
   if (error instanceof RecipeError) return fail(error.code, error.message)
   throw error
+}
+
+/** Every stored legend and colour-bar position removed, so each guide returns to its strip (guides plan, M3). */
+export function resetGuides(ctx: CommandContext): CommandOutcome {
+  const clear = (node: RecipeNode): RecipeNode => {
+    if (node.kind === 'spacer') return node
+    if (node.kind === 'panel') {
+      const { legend: _legend, colorbars: _bars, ...rest } = node
+      return node.legend === undefined && node.colorbars === undefined ? node : rest
+    }
+    const { legend: _legend, ...rest } = node
+    return { ...(node.legend === undefined ? node : rest), children: node.children.map(clear) }
+  }
+  return ok({ ...ctx.recipe, root: clear(ctx.recipe.root) as RecipeComposition })
 }
 
 /** Each selected panel's first source axis of `letter`, its output axis key and its tag, or why it has none. */

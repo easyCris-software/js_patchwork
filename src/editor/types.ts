@@ -77,6 +77,8 @@ export interface Editor {
   linkAxes(letter: 'x' | 'y'): CommandResult
   /** Removes the selected panels' first `letter` axes from their links. */
   unlinkAxes(letter: 'x' | 'y'): CommandResult
+  /** Returns every dragged legend and colour bar to its automatic place, as one undo step (cause `reset-guides`). */
+  resetGuides(): CommandResult
   /**
    * Exports the canonical figure (no editor chrome, placeholders or transient selections) at its size, through
    * the host's `toImage`. Waits for the current render. Rejects with `empty-figure` for no panels or

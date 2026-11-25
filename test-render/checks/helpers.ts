@@ -123,3 +123,15 @@ export const textCentre = (page: Page, text: string) => page.evaluate(text => {
   if (!t) return null
   const r = t.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
 }, text)
+
+export type Box = { x: number; y: number; width: number; height: number }
+/** A real drag of the guide under `selector`, from a point inside it; waits for the render the drop causes. */
+export async function dragGuide(page: Page, selector: string, from: 'corner' | 'centre', dx: number, dy: number): Promise<Box> {
+  const box = (await page.locator(selector).first().boundingBox())!
+  const at = from === 'corner' ? { x: box.x + 4, y: box.y + 4 } : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  await afterRender(page, async () => {
+    await page.mouse.move(at.x, at.y); await page.mouse.down()
+    await page.mouse.move(at.x + dx / 2, at.y + dy / 2, { steps: 6 }); await page.mouse.move(at.x + dx, at.y + dy, { steps: 6 }); await page.mouse.up()
+  })
+  return box
+}

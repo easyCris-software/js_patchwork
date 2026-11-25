@@ -61,11 +61,21 @@ Try the [composition example](examples/browser/index.html) or the [interactive e
 - `onModeConflict`: `'refuse'` (default) or `'first'`
 
 **Results:**
-- `layout.meta.compose.panels` lists each panel's `id`, cell `rect`, axis ids, `axisMap` (source axis id to output axis id) and shape offset (`shapeStart`, `shapeCount`), so an app can map edits back to the source figure.
-- `layout.meta.compose.traces` and `.annotations` say which panel (and which source item) owns each trace and annotation; `.slots` lists every cell, including empty ones.
+- `layout.meta.compose.panels` lists each panel's `id`, its plotting area `rect`, its `cell` (the plotting area plus the strips its legend and colour bars stand in), axis ids, `axisMap` (source axis id to output axis id) and shape offset (`shapeStart`, `shapeCount`), so an app can map edits back to the source figure.
+- `layout.meta.compose.traces` and `.annotations` say which panel (and which source item) owns each trace and annotation; `.slots` lists every cell, including empty ones; `.legends` names each drawn legend (`legend`, `legend2`, …) and its owner, a panel or a collect scope.
 - `panelOrder` (an option) fixes the order panels' contents enter the figure, so moving a panel does not change automatic colours.
 - A dropped-panel warning includes the ids of the omitted panels.
 - Problems that would misrepresent a chart throw a `ComposeError` with a `code` and the `panels` involved.
+
+## Legends and colour bars
+
+- **Legends.** A plot shows a legend exactly when Plotly would show one for it drawn alone, so a single-trace plot shows none. Each legend is its own Plotly legend, beside its plot. `guides: 'collect'` pools a group's legends into one beside the group, merging identical entries: same name, type and explicit colour and style. With `groupclick: 'toggleitem'` each plot keeps its own entry. A pie's slice labels stay in its own legend; a slice click is figure-wide.
+- **Which traces draw a colour bar.** Heatmaps, contours and 2-D histograms draw one unless `showscale: false`. A trace's `marker` or `line` draws one when it sets `showscale: true` or has a `colorbar`. Hidden, legend-only and empty traces draw none.
+- **Room and alignment.** A plot's legend and colour bars stand in a strip beside its plotting area: to its right, or under it for horizontal ones. The strip is sized from an estimate of what Plotly draws, beyond the plot's own axis labels. Strips line up along a grid track, as patchwork aligns guides, so plots with and without guides keep equal plotting areas. They take at most 35% of a group's width or height; past that they are narrowed and a `guides-crowded` warning names the plots.
+- **Collection.** A collected group shows identical colour bars once: same colour scale, range, ticks, title and every other bar setting. A bar stands on its own when its range cannot be known in advance (a `histogram2d` without `zmin` and `zmax`), or when a legend click could hide its trace while a trace sharing the bar stays drawn.
+- **Legacy titles.** ggplotly's colour-bar `title` string, `titlefont` and `titleside` are converted to `title.text`, `title.font` and `title.side`, which plotly.js 4 draws.
+- **Dragging.** In the editor, a legend or a colour bar can be dragged anywhere on the figure, and stays where it was dropped. The recipe stores its page position (`RecipePanel.legend`, `RecipeComposition.legend` for a collect scope's legend, `RecipePanel.colorbars` keyed by trace), and its strip is given back to the plot. `editor.resetGuides()` puts every guide back. A guide dropped outside the plotting area makes Plotly widen the margins, which moves the plot.
+- **Naming.** Data keys use Plotly's spelling (`colorbar`, `colorbars`); functions and prose use British spelling (`setColourBarPosition`, `visibleColourBars`).
 
 ## Recipes
 
@@ -95,6 +105,7 @@ const reopened = parseRecipe(JSON.parse(saved))
 | `addNote`, `updateNote`, `removeNote` | Text boxes on a panel or on the page |
 | `setAxisRange`, `copyRange`, `linkAxes`, `unlinkAxes` | Zoom, copy a zoom, zoom axes together |
 | `setTraceVisibility`, `setShapeVisibility`, `setSliceVisibility`, `setFigureSize` | Legend clicks and export size |
+| `setLegendPosition`, `setColourBarPosition` | Where a dragged legend or colour bar stays, as a page position with its anchors; `undefined` puts it back |
 | `setAxisStyle`, `matchAppearance`, `equalSizes` | Style broadcast, make panels look alike, even out sizes |
 
 - **Ids.** Every node, note and link has an id such as `p2` or `n5`, drawn from one counter (`nextId`). Ids are never reused, even after a removal. `toRecipe` always allocates fresh ids and ignores `plot()` ids.
@@ -129,6 +140,7 @@ editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
 - **Rearrange.** Each panel is a card with a handle at its top right. Drag a handle onto another card to swap them, or use Enter to select and Alt+Arrow to swap from the keyboard. Esc cancels a drag. Dragging inside a plot still zooms it.
 - **Edit text.** Click an axis title (or its placeholder), a panel title, the figure title, subtitle or caption to edit it. A source figure's own annotations can be edited and dragged too; give them a `name` so the edit survives a refresh. `editor.startText()` makes the next click add a note, even on a card handle or an add button (pressing Enter on a control instead uses the control and ends the mode; `editor.cancelText()` or Esc also ends it): inside a plot the note belongs to that panel and moves with it; anywhere else it stays on the page. Notes are centred on their point unless they set an anchor. Clearing a note's text removes it. Tags follow panel order, so editing one is reverted with a `tags-follow-order` warning; panel titles and figure texts snap back if dragged.
 - **Zoom and legend clicks are saved.** A zoom becomes the panel's saved range; double-click autoscales. Legend clicks (including a collected entry or a pie label shared by several pies) become saved visibility.
+- **Move legends and colour bars.** Drag one anywhere on the figure; it stays where it was dropped, and its plot takes back the room. `editor.resetGuides()` returns every one to its automatic place as one undo step (like the commands below, it answers `not-ready` while a render is pending).
 - **Blank slots.** An empty design area, empty group or empty figure shows **Add a plot here**; it emits an `add` event with `{ into, at }`, and your app chooses the source: `editor.apply(r => addPanel(r, source, { into, at }).recipe)`.
 
 **Commands** act on the selection (`editor.select(ids)`); the first selected panel is the reference. Each returns `{ ok: true, warnings }` or `{ ok: false, code, reason }` and changes nothing when it fails. While a render is pending a command returns `not-ready`: it reads axis facts from the plot, so it waits for the plot to show the latest change.
@@ -170,11 +182,7 @@ function FigureEditor({ recipe, sources, onSave }) {
 
 - **Functions instead of operators.** JavaScript has no operator overloading, so `p1 | (p2 / p3)` is `row(p1, column(p2, p3))`.
 - **Plotly domains instead of ggplot alignment.** Panels are placed by axis domains. Gaps are fixed fractions of the figure rather than measured from label text, so very long axis labels can need a larger `gap`.
-- **Legends and colour bars stand beside their own plot.**
-  - A plot shows a legend exactly when Plotly would show one for it alone; a single-trace plot shows none. Its legend and its colour bars take a strip beside it, outside its plotting area, so plots with and without guides keep equal plotting areas.
-  - `guides: 'collect'` pools a group's legends into one, and merges identical entries: same name, type and explicit colour and style. A legend with `groupclick: 'toggleitem'` keeps one entry per plot, so each click hides what its entry shows.
-  - A collected group shows identical colour bars once: same colour scale, range, ticks, title and every other bar setting. A bar stands on its own when its range cannot be known in advance (a `histogram2d` without `zmin` and `zmax`), or when a legend click could hide its trace while a trace sharing the bar stays drawn.
-  - Guides take at most 35% of a group's width or height. Past that, their strips are narrowed, and a `guides-crowded` warning names the plots.
+- **Guide sizes are estimated.** patchwork measures each guide; js-patchwork estimates a legend's box from its labels at 0.6 em per letter, so a legend in capitals can be wider than its strip (see [Legends and colour bars](#legends-and-colour-bars)).
 - **Conflicting chart modes are refused.** A stacked-bar panel next to a grouped-bar panel throws `mode-conflict` instead of silently changing one of them. Pass `onModeConflict: 'first'` to keep the first and get a warning.
 - Histogram bin groups and pie, funnel-area and violin scaling groups are kept within each source panel. Trace and shape legend groups preserve their relationships within that panel.
 - **Automatic colours continue across panels.**
@@ -182,9 +190,9 @@ function FigureEditor({ recipe, sources, onSave }) {
   - patchwork keeps each plot's colours. Set explicit trace colours when they must match the source plots.
 - **Current v0.2 limits:**
   - polar, ternary, geo, map, 3D, carpet and splom panels
-  - nonempty templates and shared colour axes
+  - nonempty templates, and shared colour axes (`coloraxis`)
   - visible range sliders, including the default on candlestick and OHLC (set `xaxis.rangeslider: { visible: false }`)
-  - secondary legends, animation frames, transforms, update menus and sliders
+  - a source's own secondary legends (`legend2`…), animation frames, transforms, update menus and sliders
   - container-referenced decorations
   - SVG-path shapes and pixel-sized shapes in paper coordinates
 
@@ -208,7 +216,6 @@ The latter is the closer comparison for a figure you intend to publish.
 - **Next:**
   - named design areas, insert-style reordering and notes anchored to data points
   - drag-to-resize cards
-  - dragging legends and colour bars, with their positions saved in the recipe
   - `guideArea()` and shared colour scales
   - axis and axis-title collection
   - insets

@@ -1,19 +1,8 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender } from '../serve'
-import { clickLegend, exportSvg, saveAndReopen } from './helpers'
+import { clickLegend, dragGuide, exportSvg, saveAndReopen, type Box } from './helpers'
 
-type Box = { x: number; y: number; width: number; height: number }
-/** A real drag of the guide under `selector`, from a point inside it; waits for the render the drop causes. */
-async function dragGuide(page: Page, selector: string, from: 'corner' | 'centre', dx: number, dy: number): Promise<Box> {
-  const box = (await page.locator(selector).first().boundingBox())!
-  const at = from === 'corner' ? { x: box.x + 4, y: box.y + 4 } : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  await afterRender(page, async () => {
-    await page.mouse.move(at.x, at.y); await page.mouse.down()
-    await page.mouse.move(at.x + dx / 2, at.y + dy / 2, { steps: 6 }); await page.mouse.move(at.x + dx, at.y + dy, { steps: 6 }); await page.mouse.up()
-  })
-  return box
-}
 /** The first panel's guide strip (its cell beyond its plotting area), in paper units of the canonical figure. */
 const firstStrip = (page: Page) => page.evaluate(() => { const p = (__editor.figure.layout.meta as any).compose.panels[0]; return p.cell.x1 - p.rect.x1 })
 const stripOf = (page: Page, id: string) => page.evaluate(id => { const p = (__editor.figure.layout.meta as any).compose.panels.find((q: any) => q.id === id); return p.cell.x1 - p.rect.x1 }, id)

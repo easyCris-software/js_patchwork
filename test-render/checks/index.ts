@@ -42,6 +42,7 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-legend-shape-trace': { run: checks.editorLegendShapeTrace, opts: { recipe: 'pies' } },
   'editor-legend-drag': { run: checks.editorLegendDrag, opts: { recipe: 'bars' } },
   'editor-colorbar-drag': { run: checks.editorColorbarDrag, opts: { recipe: 'bars' } },
+  'editor-reset-guides': { run: checks.editorResetGuides, opts: { recipe: 'bars', delay: true } },
   'editor-undo-redo': { run: checks.editorUndoRedo },
   'editor-save-reopen': { run: checks.editorSaveReopen },
   'editor-export': { run: checks.editorExport },
