@@ -552,6 +552,9 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     scopeEntries.set(p.scope, list)
   }
   // Shared colour axes by output id (guides plan, M4); a collected axis that merges into another is not written.
+  // Each output id is allocated to one panel's source axis, recorded before merging re-points any (review P2).
+  const axisOwners = new Map<string, { panel: string; axis: string }>()
+  for (const i of order) for (const [axis, out] of Object.entries(remapped[i]!.colorAxes)) axisOwners.set(out, { panel: ids[i] as string, axis })
   const colourAxesOut = new Map<string, Layout>()
   for (const i of order) for (const [id, axis] of Object.entries(remapped[i]!.colourAxes)) colourAxesOut.set(id, axis)
   const mergedAxes = new Set<string>()
@@ -762,6 +765,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     activeLinkIds: [],
     legends,
   }
+  const writtenAxes = [...colourAxesOut.keys()].filter(id => !mergedAxes.has(id)).map(id => ({ id, ...axisOwners.get(id)! }))
+  if (writtenAxes.length > 0) meta.colorAxes = writtenAxes
   layout.meta = { compose: meta }
   return { data, layout, warnings }
 }

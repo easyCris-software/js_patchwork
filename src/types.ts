@@ -104,4 +104,9 @@ export interface ComposeMeta {
   activeLinkIds: string[]
   /** One entry per drawn legend, in id order (`legend`, `legend2`, …). */
   legends: LegendMeta[]
+  /**
+   * Each shared colour axis written (`coloraxis`, `coloraxis2`, …) and the panel and source axis it belongs to: the
+   * one that stands when collected axes merge (guides plan, M4; review P2). A drag of its bar is stored there.
+   */
+  colorAxes?: Array<{ id: string; panel: string; axis: string }>
 }

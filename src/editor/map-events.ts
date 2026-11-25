@@ -335,14 +335,11 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     }
   }
 
-  // A shared colour axis's bar: stored on the panel whose axis it is, the first in creation order that maps to it.
+  // A shared colour axis's bar: stored on the panel and source axis the render records as its owner (review P2).
   for (const [out, drop] of axisDrops) {
     revert = true
-    let owner: { panel: string; id: string } | undefined
-    for (const t of meta.traces) {
-      const entry = Object.entries(panelMeta(t.panel)?.colorAxes ?? {}).find(([, o]) => o === out)
-      if (entry) { owner = { panel: t.panel, id: entry[0] }; break }
-    }
+    const recorded = meta.colorAxes?.find(a => a.id === out)
+    const owner = recorded === undefined ? undefined : { panel: recorded.panel, id: recorded.axis }
     const axis = isObj(ctx.figure.layout[out]) ? (ctx.figure.layout[out] as Obj) : {}
     const shown = isObj(axis.colorbar) ? (axis.colorbar as Obj) : {}
     if (bounds === undefined || owner === undefined) continue

@@ -77,6 +77,19 @@ describe('guide drags', () => {
     expect(stored.y).toBeCloseTo(pageY(0.3), 12)
   })
 
+  it('stores a merged colour bar drag on the axis that stands, recorded in meta (review P2)', () => {
+    // A hidden trace names coloraxis3 first, so it is allocated first; coloraxis stands (its trace draws first) and
+    // coloraxis3 merges into it. The drag must be stored on coloraxis, or it goes stale and snaps back.
+    const heat = (coloraxis: string, extra: Record<string, unknown> = {}): Trace => ({ type: 'heatmap', z: [[0, 1]], coloraxis, ...extra })
+    const s = { ...sources(), m: { data: [heat('coloraxis3', { visible: false }), heat('coloraxis'), heat('coloraxis3')], layout: { coloraxis: { colorscale: 'Viridis' }, coloraxis3: { colorscale: 'Viridis' } } } }
+    const r = createRecipe(['m'], { guides: 'collect' }), ctx = context(r, s)
+    const shown = metaOf(ctx).colorAxes!
+    expect(shown).toEqual([{ id: shown[0]!.id, panel: 'p2', axis: 'coloraxis' }])
+    const out = mapEvent(relayout({ [`${shown[0]!.id}.colorbar.x`]: 0.8, [`${shown[0]!.id}.colorbar.y`]: 0.3 }), ctx).apply!(r)
+    expect(Object.keys(findPanel(out, 'p2').colorbars!)).toEqual(['coloraxis:coloraxis'])
+    expect(composeRecipe(out, s, { width: 800, height: 500 }).warnings).toEqual([])
+  })
+
   it('clamps a drop outside the figure', () => {
     const r = createRecipe(['a']), ctx = context(r)
     const stored = findPanel(mapEvent(relayout({ 'legend.x': 5, 'legend.y': -3 }), ctx).apply!(r), 'p2').legend!
