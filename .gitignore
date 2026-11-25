@@ -2,3 +2,5 @@ node_modules
 dist
 e2e/artifacts/
 bench/out/
+reports/
+.stryker-tmp/

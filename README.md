@@ -209,6 +209,7 @@ function FigureEditor({ recipe, sources, onSave }) {
 
 - `npm test` runs the unit tests in Node; `npm run typecheck` checks the types.
 - `npm run test:render` builds the package and runs the browser tests headless in Chromium, on plotly.js 2 and 4.
+- `npm run mutate` runs StrykerJS mutation testing on the Node suite (about an hour on 12 workers; [v0.3 report](docs/benchmarks/v0.3-mutation-report.md)).
 - `npm run e2e` builds and runs the end-to-end suite in a visible Chromium window (100 ms slow motion), recording a video and a final screenshot of every feature walkthrough under `e2e/artifacts/`. Set `E2E_HEADLESS=1` to run the same suite headless.
 - The suite ends with a head-to-head against R patchwork: 41 layout cases from patchwork's own tests and a timing comparison. It needs R with ggplot2, patchwork, ragg, svglite and jsonlite. It runs `Rscript` from your `PATH`; set `RSCRIPT` to its full path otherwise. The report is written to [`docs/benchmarks/v0.2-r-vs-js-patchwork.md`](docs/benchmarks/v0.2-r-vs-js-patchwork.md).
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collectLegends, effectiveGuides, isCollectedGroup } from '../src/legend'
+import { collectLegends, effectiveGuides, groupId, isCollectedGroup } from '../src/legend'
 import type { Trace } from '../src/types'
 
 // Every fixture has a point: Plotly drops a trace without data, and so does collection (M2 review L2).
@@ -137,4 +137,68 @@ it('leaves typed per-point marker sizes uncollected', () => {
   const trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], name: 'Dots', marker: { color: 'blue', size: new Float32Array([3, 8]) } }
   const out = collectLegends([{ traces: [trace, trace], mode: 'collect' }])
   expect(out[0]![1]!.showlegend).toBeUndefined()
+})
+
+// v0.3 Task 14: the mutation report's surviving mutants in src/legend.ts, each condition of the pooling key alone.
+describe('legend keys, one condition at a time', () => {
+  const pools = (a: Trace, b: Trace = { ...a }) => hidden(collectLegends([{ traces: [a], mode: 'collect' }, { traces: [b], mode: 'collect' }])).length === 1
+  const dots = (marker: Record<string, unknown> = {}, extra: Partial<Trace> = {}): Trace =>
+    ({ type: 'scatter', mode: 'markers', x: [1], y: [1], name: 'T', marker: { color: 'red', ...marker }, ...extra })
+  const line = (style: Record<string, unknown> = {}, extra: Partial<Trace> = {}): Trace =>
+    ({ type: 'scatter', mode: 'lines', x: [1], y: [1], name: 'T', line: { color: 'red', ...style }, ...extra })
+
+  it('pools identical markers, lines and bars, scattergl included', () => {
+    expect(pools(dots())).toBe(true)
+    expect(pools(dots({}, { type: 'scattergl' }))).toBe(true)
+    expect(pools(line())).toBe(true)
+    expect(pools(bar('T', 'red'))).toBe(true)
+    expect(pools(dots({ symbol: 'square', size: 9 }))).toBe(true)
+    expect(pools(line({ dash: 'dot', width: 3 }))).toBe(true)
+    expect(pools(bar('T', 'red'), { ...bar('T', 'red'), marker: { color: 'red', line: { color: '#000', width: 1 } } })).toBe(false)
+  })
+
+  it('never pools an entry whose swatch it cannot share', () => {
+    const apart: Array<[string, Trace]> = [
+      ['showlegend false', dots({}, { showlegend: false })],
+      ['an empty name', dots({}, { name: '' })],
+      ['a number name', dots({}, { name: 3 })],
+      ['a source legend group', dots({}, { legendgroup: 'g' })],
+      ['marker opacity', dots({ opacity: 0.5 })],
+      ['a bar outline width that is not a number', { ...bar('T', 'red'), marker: { color: 'red', line: { color: '#000', width: [1] } } }],
+      ['a bar outline without a colour', { ...bar('T', 'red'), marker: { color: 'red', line: { width: 1 } } }],
+      ['an empty colour', dots({ color: '' })],
+      ['a fill', line({}, { fill: 'tozeroy' })],
+      ['a fill colour', line({}, { fillcolor: 'blue' })],
+      ['a fill pattern', line({}, { fillpattern: { shape: '/' } })],
+      ['a fill gradient', line({}, { fillgradient: { type: 'radial' } })],
+      ['a marker outline', dots({ line: { color: '#000' } })],
+      ['a marker gradient', dots({ gradient: { type: 'radial' } })],
+      ['a marker angle', dots({ angle: 45 })],
+      ['per-point marker colours', dots({ color: ['red', 'blue'] })],
+      ['per-point marker sizes', dots({ size: [3, 8] })],
+      ['per-point marker symbols', dots({ symbol: ['circle', 'square'] })],
+      ['an unset line colour', line({ color: undefined })],
+      ['lines and markers', dots({}, { mode: 'lines+markers' })],
+      ['a box', { type: 'box', y: [1, 2], name: 'T' }],
+    ]
+    for (const [name, trace] of apart) expect(pools(trace), name).toBe(false)
+    expect(pools(dots({ symbol: 'circle' }), dots({ symbol: 'square' })), 'different symbols').toBe(false)
+    expect(pools(dots({ size: 6 }), dots({ size: 9 })), 'different sizes').toBe(false)
+    expect(pools(line({ dash: 'dot' }), line({ dash: 'dash' })), 'different dashes').toBe(false)
+    expect(pools(line({ width: 1 }), line({ width: 4 })), 'different widths').toBe(false)
+    expect(pools(dots({ symbol: 3 }), dots({ symbol: 3 })), 'a numeric symbol').toBe(true)
+  })
+
+  it('links only duplicates: a lone entry keeps its trace as it was', () => {
+    const lone = dots(), other = { ...dots(), name: 'U' }
+    const out = collectLegends([{ traces: [lone], mode: 'collect' }, { traces: [other], mode: 'collect' }])
+    expect(out[0]![0]).toBe(lone)
+    expect(out[1]![0]).toBe(other)
+  })
+
+  it('reads group ids as Plotly does, and tells collected groups from source ones', () => {
+    expect([groupId('g'), groupId(''), groupId(3), groupId(Number.NaN), groupId(true), groupId(undefined)]).toEqual(['g', undefined, '3', undefined, undefined, undefined])
+    expect(isCollectedGroup('js-patchwork:collected:0:1')).toBe(true)
+    for (const other of ['g1', 'js-patchwork:panel:0:g', '', 3, undefined]) expect(isCollectedGroup(other), String(other)).toBe(false)
+  })
 })

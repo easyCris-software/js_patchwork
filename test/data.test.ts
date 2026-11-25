@@ -1,6 +1,6 @@
 // v0.3 M2: Plotly's data rules, read from plotly.js 2.35.2 and 4.3.0 (identical on both).
 import { describe, expect, it } from 'vitest'
-import { dataLength, decodeTypedArraySpec, dropsForNoData } from '../src/data'
+import { dataLength, dataValues, decodeTypedArraySpec, dropsForNoData, isNumeric } from '../src/data'
 import { DROP_TABLE } from './drops.cases'
 
 const b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64')
@@ -38,6 +38,34 @@ describe('typed-array specs', () => {
     expect(decodeTypedArraySpec({ dtype: 'f16', bdata: b64(new Float64Array([1])) })).toBeUndefined()
     // bdata may be an ArrayBuffer.
     expect(Array.from(decodeTypedArraySpec({ dtype: 'f8', bdata: new Float64Array([4, 5]).buffer })!)).toEqual([4, 5])
+  })
+})
+
+// v0.3 Task 14: the mutation report's surviving mutants in src/data.ts.
+describe('data edges the mutation report found untested', () => {
+  it('reads only plain specs and real arrays as data', () => {
+    for (const value of [null, undefined, 3, 'abc', { dtype: 'f8' }, { bdata: 'AAAA' }, { dtype: 8, bdata: 'AAAA' }, new DataView(new ArrayBuffer(8))]) {
+      expect(dataLength(value), String(value)).toBeUndefined()
+      expect(dataValues(value), String(value)).toBeUndefined()
+    }
+    expect(dataLength(new Float64Array(3))).toBe(3)
+    expect(Array.from(dataValues(new Int8Array([1, -1]))!)).toEqual([1, -1])
+  })
+
+  it('counts a base64 spec by its bytes, padding and all', () => {
+    expect(dataLength({ dtype: 'u1', bdata: b64(new Uint8Array([7])) })).toBe(1) // "Bw==": two padding characters
+    expect(dataLength({ dtype: 'u1', bdata: b64(new Uint8Array([7, 8])) })).toBe(2) // "Bwg=": one
+    expect(dataLength(f8([1, 2], '2,x'))).toBe(2) // a shape that is not numbers is no shape: the whole buffer, 1-D
+  })
+
+  it('decodes nothing from a buffer that is not a whole number of items', () => {
+    expect(decodeTypedArraySpec({ dtype: 'f8', bdata: b64(new Uint8Array([1, 2, 3])) })).toBeUndefined()
+    expect(decodeTypedArraySpec({ dtype: 'i2', bdata: new Uint8Array([1, 2, 3]).buffer })).toBeUndefined()
+  })
+
+  it("reads numbers as Plotly's fast-isnumeric does", () => {
+    for (const yes of [0, -1.5, '3', ' 4 ', '1e3']) expect(isNumeric(yes), JSON.stringify(yes)).toBe(true)
+    for (const no of [Number.NaN, Infinity, '', '   ', 'x', null, undefined, true, [1]]) expect(isNumeric(no), String(no)).toBe(false)
   })
 })
 

@@ -110,3 +110,39 @@ describe('shared colour axes', () => {
     expect(() => compose(onAxis([heat([[0, 1]])], { coloraxis: { colorbar: { xref: 'container' } } }))).toThrow(expect.objectContaining({ code: 'unsupported-feature' }))
   })
 })
+
+// v0.3 Task 14: each part of a colour axis's identity on its own (the mutation report's survivors).
+describe('colour-axis identity, one part at a time', () => {
+  const id = (axis: Layout, traces: Trace[] = [heat([[0, 1]])]) => colourAxisIdentity(axis, traces, 'coloraxis')
+  const base = id({ colorscale: 'Viridis' })
+
+  it('changes with the scale, range, midpoint and drawing', () => {
+    expect(base).toBeDefined()
+    expect(id({ colorscale: 'Viridis' })).toBe(base)
+    const differs: Array<[string, string | undefined]> = [
+      ['an explicit range', id({ colorscale: 'Viridis', cmin: 0, cmax: 5 })],
+      ['a reversed scale', id({ colorscale: 'Viridis', reversescale: true })],
+      ['autocolorscale', id({ colorscale: 'Viridis', autocolorscale: false })],
+      ['a midpoint', id({ colorscale: 'Viridis', cmid: 0.5 })],
+      ['another scale', id({ colorscale: 'Reds' })],
+      ['contour drawing', id({ colorscale: 'Viridis' }, [{ type: 'contour', z: [[0, 1]], coloraxis: 'coloraxis' }])],
+      ['a bar setting', id({ colorscale: 'Viridis', colorbar: { ticklen: 9 } })],
+    ]
+    for (const [name, other] of differs) expect(other, name).not.toBe(base)
+    expect(id({ colorscale: 'Viridis', cmin: 0, cmax: 5 })).not.toBe(id({ colorscale: 'Viridis', cmin: 0, cmax: 6 }))
+    expect(id({ colorscale: 'Viridis', cmin: 0, cmax: 5, cauto: true }), 'cauto reads the data range').toBe(base)
+    expect(id({ colorscale: 'Viridis', cmin: 0 }), 'one bound alone is no range').toBe(base)
+    expect(id({ colorscale: 'NotAScale' }), 'an invalid scale is the default').toBe(id({}))
+  })
+
+  it('reads the range from the traces that can draw on the axis', () => {
+    expect(id({ colorscale: 'Viridis' }, [heat([[0, 1]]), heat([[0, 5]], { visible: false })]), 'a removed trace').toBe(base)
+    expect(id({ colorscale: 'Viridis' }, [heat([[0, 1]]), heat([])]), 'a trace without data').toBe(base)
+    expect(id({ colorscale: 'Viridis' }, [heat([[0, 1]]), heat([[0, 5]], { coloraxis: 'coloraxis2' })]), 'a trace on another axis').toBe(base)
+    expect(id({ colorscale: 'Viridis' }, [heat([[0, 1]]), heat([[1, 0]])]), 'traces that agree').toBe(base)
+    expect(id({ colorscale: 'Viridis' }, [heat([[0, 1]]), heat([[0, 5]])]), 'traces that disagree').toBeUndefined()
+    expect(id({ colorscale: 'Viridis' }, [heat([[0, 1]]), heat([[0, 5]], { visible: 'legendonly' })]), 'a legend-only trace counts').toBeUndefined()
+    expect(id({ colorscale: 'Viridis' }, [{ type: 'histogram2d', x: [1, 2], y: [1, 2], coloraxis: 'coloraxis' }]), 'a binned range').toBeUndefined()
+    expect(id({ colorscale: 'Viridis' }, []), 'no trace').toBeUndefined()
+  })
+})
