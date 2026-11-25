@@ -137,6 +137,37 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     }))
     return { style, size: legendSize(texts, style, plotPx.width, groups, titles), horizontal: style.orientation === 'h' }
   }
+  /**
+   * Whether a legend click can hide this trace of a collect-scope plot on its own (M2 review F4), read from its
+   * source as compose routes it: the scope draws a legend, the plot lists entries in it, and the trace has an entry
+   * of its own or shares a legend group with an item that has one.
+   */
+  const hideableInScope = (node: PanelNode, index: number, trace: Trace, scopeLegend: boolean) => {
+    if (!scopeLegend || !contributes(node)) return false
+    const listed = (t: Trace, k: number) => listsEntry({ ...t, visible: finalVisible(node.id, k, t) })
+    if (listed(trace, index)) return true
+    const group = groupId(trace.legendgroup)
+    if (group === undefined) return false
+    const shapes = Array.isArray(node.figure.layout?.shapes) ? (node.figure.layout!.shapes as unknown[]) : []
+    return node.figure.data.some((t, k) => k !== index && groupId(t.legendgroup) === group && listed(t, k)) ||
+      shapes.some(s => isObj(s) && s.showlegend === true && s.visible !== false && groupId(s.legendgroup) === group)
+  }
+  /**
+   * Which of a collect scope's drawn bars stand (in creation order): a bar merges into an earlier standing bar
+   * that draws the same guide and stays drawn whenever its own trace is drawn. That holds when no legend click can
+   * hide the earlier bar's trace on its own, or when the same click hides both (one legend group of one plot,
+   * toggled as a group). Otherwise a click could leave a drawn trace without its bar (M2 review F4). The strip's
+   * room (before layout) and the bars' placement (after it) both use this, so they agree (M3 gate, reviewer A I1).
+   */
+  const standingOf = (bars: ReadonlyArray<{ node: PanelNode; index: number; trace: Trace; identity: string | undefined }>, scopeLegend: boolean, style: Layout) => {
+    const standing: typeof bars[number][] = []
+    return bars.map(e => {
+      const merges = e.identity !== undefined && standing.some(s => s.identity === e.identity && (!hideableInScope(s.node, s.index, s.trace, scopeLegend) ||
+        (s.node === e.node && groupId(s.trace.legendgroup) !== undefined && groupId(s.trace.legendgroup) === groupId(e.trace.legendgroup) && pools(style))))
+      if (!merges) standing.push(e)
+      return !merges
+    })
+  }
   const ownLegends = new Map<PanelNode, LegendPlan | null>()
   /** A plot's own legend outside every collect scope: when Plotly would show one for it alone. */
   const ownLegendOf = (node: PanelNode): LegendPlan | undefined => {
@@ -185,23 +216,21 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const scopeGuidesOf = (node: CompositionNode) => {
     let guides = scopeGuides.get(node)
     if (guides !== undefined) return guides
-    const seen = new Set<string>(), distinct: Record<string, unknown>[] = []
+    const distinct: Record<string, unknown>[] = []
     const room = { right: 0, bottom: 0 }
     const panels = scopePanels(node)
     for (const panel of panels) {
       const own = axisRoom(panel.figure)
       room.right = Math.max(room.right, own.right); room.bottom = Math.max(room.bottom, own.bottom)
     }
-    // Bars of one identity take room once, unless the first in creation order (the one that stands) was dragged.
+    // Room for the bars that will stand in the strip: those that stand (in creation order) and were not dragged.
+    const legend = panels.some(contributes) ? legendPlan(panels, true) : undefined
     const rank = (n: PanelNode) => { const k = n.id === undefined ? -1 : options.panelOrder?.indexOf(n.id) ?? -1; return k < 0 ? Infinity : k }
-    for (const panel of [...panels].sort((a, b) => rank(a) - rank(b))) {
-      for (const e of barsOf(panel)) {
-        const identity = barIdentity(e.trace, e.host)
-        if (identity !== undefined) { if (seen.has(identity)) continue; seen.add(identity) }
-        if (!dragged(panel, e.index)) distinct.push(e.bar)
-      }
-    }
-    scopeGuides.set(node, guides = { distinct, room, legend: panels.some(contributes) ? legendPlan(panels, true) : undefined })
+    const entries = [...panels].sort((a, b) => rank(a) - rank(b))
+      .flatMap(panel => barsOf(panel).map(e => ({ node: panel, index: e.index, trace: e.trace, bar: e.bar, identity: barIdentity(e.trace, e.host) })))
+    const stands = standingOf(entries, legend !== undefined, legend?.style ?? {})
+    entries.forEach((e, k) => { if (stands[k] && !dragged(e.node, e.index)) distinct.push(e.bar) })
+    scopeGuides.set(node, guides = { distinct, room, legend })
     return guides
   }
   /** The strips a collect scope needs for its distinct bars and its legend, beyond the widest axis labels of its panels. */
@@ -491,34 +520,15 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     })
   })
 
-  // Collected bars (M1; M2 review F4), on the routed and collected traces: per scope, in creation order, a drawn bar
-  // stands in the scope strip unless an earlier standing bar draws the same guide and stays drawn whenever this
-  // one's trace is drawn. That holds when no legend click can hide the earlier bar's trace, or when the clicks that
-  // hide it hide this one too (one legend group, toggled as a group). Otherwise a click could leave this trace
-  // drawn with no bar, in the editor and in a figure drawn with Plotly alone. A bar whose identity cannot be
-  // established is unique and always stands.
+  // Collected bars (M1; M2 review F4): per scope, in creation order, the bars `standingOf` keeps stand in the scope
+  // strip (or float, when dragged); the others are hidden. A bar whose identity cannot be established always stands.
   const rankOf = new Map(order.map((i, rank) => [i, rank] as const))
-  const composed = (e: { i: number; index: number }) => traces[rankOf.get(e.i)!]![e.index]!
-  /** Legend groups holding an item a click can hide (an entry of its own, a trace's or a listed shape's). */
-  const clickableGroups = new Set<string>()
-  if (legends.length > 0) {
-    order.forEach((i, rank) => {
-      for (const t of traces[rank]!) { const g = groupId(t.legendgroup); if (g !== undefined && listsEntry(t)) clickableGroups.add(g) }
-      for (const s of remapped[i]!.shapes) {
-        const g = groupId(namespaceLegendGroup(s, rank).legendgroup)
-        if (g !== undefined && s.showlegend === true && s.visible !== false) clickableGroups.add(g)
-      }
-    })
-  }
-  const hideable = (t: Trace) => legends.length > 0 && (listsEntry(t) || clickableGroups.has(groupId(t.legendgroup) ?? ''))
-  const staysWith = (earlier: Trace, later: Trace, style: Layout) =>
-    !hideable(earlier) || (groupId(earlier.legendgroup) !== undefined && groupId(earlier.legendgroup) === groupId(later.legendgroup) && pools(style))
-  const scopeEntries = new Map<number, Array<{ i: number; index: number; host: BarHost; bar: Record<string, unknown>; identity: string | undefined }>>()
+  const scopeEntries = new Map<number, Array<{ i: number; node: PanelNode; index: number; trace: Trace; host: BarHost; bar: Record<string, unknown>; identity: string | undefined }>>()
   for (const i of order) {
     const p = placed[i]!
     if (p.mode !== 'collect' || p.scope === undefined) continue
     const list = scopeEntries.get(p.scope) ?? []
-    for (const e of barsOf(p.node)) list.push({ i, index: e.index, host: e.host, bar: e.bar, identity: barIdentity(e.trace, e.host) })
+    for (const e of barsOf(p.node)) list.push({ i, node: p.node, index: e.index, trace: e.trace, host: e.host, bar: e.bar, identity: barIdentity(e.trace, e.host) })
     scopeEntries.set(p.scope, list)
   }
   const patchHost = (e: { i: number; index: number; host: BarHost }, patch: Record<string, unknown>) => {
@@ -531,11 +541,11 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   for (const [scope, entries] of scopeEntries) {
     const frame = scopeFrames.get(scope)
     if (frame === undefined) continue
-    const style = scopeLegends.get(scope)?.plan.style ?? {}, standing: typeof entries = []
-    for (const e of entries) {
-      const merged = e.identity !== undefined && standing.some(s => s.identity === e.identity && staysWith(composed(s), composed(e), style))
-      if (merged) patchHost(e, { showscale: false }); else { standing.push(e); standingBars.add(`${e.i}|${e.index}`) }
-    }
+    const plan = scopeLegends.get(scope)?.plan, stands = standingOf(entries, plan !== undefined, plan?.style ?? {}), standing: typeof entries = []
+    entries.forEach((e, k) => {
+      if (!stands[k]) { patchHost(e, { showscale: false }); return }
+      standing.push(e); standingBars.add(`${e.i}|${e.index}`)
+    })
     // A dragged bar that stands floats at its place, with its length along the scope; the others share the strip.
     const inStrip = standing.filter(e => !dragged(placed[e.i]!.node, e.index))
     const bars = placeColourBars(inStrip.map(e => e.bar), frame)

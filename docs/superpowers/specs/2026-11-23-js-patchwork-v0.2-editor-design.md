@@ -117,9 +117,9 @@ interface Recipe {
 }
 // Amended 2026-11-24 (guides plan, M2): there is no figure-wide legend. A dragged legend's position is stored on its
 // owner: `RecipePanel.legend` for a plot's own legend, `RecipeComposition.legend` for a collect scope's legend.
-interface GuidePosition { x: number; y: number; xanchor: 'left' | 'center' | 'right'; yanchor: 'top' | 'middle' | 'bottom' } // paper fractions
+interface GuidePosition { x: number; y: number; xanchor: 'left' | 'center' | 'right'; yanchor: 'top' | 'middle' | 'bottom' } // page fractions of the whole figure, y up
 type RecipeNode = RecipePanel | RecipeSpacer | RecipeComposition
-interface RecipeComposition { kind: 'composition'; id: string; layout: LayoutSpec; children: RecipeNode[] }
+interface RecipeComposition { kind: 'composition'; id: string; layout: LayoutSpec; children: RecipeNode[]; legend?: GuidePosition }  // legend: the collect scope it starts
 interface RecipeSpacer { kind: 'spacer'; id: string }
 interface RecipePanel {
   kind: 'panel'
@@ -133,7 +133,8 @@ interface RecipePanel {
   traces?: Record<string, { visible: true | 'legendonly' }>   // uid:<uid> or revision-bound index
   shapes?: Record<string, { visible: true | 'legendonly' }>   // name:<name> or revision-bound index
   notes?: Note[]
-  colorbars?: Record<string, { x: number; y: number }>  // dragged colour bars by trace owner key, in paper fractions (amended 2026-11-24)
+  legend?: GuidePosition                    // its own dragged legend (amended 2026-11-24)
+  colorbars?: Record<string, GuidePosition>  // dragged colour bars by trace owner key (amended 2026-11-24)
 }
 interface AxisOverride { title?: string | null; range?: [number | string, number | string] | 'auto'; rangeFacts?: AxisFacts; style?: AxisStyle }   // rangeFacts: the axis type and categories when the range was set
 interface Note { id: string; text: string; x: number; y: number; xanchor?: string; yanchor?: string; font?: Font; bgcolor?: string; bordercolor?: string; borderwidth?: number }
@@ -311,7 +312,7 @@ Operations are pure. By default `(recipe, …) → Recipe`. `equalSizes` returns
 **Guide positions** (amended 2026-11-24)
 - `setLegendPosition(r, owner, position | undefined)` stores or clears a dragged legend's position. `owner` is the id of the panel that owns the legend, or of the composition that starts its collect scope.
 - `setColourBarPosition(r, panel, traceKey, position | undefined)` stores or clears one dragged colour bar, keyed by the trace's owner key.
-- Both take a `GuidePosition`: paper fractions plus the anchors the guide had when it was dropped, because Plotly reports a drag against them. `composeRecipe` clamps a stored position to the figure's container.
+- Both take a `GuidePosition`: page fractions of the whole figure plus the anchors the guide had when it was dropped, because Plotly reports a drag against them. `composeRecipe` clamps a stored position to the figure and writes it in paper coordinates with its final margins and size.
 
 ## 8. Safety checks for ranges and links
 
@@ -413,8 +414,8 @@ const editor = createEditor(element, {
 | Panel title | its panel | yes | snaps back: placed by layout |
 | Subtitle, caption, figure title | the page | yes | snaps back |
 | Tag | position | no: text snaps back, with warning `tags-follow-order` | snaps back |
-| Legend (amended 2026-11-24) | its plot, or its collect scope; stays where dropped | no | yes, through Plotly's own legend drag. A drag of `legend<N>` maps through `meta.legends` to its owner, and is stored as that owner's `legend` in paper coordinates, with its anchors, clamped to the figure. The dragged legend floats and its owner takes back its strip. |
-| Colour bar (amended 2026-11-24) | its trace's panel; stays where dropped | no | yes, through Plotly's own colour-bar drag; stored in the panel's `colorbars` by trace owner key, in paper coordinates. The dragged bar floats and its panel takes back its strip. |
+| Legend (amended 2026-11-24) | its plot, or its collect scope; stays where dropped | no | yes, through Plotly's own legend drag. A drag of `legend<N>` maps through `meta.legends` to its owner, and is stored as that owner's `legend` as a page position, with its anchors, clamped to the figure. The dragged legend floats and its owner takes back its strip. |
+| Colour bar (amended 2026-11-24) | its trace's panel; stays where dropped | no | yes, through Plotly's own colour-bar drag; stored in the panel's `colorbars` by trace owner key, as a page position with its anchors. The dragged bar floats and its panel takes back its strip. |
 
 `resetGuides()` returns every legend and colour bar to its automatic position in one undo step.
 

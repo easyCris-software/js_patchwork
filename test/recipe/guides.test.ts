@@ -135,3 +135,19 @@ describe('stored guide positions in the recipe', () => {
     expect(Math.max(...metaOf(hidden.layout).panels.map(p => p.rect.x1))).toBeLessThan(0.95) // the strip is back
   })
 })
+
+describe('M3 gate', () => {
+  it('keeps strip room for a listed bar that stands beside its dragged twin (reviewer A I1)', () => {
+    // Two listed coloured scatters: a legend click could hide either alone, so both bars stand (M2 review F4).
+    const listed = (): Figure => ({ data: [{ type: 'scatter', mode: 'markers', name: 'p', x: [1, 2], y: [1, 2], marker: { color: [1, 2], colorbar: {} } }] })
+    const s = { a: listed(), b: listed() }
+    // The scope's legend is dragged too, so only the bars ask for strip room.
+    const r = setLegendPosition(setColourBarPosition(createRecipe(['a', 'b'], { guides: 'collect' }), 'p2', barKey(s, 'a'), at(0.5, 0.95, 'center', 'top')), 'g1', at(0.1, 0.1))
+    const out = composeRecipe(r, s, size), right = Math.max(...metaOf(out.layout).panels.map(p => p.rect.x1))
+    expect(right).toBeLessThan(0.95) // the scope keeps a strip for the bar that stands
+    const standing = (out.data[1]!.marker as Layout).colorbar as Layout
+    expect(standing).toMatchObject({ xref: 'paper' })
+    expect(standing.x as number).toBeGreaterThanOrEqual(right - 1e-9)
+    expect(standing.x as number).toBeLessThan(1)
+  })
+})

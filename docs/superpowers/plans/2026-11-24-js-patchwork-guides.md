@@ -58,7 +58,7 @@ The Plotly column was measured on 2026-11-24 in headless Chromium on 2.35.2 and 
 | Room for guides | Auto-margin works only at the figure's outer edges: a bar at x=1.02 widened the right margin from 20 to 93 px, and a bar inside the plot area got nothing. There is never any room between panels. | No room. Plotly's auto-margin shrinks every panel. | M1, Task 5: room is added to the track, so the plotting areas keep their weights. In R, `p3_bar \| p1` has panels of 392 and 393 px. |
 | Collected guides | Not a Plotly concept. R patchwork drops a guide only when its whole drawn form is `all.equal` to an earlier one (`patchwork:::collapse_guides`). | Legend entries are deduplicated per scope. | M1, Task 6: the drawn representation is compared, conservatively. |
 | Legend per plot (R patchwork's default) | Several legends (`legend`, `legend2`, …), each placed by `x`/`y`; `trace.legend` and `shape.legend` route entries | One legend at the figure edge, holding every plot's entries, even with `guides: 'collect'`. A source's `layout.legend` is dropped (`src/merge.ts:17`). | M2 (Tasks 8–11) |
-| Legend drag (`edits.legendPosition`) | `plotly_relayout {"legend.x", "legend.y"}` (or `legend2.x`…) in page fractions, which can be negative, with the anchors unchanged | The flag is off. | M3, Task 13 |
+| Legend drag (`edits.legendPosition`) | `plotly_relayout {"legend.x", "legend.y"}` (or `legend2.x`…) in paper fractions of the plotting area the drag was measured against (outside 0–1 beyond it), with the anchors unchanged (Task 13, measured) | The flag is off. | M3, Task 13 |
 | Colour bar drag (`edits.colorbarPosition`) | `plotly_restyle [{"marker.colorbar.x", "marker.colorbar.y"}, [i]]`, or `colorbar.x` and `colorbar.y` for the heatmap family | The flag is off, and those restyle keys are ignored (`src/editor/map-events.ts:262`). | M3, Task 13 |
 | A source's own secondary legends (`legend2`…) | Drawn as `g.legend` and `g.legend2`. Dragging `legend2` emits `legend2.x` and `legend2.y`. | Refused (`src/remap.ts:358`, `:392`, `:396`). | Stays refused; compose assigns legend ids itself (M2) |
 | Shared colour scale (`coloraxis`) | One bar for many traces | Refused (`src/remap.ts:336`, `:370`). | M4 (go-ahead needed) |
@@ -251,7 +251,7 @@ The maintainer's standing authorization for gate fixes applies (2026-11-23).
 | **M1 — Colour bars drawn per panel** | 1–7 | spec amendment, predeclared acceptance, the detector, legacy titles, placement, track strips, collection, fixtures and walkthroughs | `npm test && npm run typecheck && npm run test:render`, then `npm run e2e` from a clean `bench/out` |
 | **M2 — Per-panel legends** (amended after M1) | 8–11 | predeclared R legend placement, which plots show a legend, one Plotly legend per plot or collect scope, legend room and stacking with bars, test selectors, walkthrough | `npm test && npm run typecheck && npm run test:render`, then `npm run e2e` from a clean `bench/out` |
 | **M3 — Draggable guides** | 12–14 | stored legend and bar positions, floating guides, legend and bar drags, `resetGuides()`, docs, headed walkthroughs | as M2 |
-| **M4 — Shared colour scales** (outline) | 15–16 | Needs the maintainer's go-ahead after M3 | — |
+| **M4 — Shared colour scales** (detailed after the go-ahead) | 15–16 | shared colour axes renamed, placed and collected; colour-axis bar drags; docs | as M2 |
 
 **The parity run is red from Task 2 until Task 7, by design.**
 - Task 2 declares the outcomes M1 must reach, and Task 7 is where they turn green.
@@ -857,13 +857,64 @@ Steps:
 
 ---
 
-## M4 — Shared colour scales (outline; needs the maintainer's go-ahead)
+## M4 — Shared colour scales (detailed 2026-11-24, after the maintainer's go-ahead)
 
-- **Task 15.**
-  - A source's `coloraxis*` is renamed per panel (`coloraxis<N>`), and its bar is placed like a trace bar.
-  - Identical colour axes merge in collect scopes, under the same rule as trace bars (M2 review F4).
-  - Lift the `coloraxis` refusals at `src/remap.ts:336` and `:370`.
-- **Task 16, head-to-head.** If R cases with discrete legends are added, their outcomes are predeclared first, as Task 2 did.
+**Measurements** (probes/probe-coloraxis.mjs and probe-coloraxis2.mjs, plotly.js 2.35.2 and 4.3.0, identical):
+- One bar per `layout.coloraxis<N>` that a trace uses, unless the axis sets `showscale: false`. A trace uses an axis through `coloraxis` (heatmap, contour, histogram2d, histogram2dcontour), `marker.coloraxis` with an array `marker.color` on drawn markers, `marker.line.coloraxis` with an array colour, or `line.coloraxis` (parcoords, parcats).
+- No bar for: a scalar colour; a lines-only scatter; an axis no trace uses; an axis used only by `visible: false` or empty traces. A `legendonly` trace keeps the bar, even when it is the axis's only trace.
+- The automatic range is the union of the visible traces' colour data; explicit `cmin`/`cmax` win. A trace's own `colorscale` and `colorbar` are ignored while it uses an axis.
+- A drag of an axis's bar reports `relayout {"coloraxis<N>.colorbar.x", "….y"}`: its value plus the drag's offset in paper fractions, as a trace bar's restyle does.
+
+**Design.**
+- **Renamed per panel.** Each panel's colour axes get fresh ids in creation order (`coloraxis`, `coloraxis2`, …), like x and y axes. References are rewritten, and `PanelMeta.colorAxes` (additive) maps source id to output id.
+- **Placed like a trace bar.** A panel's drawn colour-axis bars stand in its strip beside its trace bars. They are placed by the same `placeColourBars`, written to `layout[<out>].colorbar`, and their legacy titles are normalized.
+- **Collected by re-pointing.** In a collect scope, colour axes that draw the same guide merge into the first in creation order: the later axes' traces point at it, and the later axes are not written. "The same guide" is the same scale with `reversescale`, the same range (explicit, else the union of their traces' colour data, where a `histogram2d` automatic range is never known), and every bar setting except its place. Plotly draws an axis's bar whatever its traces' visibility, so one merged axis keeps its bar while any of its traces is drawn. That is the M2 review F4 guarantee, without F4's hideable rule.
+- **Dragged.** A colour-axis bar is stored in `RecipePanel.colorbars` under the key `coloraxis:<source id>`. It floats like a trace bar, and its drag is mapped through `PanelMeta.colorAxes`.
+- **Unchanged.** The trace-bar rules stay as they are; there are no new error codes; the recipe stays at version 1 and meta at `'0.2'`.
+
+### Task 15: Shared colour axes in compose
+
+**Files:** `src/remap.ts` (lift the refusals in `validate`; rename; `colorAxes`), `src/axes.ts` (`AxisAllocator.colourAxis()`), `src/guides.ts`, `src/compose.ts`, `src/types.ts`. **Tests:** `test/guides.cases.ts`, `test/colour-axes.test.ts`, `test-render/guides.test.ts`, `test/remap.test.ts`, `test/guides.test.ts`.
+
+**Interfaces:**
+- `usedColourAxes(trace: Trace, visible?: unknown): string[]`, in `src/guides.ts`: the source colour-axis ids this trace uses, in the sense measured above. `visible` is the final visibility, and a `visible: false` or empty trace uses none.
+- `colourAxisIdentity(axis: Obj, traces: readonly Trace[]): string | undefined`, in `src/guides.ts`: `undefined` means unique.
+- `PanelMeta.colorAxes?: Record<string, string>`.
+
+- [ ] **Step 1: Write the failing tests.**
+  - The `COLOUR_AXIS_TABLE` rows (the measured cases), and the render oracle `matches the drawn colour-axis bars for every case` on both bundles.
+  - Unit tests:
+    - `renames each panel's colour axes and rewrites their references`;
+    - `places a panel's colour-axis bar in its strip beside its trace bars`;
+    - `reserves no strip for an axis no drawn trace uses`;
+    - `merges identical colour axes of a collect scope into the first`;
+    - `keeps colour axes with different scales or ranges apart`;
+    - `never merges a histogram2d axis with an automatic range`.
+  - Render: `two plots on one shared scale draw one bar, which a legend click keeps`, on both bundles: hide the first plot's trace, and the bar remains with the second plot's range.
+  - Rewrite the refusal tests (`remap.test.ts`, `guides.test.ts`).
+- [ ] **Step 2: Run** `npx vitest run test/colour-axes.test.ts test/guides.test.ts test/remap.test.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** it.
+- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(guides): shared colour scales per panel, collected by re-pointing`.
+
+### Task 16: Drag colour-axis bars; docs
+
+**Files:** `src/recipe/compose-recipe.ts` (keys `coloraxis:<id>`), `src/compose.ts` (`ComposeInternal.floating.axes`), `src/editor/map-events.ts`, `README.md`, the spec; the editor demo's `bars` recipe gains a plot on a colour axis. **Tests:** `test/recipe/guides.test.ts`, `test/editor/map-guides.test.ts`, `test-render/checks/legend.ts` (`editor-colour-axis-drag`), `e2e/features.ts` (+ `compose-shared-colour-scales`, `editor-colour-axis-drag`; coverage `[23, 38, 3]`), `e2e/01-compose.e2e.ts`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `a dragged colour-axis bar floats and its strip is given back`;
+  - `skips a stored colour-axis bar whose axis no longer draws`;
+  - `maps a colour-axis bar drag through PanelMeta.colorAxes`;
+  - the editor check `editor-colour-axis-drag` (both bundles: moved by the dragged px within 6 px, room given back, undo);
+  - the compose walkthrough `compose-shared-colour-scales`.
+- [ ] **Step 2: Run** them. Expected: FAIL.
+- [ ] **Step 3: Implement** it, and update the README (shared colour axes leave the limits list) and the spec.
+- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render && npm run e2e`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(editor): drag colour-axis bars; docs`.
+
+**Not taken: the outline's head-to-head task.** It applied only if R cases with discrete legends were added, and none were. Colour axes have no R counterpart beyond the continuous scales Task 2 already declares.
+
+**→ M4 gate,** as the earlier gates.
 
 ---
 
