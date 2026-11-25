@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { AxisAllocator } from '../src/axes'
+import { composeRecipe } from '../src/recipe/compose-recipe'
+import { createRecipe } from '../src/recipe/create'
+import { setTraceVisibility } from '../src/recipe/edits'
+import { ownerKey } from '../src/recipe/sources'
 import { discoverAxes, remapPanel } from '../src/remap'
 import type { Figure, Layout, Trace } from '../src/types'
 import { deepFreeze, fig } from './helpers'
@@ -291,4 +295,24 @@ it('uses the automatic anchor for invalid spellings or values', () => {
     const f = fig({}, { annotations: [{ xref:'paper', yref:'paper', showarrow:false, x:0.1, y:0.9, xanchor,yanchor }] })
     expect(remapPanel(f,cell,used(),'p2').annotations[0]).toMatchObject({xanchor:'left',yanchor:'top'})
   }
+})
+
+describe('the container-bar refusal and final visibility', () => {
+  const containerHeat = (extra: Partial<Trace> = {}): Figure =>
+    ({ data: [{ type: 'heatmap', z: [[0, 1]], colorbar: { xref: 'container', x: 0.9, y: 0.5 }, ...extra }] })
+  /** Composes source `a` through a recipe that sets its first trace's visibility. */
+  const composeWith = (source: Figure, visible: true | 'legendonly') => () => {
+    const r = setTraceVisibility(createRecipe(['a']), 'p2', ownerKey('trace', source.data, 0, 'a'), visible)
+    return composeRecipe(r, { a: source }, { width: 640, height: 480 })
+  }
+
+  it('refuses container-referenced bars by final visibility (K13)', () => {
+    expect(composeWith(containerHeat({ visible: 'legendonly' }), true)).toThrow(expect.objectContaining({ code: 'unsupported-feature' }))
+    expect(composeWith(containerHeat(), 'legendonly')).not.toThrow()
+    const axisOnly: Figure = {
+      data: [{ type: 'heatmap', z: [[0, 1]], coloraxis: 'coloraxis', visible: false }],
+      layout: { coloraxis: { colorbar: { xref: 'container' } } },
+    }
+    expect(composeWith(axisOnly, true)).toThrow(expect.objectContaining({ code: 'unsupported-feature' }))
+  })
 })

@@ -156,7 +156,7 @@ export function remapPanel(
   const fail = (code: ComposeErrorCode, path: string, why: string): never => {
     throw new ComposeError(code, `Panel "${panelId}" ${path}: ${why}`, [panelId])
   }
-  validate(figure, layout, fail)
+  validate(figure, layout, fail, visible)
   const { sorted, sourceKey, traceAxes, annotations, shapes, images, selections, decorations } = discover(figure)
 
   // Plotly's default ref is the figure's first axis that a trace or an explicit
@@ -382,6 +382,8 @@ function validate(
   figure: Figure,
   layout: Obj,
   fail: (code: ComposeErrorCode, path: string, why: string) => never,
+  /** A trace's final visibility (K13): a bar the recipe reveals is refused, and one it hides is not. */
+  visible?: (index: number, trace: Trace) => unknown,
 ) {
   figure.data.forEach((trace, i) => {
     const type = traceType(trace)
@@ -392,7 +394,7 @@ function validate(
       fail('unsupported-feature', `data[${i}].legend`, 'secondary legends are not supported')
     }
     if (nonEmpty(trace.transforms)) fail('unsupported-feature', `data[${i}].transforms`, 'transforms are not supported')
-    for (const host of visibleColourBars(trace)) {
+    for (const host of visibleColourBars(trace, visible ? visible(i, trace) : trace.visible)) {
       const bar = barOf(trace, host)
       if (bar?.xref === 'container' || bar?.yref === 'container') {
         fail('unsupported-feature', `data[${i}].${host === '' ? '' : `${host}.`}colorbar`, 'colour bars positioned against the container are not supported')
@@ -424,7 +426,7 @@ function validate(
     if (/^legend\d+$/.test(key)) fail('unsupported-feature', `layout.${key}`, 'secondary legends are not supported')
   }
   // A shared colour axis's bar is placed like a trace's (guides plan, M4), so the same refusal applies.
-  for (const id of drawnColourAxes(figure)) {
+  for (const id of drawnColourAxes(figure, visible)) {
     const bar = isObj(layout[id]) && isObj((layout[id] as Obj).colorbar) ? ((layout[id] as Obj).colorbar as Obj) : undefined
     if (bar?.xref === 'container' || bar?.yref === 'container') {
       fail('unsupported-feature', `layout.${id}.colorbar`, 'colour bars positioned against the container are not supported')
