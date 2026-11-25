@@ -1,3 +1,4 @@
+import { COLLECTION_EXPECTED, isAxisCollection } from '../collect/options'
 import { parseDesign } from '../design'
 import { ComposeError } from '../errors'
 import { gridHints } from '../placement'
@@ -43,7 +44,8 @@ const plainObject = (v: unknown, path: string) => { if (!isObj(v)) fail('bad-val
 const objectOrNull = (v: unknown, path: string) => { if (v !== null && !isObj(v)) fail('bad-value', path, 'expected an object or null') }
 
 function layoutSpec(v: unknown, path: string) {
-  const layout = object(v, path, ['ncol', 'nrow', 'byrow', 'widths', 'heights', 'design', 'guides', 'mergeLegends', 'tagLevel'])
+  const layout = object(v, path, ['ncol', 'nrow', 'byrow', 'widths', 'heights', 'design', 'guides', 'mergeLegends', 'tagLevel', 'axes', 'axisTitles'])
+  for (const key of ['axes', 'axisTitles']) optional(layout, key, path, (c, p) => { if (!isAxisCollection(c)) fail('bad-value', p, COLLECTION_EXPECTED) })
   for (const key of ['ncol', 'nrow']) optional(layout, key, path, (n, p) => { if (!isPositiveInteger(n)) fail('bad-value', p, 'expected a positive integer') })
   optional(layout, 'byrow', path, boolean)
   optional(layout, 'mergeLegends', path, boolean)

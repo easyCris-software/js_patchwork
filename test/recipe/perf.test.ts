@@ -26,7 +26,7 @@ it('exports every operation, the meta types and the constants', async () => {
   const api = await import('../../src/index')
   for (const name of ['toRecipe', 'addPanel', 'removePanel', 'replaceSource', 'setTrackSizes', 'setPanelTitle', 'setAxisTitle', 'addNote', 'updateNote', 'removeNote',
     'setSourceAnnotation', 'setFigureText', 'setAxisRange', 'copyRange', 'setTraceVisibility', 'setShapeVisibility', 'setSliceVisibility',
-    'setFigureSize', 'unlinkAxes', 'setMergeLegends', 'setAxisStyle', 'RECIPE_FORMAT', 'AXIS_STYLE_KEYS', 'TEXT_STYLE_KEYS', 'LINE_STYLE_KEYS'])
+    'setFigureSize', 'unlinkAxes', 'setMergeLegends', 'setAxisCollection', 'setAxisStyle', 'RECIPE_FORMAT', 'AXIS_STYLE_KEYS', 'TEXT_STYLE_KEYS', 'LINE_STYLE_KEYS'])
     expect(api).toHaveProperty(name)
   for (const internal of ['composeTree', 'applyLinks', 'applyOverrides']) expect(api).not.toHaveProperty(internal)
 })

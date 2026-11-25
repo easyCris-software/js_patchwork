@@ -1,3 +1,4 @@
+import { isAxisCollection } from './collect/options'
 import type { AnnotationSpec, CompositionNode, Figure, LayoutSpec, Node, PanelNode, SpacerNode } from './types'
 
 /** True for a plain Plotly figure: an object with a `data` array and no node `kind`. */
@@ -14,8 +15,18 @@ export function toNode(child: Node | Figure): Node {
   if (isFigure(child)) return plot(child)
   if (child?.kind === 'spacer' || (child?.kind === 'panel' && isFigure(child.figure))) return child
   if (child?.kind === 'composition' && Array.isArray(child.children) &&
-      child.layout !== null && typeof child.layout === 'object' && !Array.isArray(child.layout)) return child
+      child.layout !== null && typeof child.layout === 'object' && !Array.isArray(child.layout)) {
+    checkCollection(child.layout)
+    return child
+  }
   throw new TypeError('Expected a Plotly figure with a data array, a panel, a spacer or a composition.')
+}
+
+/** Raw layouts take the same collection values a recipe does (axis-collection spec §5). */
+function checkCollection(layout: LayoutSpec) {
+  for (const key of ['axes', 'axisTitles'] as const) {
+    if (layout[key] !== undefined && !isAxisCollection(layout[key])) throw new TypeError(`layout.${key} must be keep, collect, collect_x or collect_y.`)
+  }
 }
 
 export function plot(figure: Figure, opts: { id?: string } = {}): PanelNode {
@@ -29,6 +40,7 @@ export function spacer(): SpacerNode {
 
 export function wrap(children: Array<Node | Figure>, layout: LayoutSpec = {}): CompositionNode {
   if (!Array.isArray(children)) throw new TypeError('wrap() expects an array of children.')
+  checkCollection(layout)
   return { kind: 'composition', children: Array.from(children, toNode), layout: { ...layout } }
 }
 

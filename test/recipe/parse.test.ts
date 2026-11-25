@@ -20,6 +20,8 @@ it.each([
   ['style key', { root: { kind: 'composition', id: 'g1', layout: {}, children: [{ kind: 'panel', id: 'p2', source: 'a', axes: { x: { style: { colour: 'red' } } } }] } }, 'bad-value', 'root.children[0].axes.x.style.colour'],
   ['axis key', { root: { kind: 'composition', id: 'g1', layout: {}, children: [{ kind: 'panel', id: 'p2', source: 'a', axes: { z: {} } }] } }, 'bad-value', 'root.children[0].axes.z'],
   ['mergeLegends', { root: { kind: 'composition', id: 'g1', layout: { mergeLegends: 'no' }, children: [] } }, 'bad-value', 'root.layout.mergeLegends'],
+  ['axes value', { root: { kind: 'composition', id: 'g1', layout: { axes: 'all' }, children: [] } }, 'bad-value', 'root.layout.axes'],
+  ['axisTitles value', { root: { kind: 'composition', id: 'g1', layout: { axisTitles: true }, children: [] } }, 'bad-value', 'root.layout.axisTitles'],
   ['duplicate', { nextId: 9, pageNotes: [{ id: 'n7', text: 't', x: 0, y: 0 }, { id: 'n7', text: 'u', x: 1, y: 1 }] }, 'duplicate-id', 'pageNotes[1].id'],
 ])('rejects a bad %s', (_, patch, code, path) => {
   expect(() => parseRecipe({ ...createRecipe(['a']), ...patch })).toThrow(expect.objectContaining({ code, path }))

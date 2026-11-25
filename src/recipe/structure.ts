@@ -1,9 +1,11 @@
+import { isAxisCollection } from '../collect/options'
 import { parseDesign } from '../design'
 import { ComposeError } from '../errors'
 import { gridHints } from '../placement'
 import { RecipeError } from './errors'
 import { allocateId } from './ids'
 import { findNode, replaceAt } from './tree'
+import type { AxisCollection } from '../types'
 import type { Recipe, RecipeComposition, RecipeNode, RecipePanel } from './types'
 
 /** Slots of a fixed-capacity composition (a design, or row and column counts both given); undefined when it flows. */
@@ -161,4 +163,18 @@ export function setMergeLegends(r: Recipe, id: string, merge: boolean | undefine
   if (merge !== undefined && typeof merge !== 'boolean') throw new RecipeError('bad-value', 'mergeLegends must be true or false')
   const { mergeLegends: _, ...layout } = comp.layout
   return replaceAt(r, path, { ...comp, layout: merge === false ? { ...layout, mergeLegends: false } : layout })
+}
+
+/**
+ * Which axes and axis titles this composition collects (axis-collection spec §5). Each value replaces its option;
+ * `undefined` removes it, so titles follow axes again, and both `undefined` restore the defaults. Other layout keys
+ * are kept.
+ */
+export function setAxisCollection(r: Recipe, id: string, axes: AxisCollection | undefined, axisTitles?: AxisCollection | undefined): Recipe {
+  const { node: comp, path } = composition(r, id)
+  for (const [name, value] of [['axes', axes], ['axisTitles', axisTitles]] as const) {
+    if (value !== undefined && !isAxisCollection(value)) throw new RecipeError('bad-value', `${name} must be keep, collect, collect_x or collect_y`)
+  }
+  const { axes: _a, axisTitles: _t, ...layout } = comp.layout
+  return replaceAt(r, path, { ...comp, layout: { ...layout, ...(axes !== undefined && { axes }), ...(axisTitles !== undefined && { axisTitles }) } })
 }

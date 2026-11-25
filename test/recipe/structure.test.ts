@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { createRecipe } from '../../src/recipe/create'
-import { addPanel, removePanel, replaceSource, setMergeLegends, setTrackSizes, swapNodes } from '../../src/recipe/structure'
+import { parseRecipe } from '../../src/recipe/parse'
+import { addPanel, removePanel, replaceSource, setAxisCollection, setMergeLegends, setTrackSizes, swapNodes } from '../../src/recipe/structure'
 import { allPanels, findNode, findPanel, updatePanel } from '../../src/recipe/tree'
 import type { RecipePanel } from '../../src/recipe/types'
 import { deepFreeze } from '../helpers'
@@ -82,6 +83,25 @@ it('sets and clears mergeLegends on a composition (K4)', () => {
   expect(setMergeLegends(apart, 'g1', true).root.layout).toEqual({ guides: 'collect' })
   expect(() => setMergeLegends(r, 'p2', false)).toThrow(expect.objectContaining({ code: 'bad-value' }))
   expect(() => setMergeLegends(r, 'g9', false)).toThrow(expect.objectContaining({ code: 'unknown-id' }))
+})
+
+it('setAxisCollection replaces only the two options (axis collection, Task 1)', () => {
+  const r = deepFreeze(createRecipe(['a', 'b'], { ncol: 2, guides: 'collect' }))
+  const on = setAxisCollection(r, 'g1', 'collect')
+  expect(on.root.layout).toEqual({ ncol: 2, guides: 'collect', axes: 'collect' })
+  expect(setAxisCollection(on, 'g1', 'collect', 'keep').root.layout).toEqual({ ncol: 2, guides: 'collect', axes: 'collect', axisTitles: 'keep' })
+  expect(setAxisCollection(on, 'g1', undefined, 'collect').root.layout).toEqual({ ncol: 2, guides: 'collect', axisTitles: 'collect' })
+  expect(setAxisCollection(on, 'g1', undefined, undefined).root.layout).toEqual({ ncol: 2, guides: 'collect' })
+  expect(() => setAxisCollection(r, 'p2', 'collect')).toThrow(expect.objectContaining({ code: 'bad-value' }))
+  expect(() => setAxisCollection(r, 'g9', 'collect')).toThrow(expect.objectContaining({ code: 'unknown-id' }))
+  expect(() => setAxisCollection(r, 'g1', 'both' as never)).toThrow(expect.objectContaining({ code: 'bad-value' }))
+  expect(() => setAxisCollection(r, 'g1', 'keep', 'every' as never)).toThrow(expect.objectContaining({ code: 'bad-value' }))
+})
+
+it('an old recipe without the new keys parses unchanged', () => {
+  const r = recipeOf(tRow('p2', tCol('p3', 's4')))
+  expect(parseRecipe(JSON.parse(JSON.stringify(r)))).toEqual(r)
+  expect(parseRecipe(setAxisCollection(r, 'g1', 'collect_y', 'collect'))).toBeTruthy()
 })
 
 it('M1 fix: fills a spacer slot of a flowing group instead of inserting beside it', () => {

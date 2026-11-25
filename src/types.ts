@@ -25,7 +25,16 @@ export interface LayoutSpec {
    */
   mergeLegends?: boolean
   tagLevel?: 'keep' | 'new'
+  /**
+   * Draw a repeated axis once across this group's own grid, as patchwork's `axes`: `'collect'` both letters,
+   * `'collect_x'` or `'collect_y'` one, `'keep'` (the default) none. Only axes that provably draw the same collect.
+   */
+  axes?: AxisCollection
+  /** The same for axis titles, as patchwork's `axis_titles`; when unset it follows `axes`. */
+  axisTitles?: AxisCollection
 }
+/** Which axes or axis titles a group collects (`LayoutSpec.axes`, `LayoutSpec.axisTitles`). */
+export type AxisCollection = 'keep' | 'collect' | 'collect_x' | 'collect_y'
 export interface AnnotationSpec {
   title?: string
   subtitle?: string
