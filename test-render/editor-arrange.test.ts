@@ -2,7 +2,7 @@
 // across a plot never zooms it; Explore mode brings zoom and pan back. The plain composition example starts with
 // dragging off. Both bundles.
 import { describe, expect, it } from 'vitest'
-import { cardBox } from './checks/helpers'
+import { cardBox, modebar } from './checks/helpers'
 import { afterRender, openPage, useBrowser, withEditor } from './serve'
 
 useBrowser()
@@ -29,8 +29,50 @@ describe.each(['plotly2', 'plotly4'])('arranging and exploring with %s', bundle 
     await dragAcross(page, 'p2')
     expect(await ranges(page), 'no zoom').toEqual(before)
     expect(await page.evaluate(() => (window as any).__editor.canUndo), 'no edit').toBe(false)
-    expect(await buttons(page)).not.toContain('Zoom')
-    expect(await buttons(page)).not.toContain('Pan')
+    for (const hidden of ['Zoom', 'Pan', 'Box Select', 'Lasso Select']) expect(await buttons(page)).not.toContain(hidden)
+    expect(await page.evaluate(() => (document.querySelector('.jsp-plot') as any)._context.scrollZoom), 'no wheel zoom').toBe(false)
+  }))
+
+  it('arranging after a box select selects nothing: a drag across a plot leaves its points alone', () => withEditor(bundle, async page => {
+    await modebar(page, 'Box Select') // switches to explore first
+    await afterRender(page, () => page.evaluate(() => (window as any).__editor.setMode('arrange')))
+    await dragAcross(page, 'p2')
+    const state = await page.evaluate(() => {
+      const gd = document.querySelector('.jsp-plot') as any
+      return { dragmode: gd._fullLayout.dragmode, selected: gd.data.filter((t: any) => t.selectedpoints !== undefined).length }
+    })
+    expect(state).toEqual({ dragmode: 'zoom', selected: 0 })
+  }))
+
+  it("the demo's mode button names the mode a click switches to, also after Reopen (reviewers A and B)", () => withEditor(bundle, async page => {
+    const toggle = page.locator('#toolbar button', { hasText: /^(Explore|Arrange)$/ })
+    expect(await toggle.textContent()).toBe('Explore')
+    await afterRender(page, () => toggle.click())
+    expect(await toggle.textContent()).toBe('Arrange')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await afterRender(page, () => page.getByRole('button', { name: 'Reopen', exact: true }).click())
+    expect(await page.evaluate(() => (window as any).__editor.mode)).toBe('arrange')
+    expect(await toggle.textContent()).toBe('Explore')
+  }))
+
+  it('opens exploring when asked, and refuses a mode it does not know', () => withEditor(bundle, async page => {
+    const result = await page.evaluate(async () => {
+      const w = window as any
+      const open = (mode: unknown): any => {
+        const host = document.createElement('div')
+        host.style.cssText = 'width:600px;height:400px'
+        document.body.append(host)
+        try { return { host, editor: w.__createEditor(host, { plotly: w.Plotly, recipe: w.__api.createRecipe(['a']), sources: w.__sources, mode }) } } catch (e) { return { host, error: `${(e as Error).name}: ${(e as Error).message}` } }
+      }
+      const exploring = open('explore')
+      await new Promise<void>(done => { const off = exploring.editor.on('render', () => { off(); done() }) })
+      const fixed = exploring.host.querySelector('.jsp-plot')._fullLayout.xaxis.fixedrange
+      const typo = open('Explore')
+      const outcome = { mode: exploring.editor.mode, fixed, typo: typo.error ?? 'opened', leftover: typo.host.childElementCount }
+      exploring.editor.destroy(); exploring.host.remove(); typo.editor?.destroy(); typo.host.remove()
+      return outcome
+    })
+    expect(result).toEqual({ mode: 'explore', fixed: false, typo: 'TypeError: unknown editor mode "Explore": expected arrange or explore', leftover: 0 })
   }))
 
   it('explores on request: zoom comes back, is saved, and arranging locks it again', () => withEditor(bundle, async page => {
@@ -42,12 +84,13 @@ describe.each(['plotly2', 'plotly4'])('arranging and exploring with %s', bundle 
     expect(await buttons(page)).toContain('Zoom')
     const before = await ranges(page)
     await afterRender(page, () => dragAcross(page, 'p2'))
-    expect(await ranges(page), 'zoomed').not.toEqual(before)
+    const zoomed = await ranges(page)
+    expect(zoomed, 'zoomed').not.toEqual(before)
     expect(await page.evaluate(() => (window as any).__api.findPanel((window as any).__editor.recipe, 'p2').axes?.x?.range), 'saved').toBeDefined()
     await afterRender(page, () => page.evaluate(() => (window as any).__editor.setMode('arrange')))
-    const zoomed = await ranges(page)
+    expect(await ranges(page), 'arranging keeps the saved zoom').toEqual(zoomed)
     await dragAcross(page, 'p2')
-    expect(await ranges(page), 'locked again, keeping the saved zoom').toEqual(zoomed)
+    expect(await ranges(page), 'locked again').toEqual(zoomed)
   }))
 })
 

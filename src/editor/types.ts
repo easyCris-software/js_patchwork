@@ -27,9 +27,10 @@ export interface EditorOptions {
   /** Undo steps kept. Default 100. */
   historyLimit?: number
   /**
-   * What a drag across a plot does. `'arrange'` (the default): nothing; the axes are locked in the drawn copy only,
-   * so panels move by their handles and legends, colour bars and notes by themselves. `'explore'`: Plotly's zoom and
-   * pan, each zoom saved as the panel's range. Change it with `setMode`.
+   * What a drag across a plot does. `'arrange'` (the default): it never zooms, pans or selects; the x and y axes are
+   * locked and the drag mode set in the drawn copy only, so panels move by their handles and legends, colour bars and
+   * notes by themselves. `'explore'`: Plotly's zoom and pan, each zoom saved as the panel's range. Change it with
+   * `setMode`. Anything else throws a TypeError.
    */
   mode?: EditorMode
 }
@@ -66,7 +67,8 @@ export interface Editor {
   readonly recipe: Recipe
   /** What a drag across a plot does now (see `EditorOptions.mode`). */
   readonly mode: EditorMode
-  /** Switches between arranging and exploring; redraws, and changes nothing in the recipe. */
+  /** Switches between arranging and exploring; redraws, and changes nothing in the recipe. Throws a TypeError for an
+   * unknown mode. */
   setMode(mode: EditorMode): void
   /** The canonical figure for the current recipe, sources and size, available synchronously in a change listener. */
   readonly figure: ComposeResult

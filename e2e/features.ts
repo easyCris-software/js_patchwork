@@ -31,7 +31,7 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-add-action', area: 'editor', title: 'Add a plot into a blank slot' },
   { id: 'editor-add-remove-replace', area: 'editor', title: 'Add, remove and replace panels' },
   { id: 'editor-cards-follow-resize', area: 'editor', title: 'Cards follow a resize' },
-  { id: 'editor-zoom-inside-plot', area: 'editor', title: 'Zoom inside a plot is saved' },
+  { id: 'editor-zoom-inside-plot', area: 'editor', title: 'In explore mode, zoom inside a plot is saved' },
   { id: 'editor-axis-title', area: 'editor', title: 'Edit an axis title' },
   { id: 'editor-panel-note', area: 'editor', title: 'Add a panel note' },
   { id: 'editor-page-note', area: 'editor', title: 'Add a page note' },

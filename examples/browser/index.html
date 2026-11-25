@@ -25,7 +25,7 @@
   </script>
 </head>
 <body>
-  <p><a id="open-editor" href="../editor/index.html">Open in editor</a>, to move panels, legends and colour bars.</p>
+  <p>To move panels, legends and colour bars, try the <a id="open-editor" href="../editor/index.html">editor demo</a> (it has its own example figures).</p>
   <div id="chart"></div>
   <script type="module">
     import * as api from '../../dist/index.js'
@@ -62,7 +62,7 @@
         { width: 900, height: 640 },
       )
       // A composed figure is for reading, not navigating: a drag across a plot would box-zoom it, so dragging and
-      // wheel zoom start off. Move panels and guides in the editor (Open in editor), which arranges by default.
+      // wheel zoom start off. Panels and guides move in the editor, which arranges by default.
       await Plotly.newPlot('chart', result.data, { ...result.layout, dragmode: false }, { scrollZoom: false })
       document.getElementById('open-editor').href = `../editor/index.html${location.search}` // same Plotly bundle
 

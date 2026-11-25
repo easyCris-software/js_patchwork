@@ -12,7 +12,7 @@ import { History } from './history'
 import { createOverlay } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
 import { legendBoxes, liveAnnotationSize, liveAxisFacts, pageBounds, plotArea } from './plotly-facts'
-import { exportCopy, lockAxes, renderCopy } from './render-copy'
+import { arrangeLayout, exportCopy, renderCopy } from './render-copy'
 import { Renderer, type View } from './renderer'
 import { EditorError, type CommandResult, type Editor, type EditorEvents, type EditorMode, type EditorOptions } from './types'
 
@@ -23,6 +23,12 @@ type GraphDiv = HTMLDivElement & {
 type Listeners = { [K in keyof EditorEvents]: Set<(payload: EditorEvents[K]) => void> }
 
 const newDocumentId = () => `doc-${Math.random().toString(36).slice(2)}`
+
+/** `mode` itself, or a TypeError for anything that is not a mode (a host may call from plain JavaScript). */
+function checkMode(mode: unknown): EditorMode {
+  if (mode !== 'arrange' && mode !== 'explore') throw new TypeError(`unknown editor mode "${String(mode)}": expected arrange or explore`)
+  return mode
+}
 
 /** Deep equality of two recipes, ignoring key order. */
 function sameRecipe(a: unknown, b: unknown): boolean {
@@ -42,6 +48,8 @@ function sameRecipe(a: unknown, b: unknown): boolean {
 export function createEditor(element: HTMLElement, options: EditorOptions): Editor {
   const { plotly } = options
   parseRecipe(options.recipe)
+  /** What a drag across a plot does (see `EditorOptions.mode`); arranging by default. */
+  let mode = checkMode(options.mode ?? 'arrange')
   let sources = options.sources
   const history = new History(options.recipe, options.historyLimit ?? 100)
   let selection: string[] = []
@@ -128,9 +136,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     })
   }
   const userConfig = options.plotlyConfig ?? {}
-  /** What a drag across a plot does (see `EditorOptions.mode`); arranging by default. */
-  let mode: EditorMode = options.mode ?? 'arrange'
-  /** Navigation buttons that would only fight a locked axis while arranging. */
+  /** Navigation buttons that would only fight a locked axis or start a selection while arranging. */
   const NAVIGATION = ['zoom2d', 'pan2d', 'select2d', 'lasso2d', 'zoomIn2d', 'zoomOut2d', 'autoScale2d']
   const configFor = (m: EditorMode) => m === 'explore' ? config : {
     ...config, scrollZoom: false, modeBarButtonsToRemove: [...config.modeBarButtonsToRemove, ...NAVIGATION],
@@ -282,9 +288,9 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       renderedSize = JSON.stringify(size())
       const { figure } = projection()
       const copy = renderCopy(figure, recipe, src, { document: documentId, selectionEpoch, generation: ++renders })
-      // Arranging locks every axis in the drawn copy only: a drag across a plot neither zooms nor pans it, while
-      // legends, colour bars and notes still drag (measured on both bundles). The recipe and figure are untouched.
-      const layout = mode === 'arrange' ? lockAxes(copy.layout) : copy.layout
+      // Arranging locks every axis and sets the drag mode in the drawn copy only: a drag across a plot neither zooms,
+      // pans nor selects, while legends, colour bars and notes still drag. The recipe and figure are untouched.
+      const layout = mode === 'arrange' ? arrangeLayout(copy.layout) : copy.layout
       return { figure, recipe, sources: src, document: documentId, data: copy.data, layout, config: configFor(mode) }
     }).then(view => {
       if (disposed || view.generation === emittedGeneration) return
@@ -345,8 +351,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     get mode() { return mode },
     setMode(next) {
       check()
-      if (next !== 'arrange' && next !== 'explore') throw new TypeError(`unknown editor mode "${String(next)}": expected arrange or explore`)
-      if (next === mode) return
+      if (checkMode(next) === mode) return
       mode = next
       render()
     },

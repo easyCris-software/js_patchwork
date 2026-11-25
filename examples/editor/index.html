@@ -117,13 +117,16 @@
       // Arrange (the default) moves panels and guides; Explore zooms and pans, saving each zoom.
       const modeButton = button('Explore', () => {
         ed().setMode(ed().mode === 'arrange' ? 'explore' : 'arrange')
-        modeButton.textContent = ed().mode === 'arrange' ? 'Explore' : 'Arrange'
+        showMode()
       })
+      // The button names the mode a click switches to.
+      const showMode = () => { modeButton.textContent = ed().mode === 'arrange' ? 'Explore' : 'Arrange' }
       button('Save', () => { window.__saved = JSON.stringify(ed().recipe) })
       button('Reopen', () => {
         if (!window.__saved) return
         ed().destroy()
         window.__open(api.parseRecipe(JSON.parse(window.__saved)), frozen)
+        showMode() // a reopened editor arranges
       })
       button('Export SVG', async () => {
         const url = await ed().exportImage({ format: 'svg' })

@@ -91,12 +91,14 @@ export function renderCopy(figure: ComposeResult, recipe: Recipe, sources: Sourc
 }
 
 /**
- * A drawn layout whose every cartesian axis is locked (`fixedrange: true`), for arranging: Plotly then neither zooms
- * nor pans on a drag across a plot or the wheel, while legends, colour bars and notes still drag (measured on both
- * bundles). Only the drawn copy is locked, never the recipe or the canonical figure.
+ * The drawn layout for arranging: every cartesian axis locked (`fixedrange: true`) and the drag mode zoom, so a drag
+ * across a plot or the wheel neither zooms, pans nor selects, while legends, colour bars and notes still drag
+ * (measured on both bundles). The drag mode is set because a source's `dragmode` passes through compose, and
+ * plotly.js 2 keeps a select mode chosen in explore across renders. Only the drawn copy changes, never the recipe or
+ * the canonical figure.
  */
-export function lockAxes(layout: Layout): Layout {
-  const out: Layout = { ...layout }
+export function arrangeLayout(layout: Layout): Layout {
+  const out: Layout = { ...layout, dragmode: 'zoom' }
   for (const key of Object.keys(layout)) {
     const axis = layout[key]
     if (/^[xy]axis\d*$/.test(key) && axis !== null && typeof axis === 'object') out[key] = { ...(axis as Layout), fixedrange: true }
