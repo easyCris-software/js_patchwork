@@ -1,0 +1,84 @@
+// Guides plan, M4 Task 15: shared colour axes (layout.coloraxis*), renamed per panel, placed like trace bars, and
+// collected by re-pointing identical axes at the first. Measured on both bundles (probes/probe-coloraxis*.mjs).
+import { describe, expect, it } from 'vitest'
+import { colourAxisIdentity, drawnColourAxes, visibleColourBars } from '../src/guides'
+import { compose, plot, row, wrap } from '../src/index'
+import type { ComposeMeta, Figure, Layout, Trace } from '../src/types'
+import { COLOUR_AXIS_TABLE } from './guides.cases'
+
+const metaOf = (layout: Layout) => (layout.meta as { compose: ComposeMeta }).compose
+const size = { width: 960, height: 640 }
+const heat = (z: number[][], extra: Partial<Trace> = {}): Trace => ({ type: 'heatmap', z, coloraxis: 'coloraxis', ...extra })
+const onAxis = (data: Trace[], layout: Layout = { coloraxis: { colorscale: 'Viridis' } }): Figure => ({ data, layout })
+const plain: Figure = { data: [{ type: 'scatter', x: [1, 2], y: [1, 2] }] }
+const strip = (layout: Layout, k: number) => { const p = metaOf(layout).panels[k]!; return p.cell.x1 - p.rect.x1 }
+
+describe('shared colour axes', () => {
+  it('implements the colour-axis truth table', () => {
+    for (const { name, figure, bars } of COLOUR_AXIS_TABLE) {
+      const own = figure.data.reduce((sum, t) => sum + visibleColourBars(t).length, 0)
+      expect(own + drawnColourAxes(figure).length, name).toBe(bars)
+    }
+  })
+
+  it("renames each panel's colour axes and rewrites their references", () => {
+    const panel = (scale: string): Figure => ({
+      data: [heat([[0, 1]]), { type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color: [1, 2], coloraxis: 'coloraxis2' } }],
+      layout: { coloraxis: { colorscale: scale }, coloraxis2: { colorscale: 'Reds' } },
+    })
+    const out = compose(row(panel('Viridis'), panel('Blues')), size)
+    expect(out.data.map(t => t.coloraxis ?? (t.marker as Layout).coloraxis)).toEqual(['coloraxis', 'coloraxis2', 'coloraxis3', 'coloraxis4'])
+    expect([out.layout.coloraxis, out.layout.coloraxis3].map(a => (a as Layout).colorscale)).toEqual(['Viridis', 'Blues'])
+    expect(metaOf(out.layout).panels.map(p => p.colorAxes)).toEqual([{ coloraxis: 'coloraxis', coloraxis2: 'coloraxis2' }, { coloraxis: 'coloraxis3', coloraxis2: 'coloraxis4' }])
+  })
+
+  it("places a panel's colour-axis bar in its strip beside its trace bars", () => {
+    const out = compose(row(onAxis([heat([[0, 1]]), { type: 'heatmap', z: [[5, 9]], colorbar: { title: { text: 'own' } } }]), plain), size)
+    const p = metaOf(out.layout).panels[0]!
+    expect(strip(out.layout, 0)).toBeGreaterThan(0.02)
+    const axisBar = (out.layout.coloraxis as Layout).colorbar as Layout, ownBar = out.data[1]!.colorbar as Layout
+    for (const bar of [axisBar, ownBar]) {
+      expect(bar).toMatchObject({ xref: 'paper', yref: 'paper' })
+      expect(bar.x as number).toBeGreaterThanOrEqual(p.rect.x1)
+      expect(bar.x as number).toBeLessThan(p.cell.x1)
+    }
+    expect(axisBar.y).not.toBeCloseTo(ownBar.y as number, 3) // stacked, not on top of each other
+    expect(out.data[0]!.colorbar).toBeUndefined() // a trace on an axis gets no bar of its own
+  })
+
+  it('reserves no strip for an axis no drawn trace uses', () => {
+    const unused = onAxis([{ type: 'heatmap', z: [[0, 1]], showscale: false }], { coloraxis2: { colorscale: 'Viridis' } })
+    const scalar = onAxis([{ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color: 'red', coloraxis: 'coloraxis' } }])
+    for (const figure of [unused, scalar]) expect(strip(compose(row(figure, plain), size).layout, 0)).toBeCloseTo(0, 9)
+  })
+
+  it('merges identical colour axes of a collect scope into the first', () => {
+    const out = compose(wrap([onAxis([heat([[0, 1]])]), onAxis([heat([[0, 1]])])], { guides: 'collect' }), size)
+    expect(out.data.map(t => t.coloraxis)).toEqual(['coloraxis', 'coloraxis'])
+    expect(out.layout.coloraxis2).toBeUndefined()
+    expect(metaOf(out.layout).panels.map(p => p.colorAxes)).toEqual([{ coloraxis: 'coloraxis' }, { coloraxis: 'coloraxis' }])
+    const right = Math.max(...metaOf(out.layout).panels.map(p => p.rect.x1))
+    expect(((out.layout.coloraxis as Layout).colorbar as Layout).x as number).toBeGreaterThanOrEqual(right)
+  })
+
+  it('keeps colour axes with different scales or ranges apart', () => {
+    const collected = (a: Figure, b: Figure) => compose(wrap([a, b], { guides: 'collect' }), size).data.map(t => t.coloraxis)
+    expect(collected(onAxis([heat([[0, 1]])]), onAxis([heat([[0, 1]])], { coloraxis: { colorscale: 'Reds' } }))).toEqual(['coloraxis', 'coloraxis2'])
+    expect(collected(onAxis([heat([[0, 1]])]), onAxis([heat([[0, 5]])]))).toEqual(['coloraxis', 'coloraxis2'])
+    expect(collected(onAxis([heat([[0, 1]])]), onAxis([heat([[0, 1]])], { coloraxis: { colorscale: 'Viridis', colorbar: { title: { text: 'other' } } } }))).toEqual(['coloraxis', 'coloraxis2'])
+    // The same explicit range merges, whatever the data.
+    const fixed = { coloraxis: { colorscale: 'Viridis', cmin: 0, cmax: 10 } }
+    expect(collected(onAxis([heat([[0, 1]])], fixed), onAxis([heat([[4, 9]])], fixed))).toEqual(['coloraxis', 'coloraxis'])
+  })
+
+  it('never merges a histogram2d axis with an automatic range', () => {
+    const binned: Trace = { type: 'histogram2d', x: [0, 0, 1, 1], y: [0, 0, 0, 0], z: [1, 2, 3, 4], histfunc: 'sum', coloraxis: 'coloraxis' }
+    expect(colourAxisIdentity({ colorscale: 'Viridis' }, [binned], 'coloraxis')).toBeUndefined()
+    const out = compose(wrap([onAxis([binned]), onAxis([{ ...binned, x: [0, 1, 0, 1] }])], { guides: 'collect' }), size)
+    expect(out.data.map(t => t.coloraxis)).toEqual(['coloraxis', 'coloraxis2'])
+  })
+
+  it('refuses a colour-axis bar positioned against the container, as for trace bars', () => {
+    expect(() => compose(onAxis([heat([[0, 1]])], { coloraxis: { colorbar: { xref: 'container' } } }))).toThrow(expect.objectContaining({ code: 'unsupported-feature' }))
+  })
+})

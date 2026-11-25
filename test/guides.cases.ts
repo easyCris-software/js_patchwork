@@ -72,3 +72,50 @@ export const TRUTH_TABLE: ReadonlyArray<{ name: string; trace: Trace; hosts: Bar
   { name: 'heatmap empty base64 z', trace: { type: 'heatmap', z: { dtype: 'f8', bdata: '', shape: '0,0' } }, hosts: [] },
   { name: 'histogram2d base64 x and y', trace: { type: 'histogram2d', x: f8(1, 2), y: f8(1, 2) }, hosts: [''] },
 ]
+
+/**
+ * Shared colour axes (guides plan, M4; probes/probe-coloraxis*.mjs, identical on 2.35.2 and 4.3.0): `bars` is how
+ * many colour bars Plotly draws for the figure, its traces' own and its colour axes' together. test-render/guides
+ * re-checks every row on both bundles.
+ */
+const onAxis = (extra: Trace = {}): Trace => ({ type: 'heatmap', z, coloraxis: 'coloraxis', ...extra })
+const axisLayout = { coloraxis: { colorscale: 'Viridis' } }
+const fig4 = (data: Trace[], layout: Record<string, unknown> = axisLayout) => ({ data, layout })
+const markersOn = (marker: Record<string, unknown>, extra: Trace = {}): Trace => ({ type: 'scatter', mode: 'markers', x: n, y: n, marker: { coloraxis: 'coloraxis', ...marker }, ...extra })
+const tree4 = (type: string): Trace => ({ type, labels: ['r', 'a', 'b'], parents: ['', 'r', 'r'], values: [0, 1, 2], marker: { colors: [1, 2, 3], coloraxis: 'coloraxis' } })
+/** `plotlyLogs`: Plotly itself logs a NaN rect height while drawing this degenerate bar (measured on both bundles). */
+export const COLOUR_AXIS_TABLE: ReadonlyArray<{ name: string; figure: { data: Trace[]; layout: Record<string, unknown> }; bars: number; plotlyLogs?: true }> = [
+  { name: 'one heatmap on an axis', figure: fig4([onAxis()]), bars: 1 },
+  { name: 'axis showscale:false', figure: fig4([onAxis()], { coloraxis: { colorscale: 'Viridis', showscale: false } }), bars: 0 },
+  { name: 'two heatmaps share one axis', figure: fig4([onAxis(), onAxis({ z: [[5, 10]] })]), bars: 1 },
+  { name: 'one of two legendonly', figure: fig4([onAxis({ visible: 'legendonly' }), onAxis({ z: [[5, 10]] })]), bars: 1 },
+  { name: 'both legendonly', figure: fig4([onAxis({ visible: 'legendonly' }), onAxis({ visible: 'legendonly' })]), bars: 1, plotlyLogs: true },
+  { name: 'lone visible:false', figure: fig4([onAxis({ visible: false }), { type: 'scatter', x: n, y: n }]), bars: 0 },
+  { name: 'lone legendonly', figure: fig4([onAxis({ visible: 'legendonly' }), { type: 'scatter', x: n, y: n }]), bars: 1, plotlyLogs: true },
+  { name: 'empty heatmap on an axis', figure: fig4([onAxis({ z: [] })]), bars: 0 },
+  { name: 'axis no trace uses', figure: fig4([{ type: 'heatmap', z, showscale: false }], { coloraxis2: { colorscale: 'Viridis' } }), bars: 0 },
+  { name: 'two axes', figure: fig4([onAxis(), onAxis({ z: [[5, 10]], coloraxis: 'coloraxis2' })], { coloraxis: {}, coloraxis2: { colorscale: 'Reds' } }), bars: 2 },
+  { name: 'own showscale:false ignored on an axis', figure: fig4([onAxis({ showscale: false })]), bars: 1 },
+  { name: 'own colorbar ignored on an axis', figure: fig4([onAxis({ colorbar: { title: { text: 'own' } } })]), bars: 1 },
+  { name: 'an axis beside an own bar', figure: fig4([onAxis(), { type: 'heatmap', z }]), bars: 2 },
+  { name: 'contour on an axis', figure: fig4([{ type: 'contour', z, coloraxis: 'coloraxis' }]), bars: 1 },
+  { name: 'contour coloring:none on an axis', figure: fig4([{ type: 'contour', z, contours: { coloring: 'none' }, coloraxis: 'coloraxis' }]), bars: 0 },
+  { name: 'histogram2d on an axis', figure: fig4([{ type: 'histogram2d', x: [1, 1, 2], y: [1, 2, 2], coloraxis: 'coloraxis' }]), bars: 1 },
+  { name: 'invalid axis id coloraxis1', figure: fig4([{ type: 'heatmap', z, coloraxis: 'coloraxis1' }]), bars: 1 },
+  { name: 'scatter marker colours on an axis', figure: fig4([markersOn({ color: n })]), bars: 1 },
+  { name: 'scatter scalar colour on an axis', figure: fig4([markersOn({ color: 'red' })]), bars: 0 },
+  { name: 'scatter scalar colour + colorbar on an axis', figure: fig4([markersOn({ color: 'red', colorbar: {} })]), bars: 1, plotlyLogs: true },
+  { name: 'scatter scalar colour + colorscale on an axis', figure: fig4([markersOn({ color: 'red', colorscale: 'Reds' })]), bars: 1, plotlyLogs: true },
+  { name: 'scatter scalar colour + cmin, cmax on an axis', figure: fig4([markersOn({ color: 'red', cmin: 0, cmax: 1 })]), bars: 1, plotlyLogs: true },
+  { name: 'lines-only scatter on an axis', figure: fig4([markersOn({ color: n }, { mode: 'lines' })]), bars: 0 },
+  { name: 'scatter without mode, 25 points, on an axis', figure: fig4([{ type: 'scatter', x: points(25), y: points(25), marker: { color: points(25), coloraxis: 'coloraxis' } }]), bars: 0 },
+  { name: 'scatter marker.line colours on an axis', figure: fig4([{ type: 'scatter', mode: 'markers', x: n, y: n, marker: { line: { color: n, coloraxis: 'coloraxis', width: 2 } } }]), bars: 1 },
+  { name: 'scattergl on an axis', figure: fig4([markersOn({ color: n }, { type: 'scattergl' })]), bars: 1 },
+  { name: 'bar on an axis', figure: fig4([{ type: 'bar', x: n, y: n, marker: { color: n, coloraxis: 'coloraxis' } }]), bars: 1 },
+  { name: 'bar marker.line on an axis', figure: fig4([{ type: 'bar', x: n, y: n, marker: { line: { color: n, coloraxis: 'coloraxis', width: 2 } } }]), bars: 1 },
+  { name: 'histogram on an axis', figure: fig4([{ type: 'histogram', x: n, marker: { color: n, coloraxis: 'coloraxis' } }]), bars: 1, plotlyLogs: true },
+  { name: 'funnel on an axis', figure: fig4([{ type: 'funnel', x: n, y: ['a', 'b', 'c', 'd'], marker: { color: n, coloraxis: 'coloraxis' } }]), bars: 0 },
+  { name: 'treemap on an axis', figure: fig4([tree4('treemap')]), bars: 1 },
+  { name: 'sunburst on an axis', figure: fig4([tree4('sunburst')]), bars: 1 },
+  { name: 'parcoords line on an axis', figure: fig4([{ type: 'parcoords', dimensions: [{ values: n }, { values: n }], line: { color: n, coloraxis: 'coloraxis' } }]), bars: 1 },
+]

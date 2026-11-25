@@ -29,9 +29,9 @@ describe('remapPanel and colour bars', () => {
     expect(() => remap({ type: 'heatmap', z: [[1]] })).not.toThrow()
     expect(() => remap({ type: 'scatter', mode: 'markers', x: [1], y: [1], marker: { color: [1], showscale: true } })).not.toThrow()
   })
-  it('still refuses coloraxis and container-referenced bars', () => {
+  it('composes a shared colour axis, and still refuses container-referenced bars', () => {
     const code = (trace: Record<string, unknown>) => { try { remap(trace); return 'composed' } catch (e) { return (e as ComposeError).code } }
-    expect(code({ type: 'heatmap', z: [[1]], coloraxis: 'coloraxis' })).toBe('unsupported-feature')
+    expect(code({ type: 'heatmap', z: [[1]], coloraxis: 'coloraxis' })).toBe('composed') // guides plan, M4
     expect(code({ type: 'heatmap', z: [[1]], colorbar: { xref: 'container' } })).toBe('unsupported-feature')
     expect(code({ type: 'scatter', mode: 'markers', x: [1], y: [1], marker: { color: [1], colorbar: { yref: 'container' } } })).toBe('unsupported-feature')
     expect(code({ type: 'heatmap', z: [[1]], showscale: false, colorbar: { xref: 'container' } })).toBe('composed') // no bar drawn

@@ -38,19 +38,86 @@ const containerDraws = (container: unknown) => isObj(container) && (container.sh
 /**
  * The containers whose colour bar Plotly draws for this trace, in the order `''`, `'marker'`, `'line'`: the
  * guides plan's truth table for js-patchwork's supported trace types. `visible` is the trace's final
- * visibility (after a recipe's legend clicks); a hidden or legend-only trace draws no bar.
+ * visibility (after a recipe's legend clicks); a hidden or legend-only trace draws no bar. A container that uses
+ * a shared colour axis draws none of its own: the axis draws it (guides plan, M4, measured).
  */
 export function visibleColourBars(trace: Trace, visible: unknown = trace.visible): BarHost[] {
   if (visible === false || visible === 'legendonly' || dropsForNoData(trace)) return []
   const type = typeof trace.type === 'string' ? trace.type : 'scatter'
+  const onAxis = new Set(colourAxisRefs(trace).map(r => r.path))
   const hosts: BarHost[] = []
-  if (ON_BY_DEFAULT.has(type)) {
+  if (ON_BY_DEFAULT.has(type) && !onAxis.has('trace')) {
     const coloring = isObj(trace.contours) ? trace.contours.coloring : undefined
     if (trace.showscale !== false && !(CONTOURS.has(type) && coloring === 'none')) hosts.push('')
   }
-  if (MARKER_BARS.has(type) && (type !== 'scatter' && type !== 'scattergl' || drawsMarkers(trace)) && containerDraws(trace.marker)) hosts.push('marker')
-  if (LINE_BARS.has(type) && containerDraws(trace.line)) hosts.push('line')
+  if (MARKER_BARS.has(type) && !onAxis.has('marker') && (type !== 'scatter' && type !== 'scattergl' || drawsMarkers(trace)) && containerDraws(trace.marker)) hosts.push('marker')
+  if (LINE_BARS.has(type) && !onAxis.has('line') && containerDraws(trace.line)) hosts.push('line')
   return hosts
+}
+
+/** A colour-axis id as Plotly reads it: `coloraxis`, `coloraxis2`, …; Plotly ignores `coloraxis1` and anything else. */
+export const isColourAxisId = (v: unknown): v is string => typeof v === 'string' && /^coloraxis([2-9]|[1-9]\d+)?$/.test(v)
+/** Where a trace refers to a colour axis: the trace (heatmap family), its marker, its marker's line, or its line. */
+export type ColourAxisPath = 'trace' | 'marker' | 'marker.line' | 'line'
+const hasNumber = (v: unknown) => {
+  if (!Array.isArray(v) && !(ArrayBuffer.isView(v) && !(v instanceof DataView))) return false
+  const items = v as ArrayLike<unknown>
+  for (let i = 0; i < items.length; i++) { const x = items[i]; if ((typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && x.trim() !== '' && Number.isFinite(Number(x)))) return true }
+  return false
+}
+/** Plotly's `hasColorscale`: a container coloured from a scale (an array with a number, a scale, a range, a bar). */
+const hasColourScale = (container: unknown, colours = 'color') => isObj(container) && (hasNumber(container[colours]) || container.showscale === true ||
+  (typeof container.cmin === 'number' && typeof container.cmax === 'number') || typeof container.colorscale === 'string' || Array.isArray(container.colorscale) || isObj(container.colorbar))
+/** Types whose marker (and its line) can use a colour axis; treemap, sunburst and icicle colour from `marker.colors`. */
+const MARKER_AXES = new Set(['scatter', 'scattergl', 'bar', 'histogram']), TREE_AXES = new Set(['treemap', 'sunburst', 'icicle'])
+
+/**
+ * The colour axes a trace uses, and where it refers to each (guides plan, M4, measured on both bundles): the heatmap
+ * family through `coloraxis` (not a contour coloured `'none'`); drawn markers, a marker's line, a treemap's
+ * `marker.colors` or a parcoords/parcats line through their `coloraxis`, when they colour from a scale.
+ * Visibility is not considered here; `usedColourAxes` does that.
+ */
+export function colourAxisRefs(trace: Trace): Array<{ path: ColourAxisPath; id: string }> {
+  const type = typeof trace.type === 'string' ? trace.type : 'scatter'
+  const refs: Array<{ path: ColourAxisPath; id: string }> = []
+  if (ON_BY_DEFAULT.has(type) && isColourAxisId(trace.coloraxis)) {
+    const coloring = isObj(trace.contours) ? trace.contours.coloring : undefined
+    if (!(CONTOURS.has(type) && coloring === 'none')) refs.push({ path: 'trace', id: trace.coloraxis })
+  }
+  const marker = isObj(trace.marker) ? trace.marker : undefined
+  if (marker && MARKER_AXES.has(type) && (type !== 'scatter' && type !== 'scattergl' || drawsMarkers(trace))) {
+    if (isColourAxisId(marker.coloraxis) && hasColourScale(marker)) refs.push({ path: 'marker', id: marker.coloraxis })
+    if (isObj(marker.line) && isColourAxisId(marker.line.coloraxis) && hasColourScale(marker.line)) refs.push({ path: 'marker.line', id: marker.line.coloraxis })
+  }
+  if (marker && TREE_AXES.has(type) && isColourAxisId(marker.coloraxis) && hasColourScale(marker, 'colors')) refs.push({ path: 'marker', id: marker.coloraxis })
+  if (LINE_BARS.has(type) && isObj(trace.line) && isColourAxisId(trace.line.coloraxis) && hasColourScale(trace.line)) refs.push({ path: 'line', id: trace.line.coloraxis })
+  return refs
+}
+
+/** The colour axes a drawn trace uses: none when it is `visible: false` or Plotly drops it; `legendonly` keeps them. */
+export function usedColourAxes(trace: Trace, visible: unknown = trace.visible): string[] {
+  if (visible === false || dropsForNoData(trace)) return []
+  return [...new Set(colourAxisRefs(trace).map(r => r.id))]
+}
+
+/** The colour axes whose bar Plotly draws for this figure (in order of first use): used, and not `showscale: false`. */
+export function drawnColourAxes(figure: { data: readonly Trace[]; layout?: Obj }, visible?: (index: number, trace: Trace) => unknown): string[] {
+  const ids: string[] = []
+  figure.data.forEach((trace, index) => {
+    for (const id of usedColourAxes(trace, visible ? visible(index, trace) : trace.visible)) if (!ids.includes(id)) ids.push(id)
+  })
+  const layout = figure.layout ?? {}
+  return ids.filter(id => !(isObj(layout[id]) && layout[id].showscale === false))
+}
+
+/** The colour data a trace gives an axis through `path`. */
+function colourData(trace: Trace, path: ColourAxisPath): unknown {
+  const type = typeof trace.type === 'string' ? trace.type : 'scatter'
+  const marker = isObj(trace.marker) ? trace.marker : {}
+  if (path === 'trace') return trace.z
+  if (path === 'marker') return TREE_AXES.has(type) ? marker.colors : marker.color
+  if (path === 'marker.line') return isObj(marker.line) ? marker.line.color : undefined
+  return isObj(trace.line) ? trace.line.color : undefined
 }
 
 /** The colour-bar object of one host, if the source gives one. */
@@ -402,12 +469,45 @@ export function barIdentity(trace: Trace, host: BarHost): string | undefined {
   }
   const type = typeof trace.type === 'string' ? trace.type : 'scatter'
   const title = isObj(bar.title) ? bar.title : {}
+  return stableJson([drawing(trace, host), container.colorscale ?? `default:${type}:${host}`, container.reversescale === true, container.autocolorscale ?? null, range, barParts(bar, title)])
+}
+
+/** A normalized bar's own settings, as identity parts: its size, ticks, style, title and every other key but its place. */
+function barParts(bar: Obj, title: Obj) {
   const rest = Object.keys(bar).filter(k => !IDENTITY_KEYS.has(k)).sort().map(k => [k, bar[k]])
-  return stableJson([
-    drawing(trace, host), bar.orientation ?? 'v', bar.len ?? 1, bar.lenmode ?? 'fraction', bar.thickness ?? 30, bar.thicknessmode ?? 'pixels',
-    container.colorscale ?? `default:${type}:${host}`, container.reversescale === true, container.autocolorscale ?? null, range,
-    TICK_KEYS.map(k => bar[k] ?? null), STYLE_KEYS.map(k => bar[k] ?? null), title.text ?? null, title.font ?? null, title.side ?? null, rest,
-  ])
+  return [bar.orientation ?? 'v', bar.len ?? 1, bar.lenmode ?? 'fraction', bar.thickness ?? 30, bar.thicknessmode ?? 'pixels',
+    TICK_KEYS.map(k => bar[k] ?? null), STYLE_KEYS.map(k => bar[k] ?? null), title.text ?? null, title.font ?? null, title.side ?? null, rest]
+}
+
+/**
+ * What a colour axis's bar draws, as a comparable key, or undefined when that cannot be established (guides plan,
+ * M4): its scale (with `reversescale`), its range (explicit `cmin`/`cmax`, else the union of the colour data of its
+ * visible traces, as Plotly computes it; a histogram2d's automatic range comes from its bins and is never known),
+ * how its traces draw, and every setting of its bar except its place.
+ */
+export function colourAxisIdentity(axis: Obj, traces: readonly Trace[], id: string): string | undefined {
+  let range: unknown
+  const kinds = new Set<string>()
+  for (const trace of traces) for (const ref of colourAxisRefs(trace)) if (ref.id === id) kinds.add(JSON.stringify(drawing(trace, ref.path === 'trace' ? '' : 'marker')))
+  if (typeof axis.cmin === 'number' && typeof axis.cmax === 'number' && axis.cauto !== true) {
+    range = [axis.cmin, axis.cmax]
+  } else {
+    let min = Infinity, max = -Infinity
+    for (const trace of traces) {
+      if (trace.visible === false || trace.visible === 'legendonly') continue
+      for (const ref of colourAxisRefs(trace)) {
+        if (ref.id !== id) continue
+        if (ref.path === 'trace' && BINNED.has(typeof trace.type === 'string' ? trace.type : 'scatter')) return undefined
+        const data = extent(colourData(trace, ref.path))
+        if (data === undefined) return undefined
+        min = Math.min(min, data[0]); max = Math.max(max, data[1])
+      }
+    }
+    if (!(min <= max)) return undefined
+    range = [min, max, axis.cmid ?? null]
+  }
+  const bar = normalizeBar(isObj(axis.colorbar) ? axis.colorbar : {})
+  return stableJson(['coloraxis', [...kinds].sort(), axis.colorscale ?? 'default', axis.reversescale === true, axis.autocolorscale ?? null, range, barParts(bar, titleOf(bar))])
 }
 
 /** Types whose colour range is computed from their bins. */

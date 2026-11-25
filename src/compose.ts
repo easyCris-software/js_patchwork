@@ -2,7 +2,7 @@ import { AxisAllocator } from './axes'
 import { ComposeError } from './errors'
 import { areaRects, FULL_RECT, resolveGap } from './geometry'
 import {
-  axisRoom, barIdentity, barOf, guideStrip, isSourcePositioned, LEGEND_GAP, legendEntries, legendSize, listsEntry, normalizeBar, PIE_LIKE, placeColourBars, placeLegend,
+  axisRoom, barIdentity, barOf, colourAxisIdentity, drawnColourAxes, guideStrip, isSourcePositioned, LEGEND_GAP, legendEntries, legendSize, listsEntry, normalizeBar, PIE_LIKE, placeColourBars, placeLegend,
   showsLegend, visibleColourBars,
   floatAt, floatColourBar, type BarHost, type GroupTitle, type GuideFrame,
 } from './guides'
@@ -94,6 +94,15 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const dragged = (node: PanelNode, index: number) => draggedBars(node)?.has(index) === true
   /** A panel's bars that stand in its own strip: those `barsOf` lists, less the dragged ones. */
   const stripBarsOf = (node: PanelNode) => barsOf(node).filter(e => !dragged(node, e.index))
+  /** A panel's drawn shared colour axes that take room, by source id, with their bar and identity (guides plan, M4). */
+  const axisBarsOf = (node: PanelNode) => {
+    const layout = node.figure.layout ?? {}
+    const traces = node.figure.data.map((t, k) => ({ ...t, visible: finalVisible(node.id, k, t) }))
+    return drawnColourAxes(node.figure, visibleIn(node)).map(id => {
+      const axis = isObj(layout[id]) ? (layout[id] as Layout) : {}
+      return { id, bar: normalizeBar(isObj(axis.colorbar) ? axis.colorbar : {}), identity: colourAxisIdentity(axis, traces, id) }
+    }).filter(a => !isSourcePositioned(a.bar))
+  }
 
   // Legends (guides plan, M2): a plot's own legend, or a collect scope's pooled one, with its style and size.
   const visibleIn = (node: PanelNode) => (index: number, trace: Trace) => finalVisible(node.id, index, trace)
@@ -192,7 +201,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const strips = new Map<PanelNode, ReturnType<typeof stripsFor>>()
   const stripOf = (node: PanelNode) => {
     let s = strips.get(node)
-    if (s === undefined) strips.set(node, s = stripsFor(stripBarsOf(node).map(e => e.bar), axisRoom(node.figure), draggedLegend(node.id) ? undefined : ownLegendOf(node)))
+    if (s === undefined) strips.set(node, s = stripsFor([...stripBarsOf(node).map(e => e.bar), ...axisBarsOf(node).map(a => a.bar)], axisRoom(node.figure), draggedLegend(node.id) ? undefined : ownLegendOf(node)))
     return s
   }
   const crowded: Array<{ warning: ComposeWarning; placedIndexes: number[] }> = []
@@ -226,10 +235,18 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     // Room for the bars that will stand in the strip: those that stand (in creation order) and were not dragged.
     const legend = panels.some(contributes) ? legendPlan(panels, true) : undefined
     const rank = (n: PanelNode) => { const k = n.id === undefined ? -1 : options.panelOrder?.indexOf(n.id) ?? -1; return k < 0 ? Infinity : k }
-    const entries = [...panels].sort((a, b) => rank(a) - rank(b))
-      .flatMap(panel => barsOf(panel).map(e => ({ node: panel, index: e.index, trace: e.trace, bar: e.bar, identity: barIdentity(e.trace, e.host) })))
+    const ranked = [...panels].sort((a, b) => rank(a) - rank(b))
+    const entries = ranked.flatMap(panel => barsOf(panel).map(e => ({ node: panel, index: e.index, trace: e.trace, bar: e.bar, identity: barIdentity(e.trace, e.host) })))
     const stands = standingOf(entries, legend !== undefined, legend?.style ?? {})
     entries.forEach((e, k) => { if (stands[k] && !dragged(e.node, e.index)) distinct.push(e.bar) })
+    // Shared colour axes of one identity merge into the first (guides plan, M4), so they take room once.
+    const axisSeen = new Set<string>()
+    for (const panel of ranked) {
+      for (const a of axisBarsOf(panel)) {
+        if (a.identity !== undefined) { if (axisSeen.has(a.identity)) continue; axisSeen.add(a.identity) }
+        distinct.push(a.bar)
+      }
+    }
     scopeGuides.set(node, guides = { distinct, room, legend })
     return guides
   }
@@ -389,7 +406,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
         let legend: Layout | undefined
         if (drop) legend = floatAt(drop)
         else if (legendPlanned !== undefined) {
-          const below = stripBarsOf(child).some(e => (e.bar.orientation === 'h') === legendPlanned.horizontal)
+          const below = [...stripBarsOf(child).map(e => e.bar), ...axisBarsOf(child).map(a => a.bar)].some(bar => (bar.orientation === 'h') === legendPlanned.horizontal)
           const placedLegend = placeLegend(legendPlanned.size, frame, plotPx, legendPlanned.horizontal, below)
           frame = placedLegend.bars
           legend = placedLegend.legend
@@ -531,6 +548,33 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     for (const e of barsOf(p.node)) list.push({ i, node: p.node, index: e.index, trace: e.trace, host: e.host, bar: e.bar, identity: barIdentity(e.trace, e.host) })
     scopeEntries.set(p.scope, list)
   }
+  // Shared colour axes by output id (guides plan, M4); a collected axis that merges into another is not written.
+  const colourAxesOut = new Map<string, Layout>()
+  for (const i of order) for (const [id, axis] of Object.entries(remapped[i]!.colourAxes)) colourAxesOut.set(id, axis)
+  const mergedAxes = new Set<string>()
+  const scopeAxes = new Map<number, Array<{ i: number; id: string; out: string; identity: string | undefined; bar: Record<string, unknown> }>>()
+  for (const i of order) {
+    const p = placed[i]!
+    if (p.mode !== 'collect' || p.scope === undefined) continue
+    const list = scopeAxes.get(p.scope) ?? []
+    for (const a of axisBarsOf(p.node)) list.push({ i, id: a.id, out: remapped[i]!.colorAxes[a.id]!, identity: a.identity, bar: a.bar })
+    scopeAxes.set(p.scope, list)
+  }
+  /** Points a panel's traces on colour axis `from` at `to`. */
+  const repoint = (i: number, from: string, to: string) => {
+    const list = traces[rankOf.get(i)!]!
+    list.forEach((t, k) => {
+      let out = t
+      if (out.coloraxis === from) out = { ...out, coloraxis: to }
+      for (const host of ['marker', 'line'] as const) {
+        const c = out[host]
+        if (isObj(c) && c.coloraxis === from) out = { ...out, [host]: { ...c, coloraxis: to } }
+      }
+      const marker = out.marker
+      if (isObj(marker) && isObj(marker.line) && marker.line.coloraxis === from) out = { ...out, marker: { ...marker, line: { ...marker.line, coloraxis: to } } }
+      if (out !== t) list[k] = out
+    })
+  }
   const patchHost = (e: { i: number; index: number; host: BarHost }, patch: Record<string, unknown>) => {
     const list = traces[rankOf.get(e.i)!]!, trace = list[e.index]!
     const container = e.host === '' ? undefined : trace[e.host]
@@ -538,8 +582,8 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   }
   /** Collected bars that stand, as `placed index|trace index`: a dragged one that does not stand is stale. */
   const standingBars = new Set<string>()
-  for (const [scope, entries] of scopeEntries) {
-    const frame = scopeFrames.get(scope)
+  for (const scope of new Set([...scopeEntries.keys(), ...scopeAxes.keys()])) {
+    const frame = scopeFrames.get(scope), entries = scopeEntries.get(scope) ?? []
     if (frame === undefined) continue
     const plan = scopeLegends.get(scope)?.plan, stands = standingOf(entries, plan !== undefined, plan?.style ?? {}), standing: typeof entries = []
     entries.forEach((e, k) => {
@@ -548,8 +592,19 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     })
     // A dragged bar that stands floats at its place, with its length along the scope; the others share the strip.
     const inStrip = standing.filter(e => !dragged(placed[e.i]!.node, e.index))
-    const bars = placeColourBars(inStrip.map(e => e.bar), frame)
+    // Shared colour axes that draw the same guide merge into the first: their traces point at it (guides plan, M4).
+    // Plotly draws an axis's bar whatever its traces' visibility, so the merged axis keeps its bar while any is drawn.
+    const standingAxes: NonNullable<ReturnType<typeof scopeAxes.get>> = []
+    for (const a of scopeAxes.get(scope) ?? []) {
+      const into = a.identity === undefined ? undefined : standingAxes.find(s => s.identity === a.identity)
+      if (into === undefined) { standingAxes.push(a); continue }
+      repoint(a.i, a.out, into.out)
+      mergedAxes.add(a.out)
+      remapped[a.i]!.colorAxes[a.id] = into.out
+    }
+    const bars = placeColourBars([...inStrip.map(e => e.bar), ...standingAxes.map(a => a.bar)], frame)
     inStrip.forEach((e, k) => patchHost(e, { colorbar: bars[k] }))
+    standingAxes.forEach((a, k) => colourAxesOut.set(a.out, { ...colourAxesOut.get(a.out)!, colorbar: bars[inStrip.length + k] }))
     for (const e of standing) {
       const drop = draggedBars(placed[e.i]!.node)?.get(e.index)
       if (drop !== undefined) patchHost(e, { colorbar: floatColourBar(e.bar, drop.at, frame.panel) })
@@ -590,7 +645,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const panels: PanelMeta[] = placed.map((p, i) => {
     const r = remapped[i]!
     return { id: ids[i] as string, rect: p.rect, cell: p.cell, axes: r.axes, axisMap: r.axisMap, shapeStart: shapeStart[i]!, shapeCount: r.shapes.length,
-      ...(r.shapeSourceIndices && { shapeSourceIndices: r.shapeSourceIndices }), meta: r.meta }
+      ...(r.shapeSourceIndices && { shapeSourceIndices: r.shapeSourceIndices }), ...(Object.keys(r.colorAxes).length > 0 && { colorAxes: r.colorAxes }), meta: r.meta }
   })
   const corner = (rect: Rect) => ({ x: rect.x0, y: rect.y1, xref: 'paper', yref: 'paper', yanchor: 'bottom', showarrow: false })
   placed.forEach((p, i) => {
@@ -639,6 +694,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
   const data: Trace[] = traces.flat()
   const layout: Layout = { ...merged.settings }
   for (const i of order) Object.assign(layout, remapped[i]!.axisLayout)
+  for (const [id, axis] of colourAxesOut) if (!mergedAxes.has(id)) layout[id] = axis
   Object.assign(layout, { annotations, shapes, images, margin })
   if (selections.length > 0) layout.selections = selections
   if (note.title !== undefined) {

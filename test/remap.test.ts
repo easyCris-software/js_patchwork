@@ -127,10 +127,10 @@ describe('unsupported trace types and features', () => {
     refuses({ data: [{ type: 'scattersmith' }] }, 'unsupported-subplot')
     refuses({ data: [{ type: 'not-a-trace' }] }, 'unsupported-subplot')
   })
-  it('refuses shared colour axes on the layout, a trace, or a nested marker', () => {
-    refuses(fig({}, { coloraxis: { colorscale: 'Viridis' } }), 'unsupported-feature')
-    refuses(fig({ coloraxis: 'coloraxis' }), 'unsupported-feature')
-    refuses(fig({ marker: { coloraxis: 'coloraxis2' } }), 'unsupported-feature')
+  it('composes shared colour axes on the layout, a trace, or a nested marker (guides plan, M4)', () => {
+    for (const figure of [fig({}, { coloraxis: { colorscale: 'Viridis' } }), fig({ coloraxis: 'coloraxis' }), fig({ marker: { coloraxis: 'coloraxis2' } })]) {
+      expect(() => remapPanel(figure, cell, used(), 'p2')).not.toThrow()
+    }
   })
   it('refuses a nonempty template but accepts an empty one', () => {
     refuses(fig({}, { template: { layout: { font: { size: 10 } } } }), 'unsupported-feature')

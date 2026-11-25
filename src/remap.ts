@@ -1,6 +1,8 @@
 import { AxisAllocator, axisIdFromKey, keyFromAxisId, parseAxisRef } from './axes'
 import { ComposeError, type ComposeErrorCode } from './errors'
-import { barOf, floatColourBar, normalizeBar, placeColourBars, visibleColourBars, type BarHost, type GuideFrame } from './guides'
+import {
+  barOf, colourAxisRefs, drawnColourAxes, floatColourBar, normalizeBar, placeColourBars, visibleColourBars, type BarHost, type GuideFrame,
+} from './guides'
 import { groupId } from './legend'
 import type { AnnotationOwner, ComposeWarning, Figure, GuidePosition, Layout, Rect, Trace } from './types'
 
@@ -29,6 +31,10 @@ export interface RemappedPanel {
   axes: { x: string[]; y: string[] }
   /** Source axis id to output axis id. */
   axisMap: Record<string, string>
+  /** The panel's shared colour axes by output id, their bars placed (guides plan, M4). */
+  colourAxes: Record<string, Layout>
+  /** Source colour-axis id to output id. */
+  colorAxes: Record<string, string>
   title?: string
   titleFont?: Layout
   meta?: unknown
@@ -251,12 +257,20 @@ export function remapPanel(
     for (const host of visibleColourBars(trace, visible ? visible(index, trace) : trace.visible)) barSlots.push({ trace: index, host })
   })
   const barOfSlot = (s: { trace: number; host: BarHost }) => normalizeBar(barOf(figure.data[s.trace]!, s.host) ?? {})
+  // Shared colour axes (guides plan, M4): fresh ids per panel, in order of first use; a drawn axis's bar stacks
+  // in the strip after the traces' own bars.
+  const colorAxes: Record<string, string> = {}
+  figure.data.forEach(trace => { for (const ref of colourAxisRefs(trace)) colorAxes[ref.id] ??= alloc.colourAxis() })
+  const colourAxes: Record<string, Obj> = {}
+  for (const [source, out] of Object.entries(colorAxes)) colourAxes[out] = isObj(layout[source]) ? { ...(layout[source] as Obj) } : {}
+  const axisBars = drawnColourAxes(figure, visible).map(id => ({ id, bar: normalizeBar(isObj(colourAxes[colorAxes[id]!]!.colorbar) ? colourAxes[colorAxes[id]!]!.colorbar as Obj : {}) }))
   const stacked = barSlots.filter(s => floating?.has(s.trace) !== true)
-  const stackedBars = placeColourBars(stacked.map(barOfSlot), guideFrame)
+  const stackedBars = placeColourBars([...stacked.map(barOfSlot), ...axisBars.map(a => a.bar)], guideFrame)
   const placedBars = barSlots.map(s => {
     const dragged = floating?.get(s.trace)
     return dragged === undefined ? stackedBars[stacked.indexOf(s)]! : floatColourBar(barOfSlot(s), dragged.at, guideFrame.panel)
   })
+  axisBars.forEach((a, k) => { colourAxes[colorAxes[a.id]!] = { ...colourAxes[colorAxes[a.id]!]!, colorbar: stackedBars[stacked.length + k] } })
 
   const hideLegend = layout.showlegend === false
   const panelGroup = (group: string) => `js-patchwork:${JSON.stringify([panelId, group])}`
@@ -287,6 +301,14 @@ export function remapPanel(
       else out[slot.host] = { ...(isObj(trace[slot.host]) ? (trace[slot.host] as Obj) : {}), colorbar: placedBars[k] }
     })
     if (hideLegend) out.showlegend = false
+    // Its colour-axis references, to the panel's fresh ids.
+    for (const ref of colourAxisRefs(trace)) {
+      const id = colorAxes[ref.id]!
+      if (ref.path === 'trace') out.coloraxis = id
+      else if (ref.path === 'line') out.line = { ...(out.line as Obj), coloraxis: id }
+      else if (ref.path === 'marker') out.marker = { ...(out.marker as Obj), coloraxis: id }
+      else out.marker = { ...(out.marker as Obj), line: { ...((out.marker as Obj).line as Obj), coloraxis: id } }
+    }
     return out
   })
 
@@ -340,6 +362,8 @@ export function remapPanel(
     selections: resolvedSelections.map(s => placeDecoration(s, { x0: undefined, x1: undefined, y0: undefined, y1: undefined })),
     axes: { x: sorted.x.map(id => map.get(id) as string), y: sorted.y.map(id => map.get(id) as string) },
     axisMap: Object.fromEntries(map),
+    colourAxes,
+    colorAxes,
     ...(title?.trim() ? { title, ...(isObj(layout.title) && isObj(layout.title.font) ? { titleFont: { ...layout.title.font } } : {}) } : {}),
     ...(layout.meta === undefined ? {} : { meta: layout.meta }),
     warnings: [],
@@ -356,12 +380,6 @@ function validate(
     const type = traceType(trace)
     if (!CARTESIAN_TRACE_TYPES.includes(type) && !DOMAIN_TRACE_TYPES.includes(type)) {
       fail('unsupported-subplot', `data[${i}].type`, `trace type "${type}" is not supported`)
-    }
-    const marker = isObj(trace.marker) ? trace.marker : {}
-    const line = isObj(trace.line) ? trace.line : {}
-    const markerLine = isObj(marker.line) ? marker.line : {}
-    if ([trace.coloraxis, marker.coloraxis, line.coloraxis, markerLine.coloraxis].some(v => v !== undefined)) {
-      fail('unsupported-feature', `data[${i}].coloraxis`, 'shared colour axes are not supported')
     }
     if (trace.legend !== undefined && trace.legend !== 'legend') {
       fail('unsupported-feature', `data[${i}].legend`, 'secondary legends are not supported')
@@ -396,8 +414,14 @@ function validate(
     fail('unsupported-feature', 'layout.template', 'nonempty templates are not supported')
   }
   for (const key of Object.keys(layout)) {
-    if (/^coloraxis\d*$/.test(key)) fail('unsupported-feature', `layout.${key}`, 'shared colour axes are not supported')
     if (/^legend\d+$/.test(key)) fail('unsupported-feature', `layout.${key}`, 'secondary legends are not supported')
+  }
+  // A shared colour axis's bar is placed like a trace's (guides plan, M4), so the same refusal applies.
+  for (const id of drawnColourAxes(figure)) {
+    const bar = isObj(layout[id]) && isObj((layout[id] as Obj).colorbar) ? ((layout[id] as Obj).colorbar as Obj) : undefined
+    if (bar?.xref === 'container' || bar?.yref === 'container') {
+      fail('unsupported-feature', `layout.${id}.colorbar`, 'colour bars positioned against the container are not supported')
+    }
   }
   if (nonEmpty((figure as { frames?: unknown }).frames)) fail('unsupported-feature', 'frames', 'animation frames are not supported')
   list(layout.shapes).forEach((shape, i) => {

@@ -67,6 +67,8 @@ export interface PanelMeta {
   axes: { x: string[]; y: string[] }
   /** Source axis id to output axis id. */
   axisMap: Record<string, string>
+  /** Source colour-axis id to output id (guides plan, M4); a collected axis maps to the axis it merged into. */
+  colorAxes?: Record<string, string>
   shapeStart: number
   shapeCount: number
   /** Original source indexes when a shape list contains skipped entries. Otherwise offset equals source index. */

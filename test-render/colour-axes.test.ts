@@ -1,0 +1,66 @@
+// Guides plan, M4 Task 15: shared colour axes, drawn on both bundles.
+import { describe, expect, it } from 'vitest'
+import { drawnColourAxes, visibleColourBars } from '../src/guides'
+import { compose, wrap, type Figure, type Trace } from '../src/index'
+import { COLOUR_AXIS_TABLE } from '../test/guides.cases'
+import { openPage, served, useBrowser } from './serve'
+
+useBrowser()
+
+describe.each(['plotly2', 'plotly4'])('shared colour axes with %s', bundle => {
+  const open = (check: (page: import('playwright-core').Page) => Promise<void>) =>
+    openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, check)
+
+  it('matches the drawn colour-axis bars for every case', async () => {
+    // As the colour-bar truth table does: Plotly itself logs a NaN rect height for a few degenerate bars, so console
+    // errors are allowed from the rows tagged `plotlyLogs` only.
+    const page = await served.browser!.newPage()
+    let current = ''
+    const pageErrors: string[] = [], logged = new Set<string>()
+    page.on('pageerror', e => pageErrors.push(`${current}: ${e.message}`))
+    page.on('console', m => { if (m.type() === 'error') logged.add(current) })
+    try {
+      await page.goto(`${served.base}/examples/browser/index.html?plotly=${bundle}`)
+      await page.waitForFunction(() => (window as any).__composeReady || (window as any).__composeError, undefined, { timeout: 20000 })
+      for (const { name, figure } of COLOUR_AXIS_TABLE) {
+        current = name
+        const drawn = await page.evaluate(async f => {
+          const gd = document.getElementById('chart') as any
+          await (window as any).Plotly.newPlot(gd, f.data, { width: 600, height: 400, ...f.layout })
+          const count = gd.querySelectorAll('.infolayer g.colorbar').length
+          ;(window as any).Plotly.purge(gd)
+          return count
+        }, figure as any)
+        const own = figure.data.reduce((sum, t) => sum + visibleColourBars(t).length, 0)
+        expect(own + drawnColourAxes(figure).length, `${name} on ${bundle}`).toBe(drawn)
+      }
+      expect(pageErrors).toEqual([])
+      const allowed = new Set(COLOUR_AXIS_TABLE.filter(c => c.plotlyLogs).map(c => c.name))
+      expect([...logged].filter(name => !allowed.has(name)), 'console errors outside the tagged degenerate cases').toEqual([])
+    } finally {
+      await page.close()
+    }
+  })
+
+  it('two plots on one shared scale draw one bar, which a legend click keeps', () => open(async page => {
+    const plot = (name: string): Figure => ({ data: [{ type: 'heatmap', z: [[0, 1], [2, 3]], name, showlegend: true, coloraxis: 'coloraxis' } as Trace], layout: { coloraxis: { colorscale: 'Viridis' } } })
+    const f = compose(wrap([plot('Day 1'), plot('Day 2')], { guides: 'collect' }), { width: 950, height: 580 })
+    const drawn = await page.evaluate(async f => {
+      const gd = document.getElementById('chart') as any
+      gd.style.width = '950px'; gd.style.height = '580px'
+      await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+      const before = gd.querySelectorAll('.infolayer g.colorbar').length
+      const item = (Array.from(gd.querySelectorAll('.infolayer g.traces')) as Element[]).find(g => g.textContent === 'Day 1')!
+      const r = item.querySelector('rect[class$="toggle"]')!.getBoundingClientRect()
+      return { before, at: { x: r.x + r.width / 2, y: r.y + r.height / 2 } }
+    }, f as any)
+    expect(drawn.before).toBe(1)
+    await page.mouse.click(drawn.at.x, drawn.at.y)
+    await page.waitForFunction(() => (document.getElementById('chart') as any)._fullData.some((t: any) => t.visible === 'legendonly'), undefined, { timeout: 5000 })
+    const after = await page.evaluate(() => {
+      const gd = document.getElementById('chart') as any
+      return { visible: gd._fullData.map((t: any) => `${t.name}:${t.visible}`), bars: gd.querySelectorAll('.infolayer g.colorbar').length, range: [gd._fullLayout.coloraxis.cmin, gd._fullLayout.coloraxis.cmax] }
+    })
+    expect(after).toEqual({ visible: ['Day 1:legendonly', 'Day 2:true'], bars: 1, range: [0, 3] })
+  }))
+})

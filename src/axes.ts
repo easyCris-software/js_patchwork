@@ -36,9 +36,16 @@ export function parseAxisRef(ref: unknown): { axis: string; domain: boolean } | 
 /** Hands out fresh axis ids per letter: x, x2, x3, … */
 export class AxisAllocator {
   private readonly counts = { x: 0, y: 0 }
+  private colourAxes = 0
 
   next(letter: 'x' | 'y'): string {
     this.counts[letter] += 1
     return normalize(letter, this.counts[letter] === 1 ? '' : String(this.counts[letter]))
+  }
+
+  /** The next shared colour-axis id: `coloraxis`, `coloraxis2`, … (guides plan, M4). */
+  colourAxis(): string {
+    this.colourAxes += 1
+    return this.colourAxes === 1 ? 'coloraxis' : `coloraxis${this.colourAxes}`
   }
 }
