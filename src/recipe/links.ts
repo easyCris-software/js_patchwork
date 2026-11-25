@@ -1,5 +1,7 @@
-import { axisIdFromKey, keyFromAxisId, parseAxisRef } from '../axes'
-import type { ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
+import { axisIdFromKey, layoutKeyFor, parseAxisRef } from '../axes'
+import type { LinkInput } from '../collect/ties'
+import { discoverAxes } from '../remap'
+import type { ComposeWarning, Figure } from '../types'
 import { RecipeError } from './errors'
 import { checkAxisCompatibility, currentFacts } from './facts'
 import { allocateId, isAxisId } from './ids'
@@ -71,53 +73,43 @@ export function unlinkAxes(r: Recipe, members: AxisMember[]): Recipe {
 }
 
 /**
- * Writes `matches` for every recipe link whose members all validate in this
- * composition, and records those link ids in `meta.compose.activeLinkIds`.
- * One failing member suspends the whole link with `link-skipped`; source
- * constraints are never changed. Internal to `composeRecipe`.
+ * The recipe links whose members all validate for this composition, judged before compose from the panels' figures
+ * (after overrides) and the panels compose places (axis collection, Task 6), so a link can prove a collected run.
+ * The rules are the ones `composeRecipe` always applied: every member is placed and has the axis; its facts are known
+ * (its own at its revision, else the source's current ones) and compatible with the first member's; and its source
+ * neither constrains the axis with `matches` or `scaleanchor` nor points another axis at it. One failing member
+ * suspends the whole link with `link-skipped`. Compose writes the ties of the active links; source constraints are
+ * never changed. Internal to `composeRecipe`.
  */
-export function applyLinks(recipe: Recipe, sources: SourceMap, result: ComposeResult): ComposeResult {
-  const meta = (result.layout.meta as { compose: ComposeMeta }).compose
-  const layout: Layout = { ...result.layout }
-  const warnings: ComposeWarning[] = [...result.warnings]
-  const active: string[] = []
-  // Output axes another axis already points at with matches or scaleanchor.
-  const pointedAt = new Set<string>()
-  for (const [key, value] of Object.entries(result.layout)) {
-    if (!axisIdFromKey(key) || !isObj(value)) continue
-    for (const link of ['matches', 'scaleanchor']) if (typeof value[link] === 'string') pointedAt.add(value[link] as string)
-  }
+export function validateLinks(recipe: Recipe, sources: SourceMap, figures: ReadonlyMap<string, Figure>, placed: ReadonlySet<string>): { active: LinkInput[]; warnings: ComposeWarning[] } {
+  const active: LinkInput[] = []
+  const warnings: ComposeWarning[] = []
   for (const link of recipe.links ?? []) {
-    const outputs: string[] = []
     let first: AxisFacts | undefined
     const failure = link.members.reduce<string | undefined>((why, m) => {
       if (why !== undefined) return why
-      const placed = meta.panels.find(p => p.id === m.panel)
-      if (!placed) return `${m.panel} is not placed`
-      const out = placed.axisMap[m.axis]
-      if (out === undefined) return `${m.panel} has no ${m.axis} axis`
+      const figure = figures.get(m.panel)
+      if (!placed.has(m.panel) || figure === undefined) return `${m.panel} is not placed`
+      if (!discoverAxes(figure)[m.axis[0] as 'x' | 'y'].includes(m.axis)) return `${m.panel} has no ${m.axis} axis`
       const panel = findNode(recipe, m.panel)?.node
       const source = panel?.kind === 'panel' ? resolveSource(sources, panel.source) : undefined
       const facts = source === undefined ? undefined : source.revision === m.revision ? m.facts : currentFacts(source, m.axis)
       if (facts === undefined) return `the facts of ${m.panel} ${m.axis} are unknown after a refresh`
       if (first === undefined) first = facts
       else if (checkAxisCompatibility(first, facts).some(p => p.blocking)) return `${m.panel} ${m.axis} no longer matches the first member`
-      const axis = layout[keyFromAxisId(out)]
+      const layout: Obj = figure.layout ?? {}
+      const axis = layout[layoutKeyFor(layout, m.axis)]
       if (isObj(axis) && (parseAxisRef(axis.matches) || parseAxisRef(axis.scaleanchor))) return `${m.panel} ${m.axis} already has a source constraint`
-      if (pointedAt.has(out)) return `another axis already points at ${m.panel} ${m.axis}`
-      outputs.push(out)
+      const pointsAt = Object.entries(layout).some(([key, value]) => axisIdFromKey(key) !== null && axisIdFromKey(key) !== m.axis && isObj(value)
+        && ['matches', 'scaleanchor'].some(c => parseAxisRef(value[c])?.axis === m.axis))
+      if (pointsAt) return `another axis already points at ${m.panel} ${m.axis}`
       return undefined
     }, undefined)
     if (failure !== undefined) {
       warnings.push({ code: 'link-skipped', message: `Link ${link.id} is suspended: ${failure}.`, panels: link.members.map(m => m.panel) })
       continue
     }
-    for (const out of outputs.slice(1)) {
-      const key = keyFromAxisId(out)
-      layout[key] = { ...(isObj(layout[key]) ? (layout[key] as Obj) : {}), matches: outputs[0] }
-    }
-    active.push(link.id)
+    active.push({ id: link.id, members: link.members.map(m => ({ panel: m.panel, axis: m.axis })) })
   }
-  layout.meta = { ...(result.layout.meta as Obj), compose: { ...meta, activeLinkIds: active } }
-  return { data: result.data, layout, warnings }
+  return { active, warnings }
 }

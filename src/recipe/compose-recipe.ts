@@ -1,11 +1,11 @@
-import { composeTree } from '../compose'
+import { composeTree, placedPanelIds } from '../compose'
 import { colourAxisRefs, isColourAxisId } from '../guides'
 import { plot } from '../tree'
 import type {
   AnnotationOwner, ComposeMeta, ComposeOptions, ComposeResult, ComposeWarning, CompositionNode, Figure, Layout, Node, Trace,
 } from '../types'
 import { idNumber } from './ids'
-import { applyLinks } from './links'
+import { validateLinks } from './links'
 import { applyOverrides } from './overrides'
 import { parseRecipe } from './parse'
 import { resolveOwner, resolveSource, type ResolvedSource } from './sources'
@@ -86,6 +86,15 @@ export function composeRecipeDrawn(
   }
   const root: CompositionNode = { ...(convert(recipe.root) as CompositionNode) }
   if (recipe.annotation !== undefined) root.annotation = recipe.annotation
+  // Recipe links are judged before compose (axis collection, Task 6), so a link can prove a collected run, on the
+  // panels' figures after overrides; their link-skipped warnings still come last, as they always did.
+  const figures = new Map<string, Figure>()
+  const gather = (node: Node) => {
+    if (node.kind === 'panel' && node.id !== undefined) figures.set(node.id, node.figure)
+    else if (node.kind === 'composition') for (const child of node.children) gather(child as Node)
+  }
+  gather(root)
+  const links = validateLinks(recipe, sources, figures, placedPanelIds(root))
 
   const panels = allPanels(recipe)
   const panelOrder = panels.map(p => p.id).sort((a, b) => (idNumber(a) ?? 0) - (idNumber(b) ?? 0))
@@ -134,7 +143,7 @@ export function composeRecipeDrawn(
     if (byIndex.size > 0) bars.set(panel.id, byIndex)
     if (byAxis.size > 0) axes.set(panel.id, byAxis)
   }
-  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars, axes }, ...(drawnMargins && { drawnMargins }), ...(measuredLegends && { measuredLegends }) })
+  const composed = composeTree(root, { ...mergeOptions(options, recipe.options), panelOrder }, true, { visibility, floating: { legends, bars, axes }, links: links.active, ...(drawnMargins && { drawnMargins }), ...(measuredLegends && { measuredLegends }) })
   warnings.push(...composed.warnings)
 
   const meta = (composed.layout.meta as { compose: ComposeMeta }).compose
@@ -195,6 +204,7 @@ export function composeRecipeDrawn(
   }
   layout.annotations = annotations
   layout.meta = { ...(composed.layout.meta as Obj), compose: { ...meta, annotations: owners } }
-  return applyLinks(recipe, sources, { data, layout, warnings })
+  warnings.push(...links.warnings)
+  return { data, layout, warnings }
 }
 

@@ -1,3 +1,4 @@
+import { emitTies, type LinkInput } from './collect/ties'
 import { AxisAllocator } from './axes'
 import { ComposeError } from './errors'
 import { areaRects, FULL_RECT, resolveGap } from './geometry'
@@ -73,6 +74,31 @@ export interface ComposeInternal {
    * legend) or the composition that starts a collect scope. A legend with one is planned at that size.
    */
   measuredLegends?: ReadonlyMap<string, { width: number; height: number }>
+  /**
+   * The recipe links that validated before compose (axis collection, Task 6), in recipe order. Compose ties each
+   * link's members to its first and lists the ids in `meta.compose.activeLinkIds`.
+   */
+  links?: readonly LinkInput[]
+}
+
+/**
+ * The ids of the panels a composition places, without data or geometry: a child with no design area is dropped, as
+ * the layout walk drops it (axis collection, Task 6). Recipe links are validated against it before compose.
+ */
+export function placedPanelIds(top: CompositionNode): Set<string> {
+  const out = new Set<string>()
+  const visit = (node: CompositionNode) => {
+    if (node.children.length === 0) return
+    const placement = placeChildren(node.layout, node.children.length)
+    node.children.forEach((raw, i) => {
+      if (placement.areas[i] === undefined) return
+      const child = toNode(raw)
+      if (child.kind === 'panel' && child.id !== undefined) out.add(child.id)
+      else if (child.kind === 'composition') visit(child)
+    })
+  }
+  visit(top)
+  return out
 }
 
 export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal = {}): ComposeResult {
@@ -834,13 +860,18 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       data[k] = host === '' ? { ...trace, colorbar: bar } : { ...trace, [host]: { ...container, colorbar: bar } }
     }
   })
+  // Recipe links validated before compose (axis collection, Task 6): their ties are written here, one reference per
+  // link, by the emitter collected runs will share.
+  const outputOf = (panel: string, axis: string) => remapped[ids.indexOf(panel)]?.axisMap[axis]
+  const links = internal.links ?? []
+  emitTies(layout, links.map(link => link.members.map(m => outputOf(m.panel, m.axis)).filter((out): out is string => out !== undefined)))
   const meta: ComposeMeta = {
     version: '0.2',
     panels,
     traces: order.flatMap(i => remapped[i]!.traces.map((_, index) => ({ panel: ids[i] as string, index }))),
     annotations: owners,
     slots: slots.map(({ placed: at, ...slot }) => (at === undefined ? slot : { ...slot, id: ids[at] as string })),
-    activeLinkIds: [],
+    activeLinkIds: links.map(link => link.id),
     legends,
   }
   const writtenAxes = [...colourAxesOut.keys()].filter(id => !mergedAxes.has(id)).map(id => ({ id, ...axisOwners.get(id)! }))

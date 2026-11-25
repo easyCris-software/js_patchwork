@@ -1,7 +1,9 @@
 import { expect, it } from 'vitest'
 import { composeRecipe } from '../../src/recipe/compose-recipe'
 import { createRecipe } from '../../src/recipe/create'
-import { linkAxes, unlinkAxes } from '../../src/recipe/links'
+import { linkAxes, unlinkAxes, validateLinks } from '../../src/recipe/links'
+import { placedPanelIds } from '../../src/compose'
+import { plot, wrap } from '../../src/index'
 import { parseRecipe } from '../../src/recipe/parse'
 import type { AxisFacts } from '../../src/recipe/types'
 import { deepFreeze, fig } from '../helpers'
@@ -11,6 +13,29 @@ const active = (out: { layout: Record<string, unknown> }) => (out.layout.meta as
 
 const facts = (cats?: string[]) => (cats ? { type: 'category', categories: cats } : { type: 'linear' }) as AxisFacts
 const member = (panel: string, f = facts(), revision = 'a') => ({ panel, axis: 'x', revision, facts: f })
+it('validateLinks judges members before compose: placed, facts, source constraints (axis collection, Task 6)', () => {
+  const r = linkAxes(createRecipe(['a', 'a', 'a']), [member('p2'), member('p3')]).recipe
+  const id = r.links![0]!.id
+  const figures = new Map([['p2', fig()], ['p3', fig()], ['p4', fig()]])
+  const all = new Set(['p2', 'p3', 'p4'])
+  expect(validateLinks(r, sources(), figures, all)).toEqual({ active: [{ id, members: [{ panel: 'p2', axis: 'x' }, { panel: 'p3', axis: 'x' }] }], warnings: [] })
+  const dropped = validateLinks(r, sources(), figures, new Set(['p2', 'p4']))
+  expect(dropped.active).toEqual([])
+  expect(dropped.warnings).toEqual([expect.objectContaining({ code: 'link-skipped', message: expect.stringContaining('p3 is not placed') })])
+  const constrained = new Map([...figures, ['p3', fig({}, { xaxis: { scaleanchor: 'y' } })]])
+  expect(validateLinks(r, sources(), constrained, all).warnings[0]!.message).toContain('already has a source constraint')
+  const pointed = new Map([...figures, ['p3', fig({}, { yaxis: { scaleanchor: 'x' } })]])
+  expect(validateLinks(r, sources(), pointed, all).warnings[0]!.message).toContain('another axis already points at p3 x')
+  const noAxis = new Map([...figures, ['p3', { data: [{ type: 'pie', values: [1] }] }]])
+  expect(validateLinks(r, sources(), noAxis, all).warnings[0]!.message).toContain('p3 has no x axis')
+})
+
+it('placedPanelIds lists the panels a composition places, leaving out dropped ones', () => {
+  const tree = wrap([plot(fig(), { id: 'p2' }), wrap([plot(fig(), { id: 'p3' })]), plot(fig(), { id: 'p4' })], { design: 'AB' })
+  expect([...placedPanelIds(tree)].sort()).toEqual(['p2', 'p3'])
+  expect([...placedPanelIds(wrap([]))]).toEqual([])
+})
+
 it('links axes with a counter id and merges a member already linked', () => {
   const r = createRecipe(['a', 'a', 'a'])
   const one = linkAxes(deepFreeze(r), deepFreeze([member('p2'), member('p3')]))
