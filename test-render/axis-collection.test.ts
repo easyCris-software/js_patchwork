@@ -69,6 +69,33 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
       for (const m of run.members) expect(drawn.tickText[keyOf(m.output)], m.output).toSatisfy((n: number) => (m === run.kept ? n > 0 : n === 0))
   }))
 
+  it('shared titles are drawn once, centred on their members, clear of tick labels and inside the figure (Task 9)', () => open(async page => {
+    const out = compose(wrap([p1, p1, p1, p1], { ncol: 2, axes: 'collect' }), size)
+    const measured = await page.evaluate(async f => {
+      const gd = document.getElementById('chart') as any
+      await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+      const g = gd.getBoundingClientRect(), fl = gd._fullLayout
+      const box = (el: any) => { const r = el.getBoundingClientRect(); return { l: r.left - g.left, t: r.top - g.top, r: r.right - g.left, b: r.bottom - g.top } }
+      const shared = Array.from(gd.querySelectorAll('.annotation')).filter((el: any) => ['mpg', 'disp'].includes(el.textContent)).map((el: any) => ({ text: el.textContent, box: box(el) }))
+      const ticks = Array.from(gd.querySelectorAll('.xtick text, .ytick text, [class*="tick"] text')).filter((t: any) => t.textContent !== '').map(box)
+      const areas = Object.values(fl._plots).map((p: any) => ({ l: p.xaxis._offset, t: p.yaxis._offset, r: p.xaxis._offset + p.xaxis._length, b: p.yaxis._offset + p.yaxis._length }))
+      const nativeTitles = Array.from(gd.querySelectorAll('.infolayer [class*="title"]')).map((t: any) => t.textContent).filter((t: string) => t === 'mpg' || t === 'disp')
+      ;(window as any).Plotly.purge(gd)
+      return { shared, ticks, areas, nativeTitles, width: g.width, height: g.height }
+    }, out as any)
+    expect(measured.shared.map(s => s.text).sort()).toEqual(['disp', 'mpg'])
+    expect(measured.nativeTitles, 'no member draws its own title').toEqual([])
+    const span = { l: Math.min(...measured.areas.map(a => a.l)), r: Math.max(...measured.areas.map(a => a.r)), t: Math.min(...measured.areas.map(a => a.t)), b: Math.max(...measured.areas.map(a => a.b)) }
+    const mpg = measured.shared.find(s => s.text === 'mpg')!.box, disp = measured.shared.find(s => s.text === 'disp')!.box
+    expect(Math.abs((mpg.l + mpg.r) / 2 - (span.l + span.r) / 2)).toBeLessThan(1)
+    expect(Math.abs((disp.t + disp.b) / 2 - (span.t + span.b) / 2)).toBeLessThan(1)
+    for (const s of measured.shared) {
+      expect(s.box.l >= 0 && s.box.t >= 0 && s.box.r <= measured.width && s.box.b <= measured.height, `${s.text} inside the figure: ${JSON.stringify(s.box)}`).toBe(true)
+      const hit = measured.ticks.filter(t => s.box.l < t.r && s.box.r > t.l && s.box.t < t.b && s.box.b > t.t)
+      expect(hit, `${s.text} clears every tick label`).toEqual([])
+    }
+  }))
+
   it('independent-range oracle: without the collection ties, every member draws the same range at the same size', () => open(async page => {
     for (const out of [
       compose(wrap([p1, p1, p1, p1], { ncol: 2, axes: 'collect' }), size),

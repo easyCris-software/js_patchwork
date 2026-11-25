@@ -120,6 +120,32 @@ describe('collection in compose', () => {
     expect((out.layout[keyFromAxisId(titles.members[0]!.output)] as Layout).title).toEqual({ text: '' })
   })
 
+  it('the 2 × 2 draws one x title under the bottom row and one y title beside the left column (Task 9)', () => {
+    const out = compose(wrap([p1, p1, p1, p1], { ncol: 2, axes: 'collect' }), size)
+    const owners = metaOf(out).annotations, notes = out.layout.annotations as Layout[]
+    const shared = owners.flatMap((o, i) => (o.kind === 'axis-title' ? [{ owner: o, note: notes[i]! }] : []))
+    expect(shared.map(s => s.note.text).sort()).toEqual(['disp', 'mpg'])
+    const rects = Object.fromEntries(metaOf(out).panels.map(p => [p.id, p.rect]))
+    const mpg = shared.find(s => s.note.text === 'mpg')!.note, disp = shared.find(s => s.note.text === 'disp')!.note
+    expect(mpg.x).toBeCloseTo((rects['panel-3']!.x0 + rects['panel-4']!.x1) / 2, 12)
+    expect(mpg).toMatchObject({ xref: 'paper', yref: 'paper', y: rects['panel-3']!.y0, yanchor: 'top', xanchor: 'center', showarrow: false })
+    expect(disp.y).toBeCloseTo((rects['panel-1']!.y1 + rects['panel-3']!.y0) / 2, 12)
+    expect(disp).toMatchObject({ x: rects['panel-1']!.x0, xanchor: 'right', textangle: -90 })
+    expect((mpg.yshift as number) < 0 && (disp.xshift as number) < 0).toBe(true)
+    for (const k of ['xaxis', 'xaxis2', 'xaxis3', 'xaxis4', 'yaxis', 'yaxis2', 'yaxis3', 'yaxis4']) expect((out.layout[k] as Layout).title).toMatchObject({ text: '' })
+    const titleRuns = metaOf(out).collectedAxes!.filter(r => r.kind === 'titles')
+    expect(titleRuns.map(r => r.title)).toEqual(['annotation', 'annotation'])
+    expect(shared.map(s => (s.owner as { run: string }).run).sort()).toEqual(titleRuns.map(r => r.id).sort())
+  })
+
+  it('a shared title that would leave the figure stays native (Task 9)', () => {
+    const tight = compose(wrap([p1, p1], { ncol: 2, axes: 'collect' }), { ...size, margin: { b: 4 } })
+    const x = metaOf(tight).collectedAxes!.find(r => r.kind === 'titles' && r.letter === 'x')!
+    expect(x.title).toBe('native')
+    expect((tight.layout[keyFromAxisId(x.kept.output)] as Layout).title).toEqual({ text: 'mpg' })
+    expect(metaOf(tight).annotations.some(o => o.kind === 'axis-title' && o.run === x.id)).toBe(false)
+  })
+
   it('a source-hidden member keeps its settings and breaks the run; a null keeper end is skipped', () => {
     const middle = compose(wrap([p1, hiddenX(p1), p1], { ncol: 1, axes: 'collect', axisTitles: 'keep' }), size)
     expect(axisRunsOf(middle).filter(r => r.letter === 'x')).toEqual([])

@@ -23,7 +23,7 @@ import { effectiveCollection } from './collect/options'
 import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
 import type { AxisInput } from './collect/proof'
 import type { RunCell } from './collect/runs'
-import { collectedGaps, type RoomCell } from './collect/room'
+import { collectedGaps, edgeRoom, type RoomCell } from './collect/room'
 
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
@@ -935,6 +935,37 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   const sameDomain = (a: unknown, b: unknown) => Array.isArray(a) && Array.isArray(b) && a.length === 2 && b.length === 2
     && Math.abs((a[0] as number) - (b[0] as number)) <= 1e-9 && Math.abs((a[1] as number) - (b[1] as number)) <= 1e-9
   const axisAt = (output: string) => (isObj(layout[keyFromAxisId(output)]) ? (layout[keyFromAxisId(output)] as Layout) : {})
+  const plotW = Math.max(1, pageWidth - margin.l - margin.r), plotH = Math.max(1, pageHeight - margin.t - margin.b)
+  /**
+   * The one annotation a wide title run draws (axis-collection spec §6.4): the kept axis's title, centred across the
+   * members' plotting areas at the kept edge, clear of that edge's tick labels (`edgeRoom` without the title), in the
+   * title's own font (14 px by default, as Plotly's axis titles). Undefined, so the title stays native, when the tick
+   * room cannot be estimated or the title would leave the figure.
+   */
+  const sharedTitle = (run: PlannedTitleRun, e: { kept: { output: string }; members: { output: string }[] }, keptAt: number): Layout | undefined => {
+    const p = placed[keptAt]!, title = axisAt(e.kept.output).title
+    const own = isObj(title) ? title : typeof title === 'string' ? { text: title } : undefined
+    if (own === undefined || typeof own.text !== 'string') return undefined
+    const room = edgeRoom(p.node.figure, run.side, { labels: axisAt(e.kept.output).showticklabels === false, title: true })
+    if (room === undefined) return undefined
+    const font = { size: 14, ...(isObj(own.font) ? own.font : {}) }
+    // It sits 3 px past the tick labels (the room's 6 px padding less 3) and is one line of text tall (1.3 em, Plotly's
+    // line height, plus its 1 px border padding each side); all of it must stay in the figure.
+    const offset = Math.max(0, room - 3)
+    const need = offset + 1.3 * (font.size as number) + 2
+    const rects = e.members.map(m => placed[ids.indexOf(panelOfOutput(m.output))]!.rect)
+    const r = p.rect, cx = (Math.min(...rects.map(q => q.x0)) + Math.max(...rects.map(q => q.x1))) / 2
+    const cy = (Math.min(...rects.map(q => q.y0)) + Math.max(...rects.map(q => q.y1))) / 2
+    const base = { text: own.text, xref: 'paper', yref: 'paper', showarrow: false, font }
+    switch (run.side) {
+      case 'bottom': return r.y0 * plotH + margin.b < need ? undefined : { ...base, x: cx, y: r.y0, xanchor: 'center', yanchor: 'top', yshift: -offset }
+      case 'top': return (1 - r.y1) * plotH + margin.t < need ? undefined : { ...base, x: cx, y: r.y1, xanchor: 'center', yanchor: 'bottom', yshift: offset }
+      case 'left': return r.x0 * plotW + margin.l < need ? undefined : { ...base, x: r.x0, y: cy, xanchor: 'right', yanchor: 'middle', xshift: -offset, textangle: -90 }
+      case 'right': return (1 - r.x1) * plotW + margin.r < need ? undefined : { ...base, x: r.x1, y: cy, xanchor: 'left', yanchor: 'middle', xshift: offset, textangle: -90 }
+    }
+  }
+  /** The panel id that owns an output axis. */
+  const panelOfOutput = (output: string) => ids[remapped.findIndex(r => Object.values(r.axisMap).includes(output))] as string
   for (const g of groupPlans) {
     const resolve = (cell: string, axis: string) => {
       const at = g.placedOf.get(cell)!
@@ -954,12 +985,21 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     }
     for (const run of g.plan.titles) {
       const e = entry('titles', run)
-      for (const m of e.members) {
-        if (m === e.kept) continue
+      const blank = (m: { output: string }) => {
         const axis = axisAt(m.output), title = axis.title
         layout[keyFromAxisId(m.output)] = { ...axis, title: isObj(title) ? { ...title, text: '' } : { text: '' } }
       }
-      collected.push({ ...e, title: 'native' })
+      // A run wider (x) or taller (y) than one track draws its title once, centred across its members (Task 9).
+      const shared = run.tracks.first === run.tracks.last ? undefined : sharedTitle(run, e, g.placedOf.get(run.kept)!)
+      if (shared === undefined) {
+        for (const m of e.members) if (m !== e.kept) blank(m)
+        collected.push({ ...e, title: 'native' })
+        continue
+      }
+      for (const m of e.members) blank(m)
+      annotations.push(shared)
+      owners.push({ kind: 'axis-title', run: e.id })
+      collected.push({ ...e, title: 'annotation' })
     }
     if (g.plan.kept.length > 0) {
       const named = g.plan.kept.map(c => ids[g.placedOf.get(c)!] as string)
