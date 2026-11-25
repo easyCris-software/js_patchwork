@@ -211,17 +211,26 @@ describe('review P2: base64 data', () => {
       layout: { coloraxis: { colorscale: 'Viridis' } },
     })
     const ownBar = (k: number): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x: points, y: points, marker: { color: f8(points.map(v => v + k)), colorbar: {} } }] })
-    for (const [name, make] of [['colour axes', plotlyPy], ['own bars', ownBar]] as const) {
-      for (const guides of ['keep', 'collect'] as const) {
-        const nine = Array.from({ length: 9 }, (_, k) => plot(make(k)))
-        const decode = vi.spyOn(globalThis, 'atob')
-        try {
-          compose(wrap(nine, { ncol: 3, guides }), size)
-          expect(decode.mock.calls.length, `${name}, ${guides}`).toBeLessThanOrEqual(9)
-        } finally {
-          decode.mockRestore()
-        }
+    const decodes = (figures: Figure[], guides: 'keep' | 'collect') => {
+      const decode = vi.spyOn(globalThis, 'atob')
+      try {
+        compose(wrap(figures.map(f => plot(f)), { ncol: 3, guides }), size)
+        return decode.mock.calls.map(call => call[0])
+      } finally {
+        decode.mockRestore()
       }
     }
+    for (const [name, make] of [['colour axes', plotlyPy], ['own bars', ownBar]] as const) {
+      for (const guides of ['keep', 'collect'] as const) {
+        const nine = Array.from({ length: 9 }, (_, k) => make(k))
+        const colours = new Set(nine.map(f => ((f.data[0]!.marker as Layout).color as { bdata: string }).bdata))
+        const args = decodes(nine, guides)
+        expect(new Set(args).size, `${name}, ${guides}: no colour array decoded twice`).toBe(args.length)
+        expect(args.filter(a => !colours.has(a)), `${name}, ${guides}: only colour arrays are decoded`).toEqual([])
+      }
+    }
+    // The same nine panels with plain-array colours decode nothing.
+    const plain = (k: number): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x: points, y: points, marker: { color: points.map(v => v + k), colorbar: {} } }] })
+    expect(decodes(Array.from({ length: 9 }, (_, k) => plain(k)), 'collect')).toEqual([])
   })
 })

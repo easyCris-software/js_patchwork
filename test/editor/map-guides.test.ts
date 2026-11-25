@@ -3,7 +3,7 @@
 // which is the area of the render that emitted the event (the editor records it per view).
 import { describe, expect, it } from 'vitest'
 import { mapEvent, type MapContext, type PlotlyEvent } from '../../src/editor/map-events'
-import { composeRecipe, createRecipe, findPanel, setColourBarPosition, type Recipe, type SourceMap } from '../../src/index'
+import { composeRecipe, createRecipe, findPanel, parseRecipe, setColourBarPosition, swapNodes, type Recipe, type SourceMap } from '../../src/index'
 import { ownerKey } from '../../src/recipe/sources'
 import type { ComposeMeta, Figure, Layout, Trace } from '../../src/types'
 
@@ -88,6 +88,27 @@ describe('guide drags', () => {
     const out = mapEvent(relayout({ [`${shown[0]!.id}.colorbar.x`]: 0.8, [`${shown[0]!.id}.colorbar.y`]: 0.3 }), ctx).apply!(r)
     expect(Object.keys(findPanel(out, 'p2').colorbars!)).toEqual(['coloraxis:coloraxis'])
     expect(composeRecipe(out, s, { width: 800, height: 500 }).warnings).toEqual([])
+  })
+
+  it('stores a merged colour-axis bar drag on its owner in another panel, through save and reopen', () => {
+    // Two plots in a collect scope draw the same axis. After a swap, the second plot in the tree was created first,
+    // so its axis stands and meta names it the owner; the drag must be stored there, not on the first mapping panel.
+    const axis = (): Figure => ({ data: [{ type: 'heatmap', z: [[0, 1]], coloraxis: 'coloraxis' }], layout: { coloraxis: { colorscale: 'Viridis' } } })
+    const s = { ...sources(), v: axis(), w: axis() }
+    const r = swapNodes(createRecipe(['v', 'w'], { guides: 'collect' }), 'p2', 'p3'), ctx = context(r, s)
+    expect(r.root.children.map(c => c.id)).toEqual(['p3', 'p2'])
+    const shown = metaOf(ctx).colorAxes!
+    expect(shown).toEqual([{ id: shown[0]!.id, panel: 'p2', axis: 'coloraxis' }])
+    const out = mapEvent(relayout({ [`${shown[0]!.id}.colorbar.x`]: 0.8, [`${shown[0]!.id}.colorbar.y`]: 0.3 }), ctx).apply!(r)
+    const reopened = parseRecipe(JSON.parse(JSON.stringify(out)))
+    expect(Object.keys(findPanel(reopened, 'p2').colorbars ?? {})).toEqual(['coloraxis:coloraxis'])
+    expect(findPanel(reopened, 'p3').colorbars).toBeUndefined()
+    const again = composeRecipe(reopened, s, { width: 800, height: 500 })
+    expect(again.warnings).toEqual([])
+    const bar = (again.layout[shown[0]!.id] as Layout).colorbar as Layout
+    expect(bar).toMatchObject({ xref: 'paper', yref: 'paper' })
+    const margin = again.layout.margin as { l: number; r: number }
+    expect(bar.x).toBeCloseTo((pageX(0.8) * 800 - margin.l) / (800 - margin.l - margin.r), 9)
   })
 
   it('clamps a drop outside the figure', () => {

@@ -81,6 +81,16 @@ export const TRUTH_TABLE: ReadonlyArray<{ name: string; trace: Trace; hosts: Bar
   { name: 'heatmap base64 1-D z with x and y', trace: { type: 'heatmap', z: f8(1, 2), x: [1, 2], y: [1, 1] }, hosts: [''] },
   { name: 'heatmap empty base64 z', trace: { type: 'heatmap', z: { dtype: 'f8', bdata: '', shape: '0,0' } }, hosts: [] },
   { name: 'histogram2d base64 x and y', trace: { type: 'histogram2d', x: f8(1, 2), y: f8(1, 2) }, hosts: [''] },
+  // Every other trace type compose places draws no colour bar (v0.3 Task 13, schema completeness).
+  { name: 'violin default', trace: { type: 'violin', y: [1, 2, 3] }, hosts: [] },
+  { name: 'waterfall default', trace: { type: 'waterfall', x: [1, 2], y: [1, 2] }, hosts: [] },
+  { name: 'candlestick default', trace: { type: 'candlestick', x: [1, 2], open: [1, 2], high: [2, 3], low: [0, 1], close: [2, 1] }, hosts: [] },
+  { name: 'ohlc default', trace: { type: 'ohlc', x: [1, 2], open: [1, 2], high: [2, 3], low: [0, 1], close: [2, 1] }, hosts: [] },
+  { name: 'image default', trace: { type: 'image', z: [[[255, 0, 0], [0, 255, 0]]] }, hosts: [] },
+  { name: 'funnelarea default', trace: { type: 'funnelarea', labels: ['a', 'b'], values: [2, 1] }, hosts: [] },
+  { name: 'sankey default', trace: { type: 'sankey', node: { label: ['a', 'b'] }, link: { source: [0], target: [1], value: [1] } }, hosts: [] },
+  { name: 'table default', trace: { type: 'table', header: { values: ['a'] }, cells: { values: [[1]] } }, hosts: [] },
+  { name: 'indicator default', trace: { type: 'indicator', mode: 'number', value: 3 }, hosts: [] },
 ]
 
 /**

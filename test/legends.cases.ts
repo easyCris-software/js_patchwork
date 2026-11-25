@@ -85,6 +85,7 @@ export const LEGEND_TABLE: ReadonlyArray<{ name: string; figure: Figure; lists: 
   // Pie slices as Plotly's calc draws them (v0.3 Task 8, K5, K6).
   { name: 'pie base64 values, no labels', figure: { data: [{ type: 'pie', values: f8(1, 2, 3) }] }, lists: ['0', '1', '2'] },
   { name: 'pie values with a negative and a non-number', figure: { data: [pie({ labels: ['a', 'b', 'c', 'd'], values: [1, -1, 'x', 2] })] }, lists: ['a', 'd'] },
+  { name: 'pie values with a NaN', figure: { data: [pie({ labels: ['a', 'b', 'c'], values: [1, NaN, 2] })] }, lists: ['a', 'c'] },
   { name: 'pie label0 5 dlabel 2', figure: { data: [{ type: 'pie', values: [1, 1, 1], label0: 5, dlabel: 2 }] }, lists: ['5', '7', '9'] },
   { name: 'pie duplicate labels', figure: { data: [pie({ labels: ['A', 'A', 'B'], values: [1, 2, 3] })] }, lists: ['A', 'B'] },
   { name: 'pie duplicate labels summing below zero', figure: { data: [pie({ labels: ['A', 'A', 'B'], values: [1, -3, 3] })] }, lists: ['B'] },

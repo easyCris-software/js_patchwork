@@ -25,6 +25,15 @@ describe('typed-array specs', () => {
     expect(Array.from(decodeTypedArraySpec({ dtype: 'int32', bdata: b64(new Int32Array([7, -8])) })!)).toEqual([7, -8])
     expect(dataLength({ dtype: 'int32', bdata: b64(new Int32Array([7, -8])) })).toBe(2)
     expect(Array.from(decodeTypedArraySpec({ dtype: 'uint8c', bdata: b64(new Uint8ClampedArray([3, 255])) })!)).toEqual([3, 255])
+    const aliases: Array<[string, ArrayBufferView & ArrayLike<number>]> = [
+      ['uint8c', new Uint8ClampedArray([1, 2])], ['uint8', new Uint8Array([1, 2])], ['int8', new Int8Array([-1, 2])],
+      ['uint16', new Uint16Array([1, 2])], ['int16', new Int16Array([-1, 2])], ['uint32', new Uint32Array([1, 2])],
+      ['int32', new Int32Array([-1, 2])], ['float32', new Float32Array([0.5, 2])], ['float64', new Float64Array([0.25, 2])],
+    ]
+    for (const [dtype, values] of aliases) {
+      expect(Array.from(decodeTypedArraySpec({ dtype, bdata: b64(values) })!), dtype).toEqual(Array.from(values))
+      expect(dataLength({ dtype, bdata: b64(values) }), dtype).toBe(2)
+    }
     // An unknown dtype is not decoded.
     expect(decodeTypedArraySpec({ dtype: 'f16', bdata: b64(new Float64Array([1])) })).toBeUndefined()
     // bdata may be an ArrayBuffer.

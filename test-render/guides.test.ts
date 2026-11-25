@@ -135,6 +135,17 @@ describe.each(['plotly2', 'plotly4'])('bar room with %s', bundle => {
     // The narrowed legend strip cannot hold this legend, so it runs past the plot area and Plotly's auto-margin
     // grows: what the warning announces. Legends that fit keep the margin (test-render/legends.test.ts).
   }))
+
+  it("clears the neighbour tick labels when the neighbour's legend fits", () => open(async page => {
+    // v0.3 Task 13 (K15–17): the same layout as above with a legend that fits its strip, so nothing is narrowed.
+    const fitting: Figure = { ...P1_LEGEND, data: P1_LEGEND.data.map((t, k) => ({ ...t, name: `entry ${k + 1}` })) }
+    const figure = compose(row(plot(PLOTS.p3_bar), plot(fitting)), { width: 960, height: 640 })
+    expect(figure.warnings.filter(w => w.code === 'guides-crowded')).toEqual([])
+    const m = await measure(page, figure)
+    const [, p1] = m.panels
+    expect(m.bars[0]!.x1).toBeLessThan(p1!.ticksLeft)
+  }))
+
   /** Renders a composed figure at 960 × 640; returns the bar fill box and the boxes of the matched axis labels. */
   const fillAndLabels = (page: import('playwright-core').Page, figure: { data: unknown[]; layout: Record<string, unknown> }, labels: string) =>
     page.evaluate(async ({ f, labels }) => {

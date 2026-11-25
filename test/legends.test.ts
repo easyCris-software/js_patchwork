@@ -188,7 +188,7 @@ describe('legend placement', () => {
     const long = two('a'.repeat(60))
     const { warnings } = compose([long, one('b')], { width: 700, height: 450 })
     const crowded = warnings.find(w => w.code === 'guides-crowded')
-    expect(crowded?.message).toMatch(/^Legends and colour bars need more room than 35%/)
+    expect(crowded?.message).toBe('Legends and colour bars need more room than 35% of their composition; their strips were narrowed and may overlap.')
     expect(crowded?.panels).toEqual(['panel-1'])
   })
 })
@@ -338,6 +338,12 @@ describe('pies in a collected legend (K6)', () => {
     const grouped = len([pie('A', 'g1'), pie('A', 'g2'), heatmap])
     expect(grouped).toBeCloseTo(len([pie('A', 'g1'), pie('B', 'g2'), heatmap]), 9)
     expect(grouped).not.toBeCloseTo(len([pie('A'), pie('A'), heatmap]), 4)
+    // Within one plot too: its two source groups are two legend groups, so a shared label is listed twice.
+    const both = (a: string, b: string, ga: string, gb: string): Figure =>
+      ({ data: [pie(a, ga).data[0]!, pie(b, gb).data[0]!] })
+    const inOne = len([both('A', 'A', 'g1', 'g2'), heatmap])
+    expect(inOne).toBeCloseTo(len([both('A', 'B', 'g1', 'g2'), heatmap]), 9)
+    expect(inOne).not.toBeCloseTo(len([both('A', 'A', 'g1', 'g1'), heatmap]), 4)
   })
 })
 

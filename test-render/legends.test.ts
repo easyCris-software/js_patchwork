@@ -82,6 +82,7 @@ describe.each(['plotly2', 'plotly4'])('per-panel legends with %s', bundle => {
     expect(m.legends).toHaveLength(1)
     const [a, b] = m.panels, l = m.legends[0]!
     expect(l.entries).toEqual(['vs 0', 'vs 1', 'gear 3', 'gear 4', 'gear 5'])
+    expect(guideContainers(m.legends.map(g => g.box), m.panels.map(p => p.cell))).toBe(1)
     expect(l.box.x0).toBeGreaterThanOrEqual(Math.max(a!.plot.x1, b!.plot.x1))
     expect(Math.abs(midY(l.box) - midY(a!.plot))).toBeLessThanOrEqual(2)
     expect(Math.abs(width(a!.plot) - width(b!.plot))).toBeLessThanOrEqual(2)
