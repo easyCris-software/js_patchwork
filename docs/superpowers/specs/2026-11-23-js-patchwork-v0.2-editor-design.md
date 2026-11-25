@@ -240,7 +240,8 @@ The full design, its truth table and its measurements are in `docs/superpowers/p
 - Strips are capped at 35% of a composition, with warning `guides-crowded`.
 - A panel's slot (its card) covers its plot and its strip.
 
-**Collection.** In a `collect` scope, bars that draw the same guide are shown once, beside the scope. "The same guide" means the same orientation, colour scale and direction, range, ticks, title and size, compared conservatively in the spirit of patchwork's `all.equal`. The shown bar is the first whose trace is still visible.
+**Collection.** In a `collect` scope, bars that draw the same guide are shown once, beside the scope. "The same guide" means the same orientation, colour scale and direction, range, ticks, title, size and every other bar setting except its place, compared conservatively in the spirit of patchwork's `all.equal`. A range computed from bins (a `histogram2d` without `zmin` and `zmax`) is never known in advance, so its bar is never shared. The shown bar is the first whose trace is still visible.
+- *Amended 2026-11-24 (M2 review).* A bar is shared only where it survives every legend click that leaves the other traces drawn: no click can hide the shown bar's trace on its own, or the click that hides it hides the others too (one legend group, toggled as a group). Otherwise each bar stands, so a figure drawn with Plotly alone never shows a trace without its bar. ggplotly's colour traces are unlisted and still share one bar.
 
 **Dragged bars.** A dragged bar floats at its stored page position and gives up its strip.
 
@@ -248,7 +249,8 @@ The full design, its truth table and its measurements are in `docs/superpowers/p
 
 The rules, the Plotly measurements and R's measurements are in the guides plan, M2. In short:
 - **Each plot keeps its own legend beside it,** as R patchwork does by default, and a `collect` scope pools its plots' legends into one. Each is one Plotly legend (`legend`, `legend2`, …, in creation order), and `meta.compose.legends` records each legend's owner.
-- **Whether a plot shows a legend** is Plotly's own decision for that source drawn alone, with Plotly's counting ported exactly. A single-trace plot shows none, as it would alone. A collect scope shows its legend when any of its plots lists an entry.
+- **Whether a plot shows a legend** is Plotly's own decision for that source drawn alone, with Plotly's counting ported exactly. A single-trace plot shows none, as it would alone. A trace Plotly drops for lack of data counts toward nothing. A collect scope shows its legend when any of the plots its design places lists an entry.
+- **Pooling** merges identical entries of a scope, except under `groupclick: 'toggleitem'`. There a pooled entry would hide only its first plot's trace, so each plot keeps its own entry (M2 review).
 - **Pies keep their own legends.** Each legend's pie-like traces get a legend group of their own. A slice click stays figure-wide (`sliceVisibility`).
 - **Placement and room follow the colour bars.** A legend stands in its plot's guide strip, centred on the plot, or above the plot's colour bars when it has some. A horizontal legend goes under its plot. A scope's legend stands in the scope's strip. The strip is sized from an estimate fitted to Plotly's drawn legend boxes, and counts toward the 35% cap.
 - A source's own secondary legends (`legend2`…) stay refused. Compose assigns the ids.

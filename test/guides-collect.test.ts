@@ -30,7 +30,7 @@ describe('barIdentity', () => {
 })
 
 describe('collected colour bars', () => {
-  it('draws identical bars once in a collected scope', () => {
+  it('draws identical bars of unlisted traces once in a collected scope', () => {
     const out = collect(scatterBar({}), scatterBar({}, { x: [4, 5, 6] }))
     expect(drawn(out)).toHaveLength(1)
   })

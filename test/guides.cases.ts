@@ -8,6 +8,8 @@ const n = [1, 2, 3, 4]
 const z = [[1, 2], [3, 4]]
 const tree = { labels: ['r', 'a', 'b', 'c'], parents: ['', 'r', 'r', 'r'], values: [0, 1, 2, 3] }
 const points = (count: number) => Array.from({ length: count }, (_, i) => i)
+/** Plotly's base64 typed-array spec, as plotly.py 6 writes numpy data. */
+const f8 = (...values: number[]) => ({ dtype: 'f8', bdata: btoa(String.fromCharCode(...new Uint8Array(new Float64Array(values).buffer))) })
 const noMode = (count: number): Trace => ({ type: 'scatter', x: points(count), y: points(count), marker: { color: points(count), colorbar: {} } })
 
 /**
@@ -65,4 +67,8 @@ export const TRUTH_TABLE: ReadonlyArray<{ name: string; trace: Trace; hosts: Bar
   { name: 'contour z:[]', trace: { type: 'contour', z: [] }, hosts: [] },
   { name: 'histogram2d without y', trace: { type: 'histogram2d', x: n }, hosts: [] },
   { name: 'scatter markers + colorbar{}, no points', trace: { type: 'scatter', mode: 'markers', x: [], y: [], marker: { color: [], colorbar: {} } }, hosts: [] },
+  { name: 'heatmap base64 z with shape', trace: { type: 'heatmap', z: { ...f8(1, 2, 3, 4), shape: '2,2' } }, hosts: [''] },
+  { name: 'heatmap base64 1-D z with x and y', trace: { type: 'heatmap', z: f8(1, 2), x: [1, 2], y: [1, 1] }, hosts: [''] },
+  { name: 'heatmap empty base64 z', trace: { type: 'heatmap', z: { dtype: 'f8', bdata: '', shape: '0,0' } }, hosts: [] },
+  { name: 'histogram2d base64 x and y', trace: { type: 'histogram2d', x: f8(1, 2), y: f8(1, 2) }, hosts: [''] },
 ]

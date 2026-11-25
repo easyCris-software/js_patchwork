@@ -258,7 +258,9 @@ describe.each(['plotly2', 'plotly4'] as const)('composition walkthroughs with %s
   walk('compose-collected-colour-bars', async page => {
     const out = await page.evaluate(async ({ W, H }) => {
       const { __api: api, __e2e: e } = window as any
-      const bar = (title: string) => ({ data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: [3, 1, 2], marker: { color: [10, 20, 30], showscale: true, colorbar: { title: { text: title }, len: 1 } } }] })
+      // Unlisted, as ggplotly writes colour-mapped traces and as R draws no discrete legend here: a bar a legend click
+      // could hide on its own is never shared (M2 review F4).
+      const bar = (title: string) => ({ data: [{ type: 'scatter', mode: 'markers', showlegend: false, x: [1, 2, 3], y: [3, 1, 2], marker: { color: [10, 20, 30], showscale: true, colorbar: { title: { text: title }, len: 1 } } }] })
       // As R's collect-multiple-null: two bars titled alike collect into one; a differently titled one stands beside it.
       const gd = await e.draw(api.compose(api.wrap([e.fig(), bar('mpg'), bar('mpg'), bar('another')], { guides: 'collect' }), { width: W, height: H }))
       const groups = Array.from(gd.querySelectorAll('.infolayer g.colorbar')) as Element[]

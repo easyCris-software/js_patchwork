@@ -10,6 +10,8 @@ const pie = (extra: Partial<Trace> = {}): Trace => ({ type: 'pie', labels: ['a',
 const tree = (type: string): Trace => ({ type, labels: ['r', 'a'], parents: ['', 'r'] })
 const box = (extra: Record<string, unknown> = {}) => ({ type: 'rect', x0: 1, x1: 2, y0: 1, y1: 2, name: 'box', showlegend: true, ...extra })
 const ohlc = (type: string, name: string): Trace => ({ type, x, open: [1, 2], high: [2, 3], low: [0, 1], close: [2, 1], name })
+/** Plotly's base64 typed-array spec, as plotly.py 6 writes numpy data. */
+const f8 = (...values: number[]) => ({ dtype: 'f8', bdata: btoa(String.fromCharCode(...new Uint8Array(new Float64Array(values).buffer))) })
 
 /** `lists`: the entries Plotly draws when it draws a legend (pie labels in any order), else []. */
 export const LEGEND_TABLE: ReadonlyArray<{ name: string; figure: Figure; lists: string[] }> = [
@@ -83,4 +85,9 @@ export const LEGEND_TABLE: ReadonlyArray<{ name: string; figure: Figure; lists: 
   { name: 'empty heatmap showlegend:true + scatter', figure: { data: [{ type: 'heatmap', z: [], name: 'hm', showlegend: true }, S({ name: 's' })] }, lists: [] },
   { name: 'all-null heatmap showlegend:true + scatter', figure: { data: [{ type: 'heatmap', z: [[null]], name: 'hm', showlegend: true }, S({ name: 's' })] }, lists: [] },
   { name: 'histogram2d showlegend:true without y', figure: { data: [{ type: 'histogram2d', x, name: 'h2', showlegend: true }] }, lists: [] },
+  // Base64 typed-array specs are data (M2 review fixes, reviewer A I1); an empty one is not.
+  { name: 'scatter + scatter of base64 data', figure: { data: [S({ name: 'one' }), { type: 'scatter', x: f8(1, 2), y: f8(1, 2), name: 'b' }] }, lists: ['one', 'b'] },
+  { name: 'scatter + scatter of base64 y only', figure: { data: [S({ name: 'one' }), { type: 'scatter', y: f8(1, 2), name: 'b' }] }, lists: ['one', 'b'] },
+  { name: 'scatter + scatter of empty base64 data', figure: { data: [S({ name: 'one' }), { type: 'scatter', x: { dtype: 'f8', bdata: '' }, y: { dtype: 'f8', bdata: '' }, name: 'e' }] }, lists: [] },
+  { name: 'box + box of base64 data', figure: { data: [{ type: 'box', y, name: 'a' }, { type: 'box', y: f8(1, 2, 3), name: 'b' }] }, lists: ['a', 'b'] },
 ]

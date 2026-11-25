@@ -87,6 +87,14 @@ describe.each(['plotly2', 'plotly4'])('the M2 review cases with %s', bundle => {
     expect(after.bars).toHaveLength(1)
   }))
 
+  it('F4: shares one bar between heatmaps of one legend group, which one click hides together', () => open(async page => {
+    const day = (name: string): Trace => ({ type: 'heatmap', z: [[0, 1], [2, 3]], name, showlegend: true, legendgroup: 'g' })
+    await draw(page, compose(wrap([fig([day('Day 1'), day('Day 2')]), fig([{ type: 'scatter', x: [1], y: [1], name: 'other' }])], { guides: 'collect' }), size))
+    expect((await seen(page)).bars).toHaveLength(1)
+    await clickEntry(page, 'Day 1')
+    expect((await seen(page)).visible).toEqual(['Day 1:legendonly', 'Day 2:legendonly', 'other:true'])
+  }))
+
   it("L1: keeps a legend's group headings above its plot's colour bar", () => open(async page => {
     const titled = (name: string, group: string, text: string): Trace => ({ type: 'scatter', x: [1, 2], y: [1, 2], name, legendgroup: group, legendgrouptitle: { text } })
     const p = fig([titled('a', 'g1', 'Group one'), titled('b', 'g2', 'Group two'), titled('c', 'g3', 'Group three'), { type: 'heatmap', z: [[0, 1], [2, 3]], colorbar: { title: { text: 'Level' } } }])

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** js-patchwork draws each panel's continuous colour bar beside its own panel, with room set aside the way R patchwork sets it aside. Identical bars in a collected scope are shown once. Each plot keeps its own legend beside it, as R patchwork does, and `guides: 'collect'` pools legends. In the editor, every legend and colour bar can be dragged, and the dropped position is saved in the recipe.
+**Goal:** js-patchwork draws each panel's continuous colour bar beside its own panel, with room set aside the way R patchwork sets it aside. Identical bars in a collected scope are shown once, where no legend click can leave a drawn trace without its bar. Each plot keeps its own legend beside it, as R patchwork does, and `guides: 'collect'` pools legends. In the editor, every legend and colour bar can be dragged, and the dropped position is saved in the recipe.
 
 **Division of labour:**
 - **Plotly** draws guides and drags them; its drag events are already correct on both bundles.
@@ -141,15 +141,16 @@ Then the legacy keys are removed. Only colour-bar hosts are touched.
   - the resolved range: `cmin`/`cmax`/`cmid` or `zmin`/`zmax`/`zmid`, or the data min and max when every value is a finite number;
   - the tick specification: `tickvals`, `ticktext`, `tickformat`, `tickprefix`, `ticksuffix`, `nticks`, `dtick`, `tick0` and `exponentformat`;
   - the title text and font;
-  - `len`, `lenmode`, `thickness` and `thicknessmode`.
-- When any part cannot be resolved, the bar is **unique**: it is never merged.
-- **Representative.** The first trace in panel creation order whose bar draws after the recipe's visibility is applied. The others with the same identity get `showscale: false`. Hiding the representative hands the bar to the next visible one.
+  - `len`, `lenmode`, `thickness` and `thicknessmode`;
+  - every other setting of the bar except its place (`labelalias`, `tickformatstops`, keys added later), in any key order (M2 review F2).
+- When any part cannot be resolved, the bar is **unique**: it is never merged. A `histogram2d` range without `zmin` and `zmax` comes from its bins, so it is never resolved (M2 review F1).
+- **Representative.** The first trace in panel creation order whose bar draws after the recipe's visibility is applied. The others with the same identity get `showscale: false`. Hiding the representative hands the bar to the next visible one. *M2 review F4:* a bar merges into an earlier standing one only when that one's trace stays drawn whenever its own is: no legend click can hide it on its own, or the same click hides both (one legend group under `togglegroup`). Otherwise both stand.
 - **Strip.** A `collect` scope's distinct bars stand in one strip on the scope's right. That strip is added before the scope's children are laid out, as a track strip is added at the top level.
 
 **Legends (M2, amended after M1).** The measurements behind each rule are at the top of M2.
 - **Each plot keeps its own legend beside it,** as R patchwork does by default, and a collect scope pools its plots' legends into one. Each is one Plotly legend: `legend`, `legend2`, … in creation order.
 - **Whether a plot shows a legend** is Plotly's own decision for that source drawn alone, with Plotly's counting ported exactly (Task 9). So a single-trace plot shows none, as it would alone.
-- **A collect scope** shows its legend when any of its plots lists an entry. It pools every listed entry, and identical entries merge, as today.
+- **A collect scope** shows its legend when any of the plots its design places lists an entry. It pools every listed entry, and identical entries merge, as today, except under `groupclick: 'toggleitem'` (M2 review F3). A trace Plotly drops for lack of data lists nothing (M2 review L2).
 - **Pies keep their own legends.** Each legend's pie-like traces get their own legend group, because Plotly de-duplicates slice labels across legends only within a group. A slice click stays figure-wide.
 - **Placement** follows R:
   - a vertical legend stands in its plot's right strip, centred on the plot;
@@ -446,7 +447,7 @@ Steps:
 - Produces: the representative is the first trace, in creation order, whose bar draws after the final visibility. The others get `showscale: false`.
 
 - [ ] **Step 1: Write the failing tests:**
-  - `draws identical bars once in a collected scope`;
+  - `draws identical bars of unlisted traces once in a collected scope` (named so after the M2 review);
   - `keeps bars with different tick labels, ranges or directions apart`. Cases: two ggplotly-style `[0,1]` bars with different `ticktext`; `reversescale`; different `cmin`;
   - `treats a bar with an unresolvable range as unique`;
   - `hands the collected bar to the next visible trace`. A recipe hides the first `p_guides` trace, and the second still shows its bar;
@@ -860,7 +861,7 @@ Steps:
 
 - **Task 15.**
   - A source's `coloraxis*` is renamed per panel (`coloraxis<N>`), and its bar is placed like a trace bar.
-  - Identical colour axes merge in collect scopes.
+  - Identical colour axes merge in collect scopes, under the same rule as trace bars (M2 review F4).
   - Lift the `coloraxis` refusals at `src/remap.ts:336` and `:370`.
 - **Task 16, head-to-head.** If R cases with discrete legends are added, their outcomes are predeclared first, as Task 2 did.
 

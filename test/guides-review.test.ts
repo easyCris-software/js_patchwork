@@ -47,7 +47,8 @@ describe('review F2: tick labels that read differently', () => {
     }
   })
   it('still merges bars that rename their ticks the same way, whatever the key order', () => {
-    expect(barIdentity(heat({ labelalias: { 0: 'Control', 3: 'High' } }), '')).toBe(barIdentity(heat({ labelalias: { 3: 'High', 0: 'Control' } }), ''))
+    // Keys that are not integers keep their insertion order in JavaScript, so these two really are written in different orders.
+    expect(barIdentity(heat({ labelalias: { '0.5': 'Low', '2.5': 'High' } }), '')).toBe(barIdentity(heat({ labelalias: { '2.5': 'High', '0.5': 'Low' } }), ''))
   })
 })
 

@@ -164,7 +164,8 @@ const groupTitleOf = (item: Obj): GroupTitle | null => {
  * is not `visible: false` counts 1 when its type is listed by default, whatever its `showlegend`; a type listed
  * only when asked counts 1 with `showlegend: true`. A shown pie-like trace, or one saying `showlegend: true`, counts
  * 1 more. A shape with `showlegend: true` that is not `visible: false` counts 2. `visible` is the final visibility
- * (a recipe's legend clicks); `legendonly` counts.
+ * (a recipe's legend clicks); `legendonly` counts. A trace Plotly drops for lack of data neither counts nor lists
+ * (M2 review L2). A pie lists as many labels as it has values.
  */
 export function legendEntries(figure: { data: readonly Trace[]; layout?: Obj }, visible?: (index: number, trace: Trace) => unknown): LegendEntries {
   const texts: string[] = [], keys: Array<string | null> = [], groups: Array<string | null> = [], titles: Array<GroupTitle | null> = []

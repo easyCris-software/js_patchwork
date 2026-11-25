@@ -1,7 +1,27 @@
 import type { Trace } from './types'
 
-/** An array's length (typed arrays included), or undefined for anything else: Plotly ignores a non-array data key. */
-const length = (v: unknown) => (Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView)) ? (v as ArrayLike<unknown>).length : undefined)
+/**
+ * Plotly's typed-array spec (`{ dtype, bdata, shape? }`, base64 or an ArrayBuffer), as plotly.py 6 writes numpy
+ * data; Plotly 2.35.2 and 4.3.0 decode it as an array (M2 review fixes, reviewer A I1, measured on both bundles).
+ */
+const isTypedArraySpec = (v: unknown): v is { dtype: string; bdata: string | ArrayBuffer; shape?: unknown } =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as Record<string, unknown>).dtype === 'string' &&
+  (typeof (v as Record<string, unknown>).bdata === 'string' || (v as Record<string, unknown>).bdata instanceof ArrayBuffer)
+/** Bytes per item of each dtype Plotly decodes; another dtype is read one byte per item. */
+const ITEM_BYTES: Record<string, number> = { i1: 1, u1: 1, u1c: 1, i2: 2, u2: 2, i4: 4, u4: 4, f4: 4, f8: 8 }
+/** A spec's dimensions: its `shape` ("2,3" or [2, 3]), else one dimension of its decoded length. */
+function specShape(spec: { dtype: string; bdata: string | ArrayBuffer; shape?: unknown }): number[] {
+  const shape = typeof spec.shape === 'string' ? spec.shape.split(',').map(Number) : Array.isArray(spec.shape) ? spec.shape.map(Number) : []
+  if (shape.length > 0 && shape.every(n => Number.isFinite(n))) return shape
+  const data = spec.bdata
+  const bytes = typeof data === 'string' ? Math.floor((data.replace(/=+$/, '').length * 3) / 4) : data.byteLength
+  return [Math.floor(bytes / (ITEM_BYTES[spec.dtype] ?? 1))]
+}
+/** An array's length (typed arrays and typed-array specs included), or undefined for anything else: Plotly ignores a non-array data key. */
+const length = (v: unknown) => {
+  if (Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView))) return (v as ArrayLike<unknown>).length
+  return isTypedArraySpec(v) ? specShape(v)[0] : undefined
+}
 /** Plotly's length of a pair of data arrays: the shorter when both are given, else the one given, else 0. */
 const pairLength = (a: unknown, b: unknown) => {
   const la = length(a), lb = length(b)
@@ -14,6 +34,12 @@ const isNumeric = (v: unknown) => (typeof v === 'number' ? Number.isFinite(v) : 
 function validZ(trace: Trace): boolean {
   const z = trace.z
   if (length(z) === undefined || length(z) === 0) return false
+  if (isTypedArraySpec(z)) {
+    // A 2-D spec is rows of numbers: valid when it has cells. Its values are not decoded, so an all-NaN spec,
+    // which Plotly drops, is taken as data. A 1-D spec follows the 1-D rule.
+    const shape = specShape(z)
+    return shape.length > 1 ? shape[1]! > 0 : (length(trace.x) ?? 0) > 0 && (length(trace.y) ?? 0) > 0
+  }
   const rows = z as ArrayLike<unknown>
   if (length(rows[0]) === undefined) return (length(trace.x) ?? 0) > 0 && (length(trace.y) ?? 0) > 0
   let filled = false, numeric = false

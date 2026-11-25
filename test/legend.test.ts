@@ -112,7 +112,7 @@ describe('collection boundaries', () => {
 })
 
 it('leaves typed per-point marker sizes uncollected', () => {
-  const trace = { type: 'scatter', mode: 'markers', name: 'Dots', marker: { color: 'blue', size: new Float32Array([3, 8]) } }
+  const trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], name: 'Dots', marker: { color: 'blue', size: new Float32Array([3, 8]) } }
   const out = collectLegends([{ traces: [trace, trace], mode: 'collect' }])
   expect(out[0]![1]!.showlegend).toBeUndefined()
 })
