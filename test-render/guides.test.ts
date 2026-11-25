@@ -5,6 +5,7 @@ import { visibleColourBars } from '../src/guides'
 import { makePlots } from '../bench/plots'
 import { compose, plot, row, type Figure } from '../src/index'
 import { TRUTH_TABLE } from '../test/guides.cases'
+import { logProblems, type Bundle } from './plotly-logs'
 import { openPage, served, useBrowser } from './serve'
 
 useBrowser()
@@ -14,9 +15,9 @@ describe.each(['plotly2', 'plotly4'])('colour bars with %s', bundle => {
     // The drawn count is the oracle (guides plan, Design); the resolved showscale is not used.
     const page = await served.browser!.newPage()
     let current = ''
-    const pageErrors: string[] = [], logged = new Set<string>()
+    const pageErrors: string[] = [], logged = new Map<string, string[]>()
     page.on('pageerror', e => pageErrors.push(`${current}: ${e.message}`))
-    page.on('console', m => { if (m.type() === 'error') logged.add(current) })
+    page.on('console', m => { if (m.type() === 'error') logged.set(current, [...(logged.get(current) ?? []), m.text()]) })
     try {
       await page.goto(`${served.base}/examples/browser/index.html?plotly=${bundle}`)
       await page.waitForFunction(() => (window as any).__composeReady || (window as any).__composeError, undefined, { timeout: 20000 })
@@ -34,8 +35,7 @@ describe.each(['plotly2', 'plotly4'])('colour bars with %s', bundle => {
         expect(visibleColourBars(trace), `${name} on ${bundle}`).toHaveLength(drawn)
       }
       expect(pageErrors).toEqual([])
-      const allowed = new Set(TRUTH_TABLE.filter(c => c.plotlyLogs).map(c => c.name))
-      expect([...logged].filter(name => !allowed.has(name)), 'console errors outside the tagged degenerate cases').toEqual([])
+      expect(logProblems(TRUTH_TABLE, logged, bundle as Bundle), 'console errors exactly as tagged').toEqual([])
     } finally {
       await page.close()
     }
@@ -132,7 +132,6 @@ describe.each(['plotly2', 'plotly4'])('bar room with %s', bundle => {
     // The narrowed legend strip cannot hold this legend, so it runs past the plot area and Plotly's auto-margin
     // grows: what the warning announces. Legends that fit keep the margin (test-render/legends.test.ts).
   }))
-
   /** Renders a composed figure at 960 × 640; returns the bar fill box and the boxes of the matched axis labels. */
   const fillAndLabels = (page: import('playwright-core').Page, figure: { data: unknown[]; layout: Record<string, unknown> }, labels: string) =>
     page.evaluate(async ({ f, labels }) => {

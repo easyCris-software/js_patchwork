@@ -12,12 +12,20 @@ const points = (count: number) => Array.from({ length: count }, (_, i) => i)
 const f8 = (...values: number[]) => ({ dtype: 'f8', bdata: btoa(String.fromCharCode(...new Uint8Array(new Float64Array(values).buffer))) })
 const noMode = (count: number): Trace => ({ type: 'scatter', x: points(count), y: points(count), marker: { color: points(count), colorbar: {} } })
 
+/** The console errors Plotly itself logs while drawing a row, by bundle (v0.3 Task 11, T25). */
+export type PlotlyLogs = { plotly2?: RegExp; plotly4?: RegExp }
+/** Plotly logs this, twice, while drawing a degenerate bar of NaN height; the bar is still drawn. */
+const NAN_HEIGHT = /^Error: <rect> attribute height: Expected length, "NaN"\.$/
+/** Measured 2026-11-25 on both bundles (probe ledgered under Task 11). */
+const BOTH: PlotlyLogs = { plotly2: NAN_HEIGHT, plotly4: NAN_HEIGHT }
+/** A histogram's degenerate bar: fixed in plotly.js 3.1.1 (#7534), so 4.3.0 logs nothing. */
+const PLOTLY2: PlotlyLogs = { plotly2: NAN_HEIGHT }
+
 /**
- * `plotlyLogs`: Plotly itself logs `<rect> attribute height: Expected length, "NaN"` while drawing this
- * degenerate bar (measured 2026-11-24: the scalar-colour case on both bundles, the histogram case on 2.35.2).
- * The bar is still drawn; the render test tolerates console errors from these cases only.
+ * `plotlyLogs`: the errors Plotly logs drawing this degenerate bar, per bundle. The render tests require exactly
+ * these: a tagged bundle must log at least one, each matching; every other row and bundle must log none.
  */
-export const TRUTH_TABLE: ReadonlyArray<{ name: string; trace: Trace; hosts: BarHost[]; plotlyLogs?: true }> = [
+export const TRUTH_TABLE: ReadonlyArray<{ name: string; trace: Trace; hosts: BarHost[]; plotlyLogs?: PlotlyLogs }> = [
   { name: 'heatmap default', trace: { type: 'heatmap', z }, hosts: [''] },
   { name: 'heatmap legendonly', trace: { type: 'heatmap', z, visible: 'legendonly' }, hosts: [] },
   { name: 'heatmap visible:false', trace: { type: 'heatmap', z, visible: false }, hosts: [] },
@@ -39,13 +47,13 @@ export const TRUTH_TABLE: ReadonlyArray<{ name: string; trace: Trace; hosts: Bar
   { name: 'scatter markers showscale:true', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { color: n, showscale: true } }, hosts: ['marker'] },
   { name: 'scatter markers showscale:true, no colours', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { showscale: true } }, hosts: ['marker'] },
   { name: 'scatter markers numeric only', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { color: n } }, hosts: [] },
-  { name: 'scatter markers color:red + colorbar{}', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { color: 'red', colorbar: {} } }, hosts: ['marker'], plotlyLogs: true },
+  { name: 'scatter markers color:red + colorbar{}', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { color: 'red', colorbar: {} } }, hosts: ['marker'], plotlyLogs: BOTH },
   { name: 'scatter markers colorbar{} + showscale:false', trace: { type: 'scatter', mode: 'markers', x: n, y: n, marker: { color: n, colorbar: {}, showscale: false } }, hosts: [] },
   { name: 'scatter legendonly + colorbar{}', trace: { type: 'scatter', mode: 'markers', x: n, y: n, visible: 'legendonly', marker: { color: n, colorbar: {} } }, hosts: [] },
   { name: 'scatter opacity:0 helper (ggplotly)', trace: { type: 'scatter', mode: 'markers', x: [1], y: [1], opacity: 0, marker: { color: [0, 1], colorscale: 'Viridis', colorbar: {} } }, hosts: ['marker'] },
   { name: 'scattergl markers + colorbar{}', trace: { type: 'scattergl', mode: 'markers', x: n, y: n, marker: { color: n, colorbar: {} } }, hosts: ['marker'] },
   { name: 'bar marker + colorbar{}', trace: { type: 'bar', x: n, y: n, marker: { color: n, colorbar: {} } }, hosts: ['marker'] },
-  { name: 'histogram marker + colorbar{}', trace: { type: 'histogram', x: n, marker: { color: n, colorbar: {} } }, hosts: ['marker'], plotlyLogs: true },
+  { name: 'histogram marker + colorbar{}', trace: { type: 'histogram', x: n, marker: { color: n, colorbar: {} } }, hosts: ['marker'], plotlyLogs: PLOTLY2 },
   { name: 'funnel marker + colorbar{}', trace: { type: 'funnel', x: n, y: ['a', 'b', 'c', 'd'], marker: { color: n, colorbar: {} } }, hosts: [] },
   { name: 'treemap colors + colorscale', trace: { type: 'treemap', ...tree, marker: { colors: n, colorscale: 'Viridis' } }, hosts: [] },
   { name: 'treemap colors + colorbar{}', trace: { type: 'treemap', ...tree, marker: { colors: n, colorbar: {} } }, hosts: ['marker'] },
@@ -85,19 +93,19 @@ const axisLayout = { coloraxis: { colorscale: 'Viridis' } }
 const fig4 = (data: Trace[], layout: Record<string, unknown> = axisLayout) => ({ data, layout })
 const markersOn = (marker: Record<string, unknown>, extra: Trace = {}): Trace => ({ type: 'scatter', mode: 'markers', x: n, y: n, marker: { coloraxis: 'coloraxis', ...marker }, ...extra })
 const tree4 = (type: string): Trace => ({ type, labels: ['r', 'a', 'b'], parents: ['', 'r', 'r'], values: [0, 1, 2], marker: { colors: [1, 2, 3], coloraxis: 'coloraxis' } })
-/** `plotlyLogs`: Plotly itself logs a NaN rect height while drawing this degenerate bar (measured on both bundles). */
-export const COLOUR_AXIS_TABLE: ReadonlyArray<{ name: string; figure: { data: Trace[]; layout: Record<string, unknown> }; bars: number; plotlyLogs?: true }> = [
+/** `plotlyLogs`: as in TRUTH_TABLE. */
+export const COLOUR_AXIS_TABLE: ReadonlyArray<{ name: string; figure: { data: Trace[]; layout: Record<string, unknown> }; bars: number; plotlyLogs?: PlotlyLogs }> = [
   // Only a scale Plotly accepts makes a scalar-coloured marker use its axis (v0.3 Task 9, T16).
   { name: 'scalar red marker, invalid scale name, axis ref', figure: fig4([markersOn({ color: 'red', colorscale: 'NotAScale' })]), bars: 0 },
   { name: "scalar red marker, 'viridis' lowercase, axis ref", figure: fig4([markersOn({ color: 'red', colorscale: 'viridis' })]), bars: 0 },
-  { name: "scalar red marker, 'Viridis', axis ref", figure: fig4([markersOn({ color: 'red', colorscale: 'Viridis' })]), bars: 1, plotlyLogs: true },
+  { name: "scalar red marker, 'Viridis', axis ref", figure: fig4([markersOn({ color: 'red', colorscale: 'Viridis' })]), bars: 1, plotlyLogs: BOTH },
   { name: 'one heatmap on an axis', figure: fig4([onAxis()]), bars: 1 },
   { name: 'axis showscale:false', figure: fig4([onAxis()], { coloraxis: { colorscale: 'Viridis', showscale: false } }), bars: 0 },
   { name: 'two heatmaps share one axis', figure: fig4([onAxis(), onAxis({ z: [[5, 10]] })]), bars: 1 },
   { name: 'one of two legendonly', figure: fig4([onAxis({ visible: 'legendonly' }), onAxis({ z: [[5, 10]] })]), bars: 1 },
-  { name: 'both legendonly', figure: fig4([onAxis({ visible: 'legendonly' }), onAxis({ visible: 'legendonly' })]), bars: 1, plotlyLogs: true },
+  { name: 'both legendonly', figure: fig4([onAxis({ visible: 'legendonly' }), onAxis({ visible: 'legendonly' })]), bars: 1, plotlyLogs: BOTH },
   { name: 'lone visible:false', figure: fig4([onAxis({ visible: false }), { type: 'scatter', x: n, y: n }]), bars: 0 },
-  { name: 'lone legendonly', figure: fig4([onAxis({ visible: 'legendonly' }), { type: 'scatter', x: n, y: n }]), bars: 1, plotlyLogs: true },
+  { name: 'lone legendonly', figure: fig4([onAxis({ visible: 'legendonly' }), { type: 'scatter', x: n, y: n }]), bars: 1, plotlyLogs: BOTH },
   { name: 'empty heatmap on an axis', figure: fig4([onAxis({ z: [] })]), bars: 0 },
   { name: 'axis no trace uses', figure: fig4([{ type: 'heatmap', z, showscale: false }], { coloraxis2: { colorscale: 'Viridis' } }), bars: 0 },
   { name: 'two axes', figure: fig4([onAxis(), onAxis({ z: [[5, 10]], coloraxis: 'coloraxis2' })], { coloraxis: {}, coloraxis2: { colorscale: 'Reds' } }), bars: 2 },
@@ -110,16 +118,16 @@ export const COLOUR_AXIS_TABLE: ReadonlyArray<{ name: string; figure: { data: Tr
   { name: 'invalid axis id coloraxis1', figure: fig4([{ type: 'heatmap', z, coloraxis: 'coloraxis1' }]), bars: 1 },
   { name: 'scatter marker colours on an axis', figure: fig4([markersOn({ color: n })]), bars: 1 },
   { name: 'scatter scalar colour on an axis', figure: fig4([markersOn({ color: 'red' })]), bars: 0 },
-  { name: 'scatter scalar colour + colorbar on an axis', figure: fig4([markersOn({ color: 'red', colorbar: {} })]), bars: 1, plotlyLogs: true },
-  { name: 'scatter scalar colour + colorscale on an axis', figure: fig4([markersOn({ color: 'red', colorscale: 'Reds' })]), bars: 1, plotlyLogs: true },
-  { name: 'scatter scalar colour + cmin, cmax on an axis', figure: fig4([markersOn({ color: 'red', cmin: 0, cmax: 1 })]), bars: 1, plotlyLogs: true },
+  { name: 'scatter scalar colour + colorbar on an axis', figure: fig4([markersOn({ color: 'red', colorbar: {} })]), bars: 1, plotlyLogs: BOTH },
+  { name: 'scatter scalar colour + colorscale on an axis', figure: fig4([markersOn({ color: 'red', colorscale: 'Reds' })]), bars: 1, plotlyLogs: BOTH },
+  { name: 'scatter scalar colour + cmin, cmax on an axis', figure: fig4([markersOn({ color: 'red', cmin: 0, cmax: 1 })]), bars: 1, plotlyLogs: BOTH },
   { name: 'lines-only scatter on an axis', figure: fig4([markersOn({ color: n }, { mode: 'lines' })]), bars: 0 },
   { name: 'scatter without mode, 25 points, on an axis', figure: fig4([{ type: 'scatter', x: points(25), y: points(25), marker: { color: points(25), coloraxis: 'coloraxis' } }]), bars: 0 },
   { name: 'scatter marker.line colours on an axis', figure: fig4([{ type: 'scatter', mode: 'markers', x: n, y: n, marker: { line: { color: n, coloraxis: 'coloraxis', width: 2 } } }]), bars: 1 },
   { name: 'scattergl on an axis', figure: fig4([markersOn({ color: n }, { type: 'scattergl' })]), bars: 1 },
   { name: 'bar on an axis', figure: fig4([{ type: 'bar', x: n, y: n, marker: { color: n, coloraxis: 'coloraxis' } }]), bars: 1 },
   { name: 'bar marker.line on an axis', figure: fig4([{ type: 'bar', x: n, y: n, marker: { line: { color: n, coloraxis: 'coloraxis', width: 2 } } }]), bars: 1 },
-  { name: 'histogram on an axis', figure: fig4([{ type: 'histogram', x: n, marker: { color: n, coloraxis: 'coloraxis' } }]), bars: 1, plotlyLogs: true },
+  { name: 'histogram on an axis', figure: fig4([{ type: 'histogram', x: n, marker: { color: n, coloraxis: 'coloraxis' } }]), bars: 1, plotlyLogs: PLOTLY2 },
   { name: 'funnel on an axis', figure: fig4([{ type: 'funnel', x: n, y: ['a', 'b', 'c', 'd'], marker: { color: n, coloraxis: 'coloraxis' } }]), bars: 0 },
   { name: 'treemap on an axis', figure: fig4([tree4('treemap')]), bars: 1 },
   { name: 'sunburst on an axis', figure: fig4([tree4('sunburst')]), bars: 1 },

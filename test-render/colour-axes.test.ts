@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { drawnColourAxes, visibleColourBars } from '../src/guides'
 import { compose, wrap, type ComposeResult, type Figure, type Trace } from '../src/index'
 import { COLOUR_AXIS_TABLE } from '../test/guides.cases'
+import { logProblems, type Bundle } from './plotly-logs'
 import { openPage, served, useBrowser } from './serve'
 
 useBrowser()
@@ -12,13 +13,13 @@ describe.each(['plotly2', 'plotly4'])('shared colour axes with %s', bundle => {
     openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, check)
 
   it('matches the drawn colour-axis bars for every case', async () => {
-    // As the colour-bar truth table does: Plotly itself logs a NaN rect height for a few degenerate bars, so console
-    // errors are allowed from the rows tagged `plotlyLogs` only.
+    // As the colour-bar truth table does: Plotly itself logs a NaN rect height for a few degenerate bars; each row's
+    // console errors must be exactly those its `plotlyLogs` names for this bundle (v0.3 Task 11).
     const page = await served.browser!.newPage()
     let current = ''
-    const pageErrors: string[] = [], logged = new Set<string>()
+    const pageErrors: string[] = [], logged = new Map<string, string[]>()
     page.on('pageerror', e => pageErrors.push(`${current}: ${e.message}`))
-    page.on('console', m => { if (m.type() === 'error') logged.add(current) })
+    page.on('console', m => { if (m.type() === 'error') logged.set(current, [...(logged.get(current) ?? []), m.text()]) })
     try {
       await page.goto(`${served.base}/examples/browser/index.html?plotly=${bundle}`)
       await page.waitForFunction(() => (window as any).__composeReady || (window as any).__composeError, undefined, { timeout: 20000 })
@@ -35,8 +36,7 @@ describe.each(['plotly2', 'plotly4'])('shared colour axes with %s', bundle => {
         expect(own + drawnColourAxes(figure).length, `${name} on ${bundle}`).toBe(drawn)
       }
       expect(pageErrors).toEqual([])
-      const allowed = new Set(COLOUR_AXIS_TABLE.filter(c => c.plotlyLogs).map(c => c.name))
-      expect([...logged].filter(name => !allowed.has(name)), 'console errors outside the tagged degenerate cases').toEqual([])
+      expect(logProblems(COLOUR_AXIS_TABLE, logged, bundle as Bundle), 'console errors exactly as tagged').toEqual([])
     } finally {
       await page.close()
     }
