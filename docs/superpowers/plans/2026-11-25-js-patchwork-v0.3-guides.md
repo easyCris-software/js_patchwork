@@ -19,13 +19,14 @@
 
 **Spec:** [`docs/benchmarks/v0.2-guide-decisions.md`](../../benchmarks/v0.2-guide-decisions.md), the decision record, as amended on 2026-11-25 with facts verified while writing this plan. Its evidence is in [`docs/research/2026-11-25-v0.2-known-issues-evidence.md`](../../research/2026-11-25-v0.2-known-issues-evidence.md). Item ids (T1–T26, K1–K18) are the record's.
 
-## Decision needed before Task 3
+## K4 decision (maintainer, 2026-11-25)
 
 **K4 pooling.** Today the estimate and the drawn figure both pool duplicate legend entries on the *source's* visibility. So a duplicate hidden in the source and revealed by the recipe draws as a second identical entry. Pooling on *final* visibility would fix that, but split a pooled entry into two greyed ones after a legend click in the editor.
 
-- **Recommended (Task 3 implements this unless the maintainer says otherwise):** pool regardless of `true` vs `legendonly`. Only `visible: false` and dropped traces stay out. The shown entry is the first member that is finally visible, otherwise the first. A click then never restructures a legend.
-- **Cost:** a source with a hidden duplicate beside a visible twin now shows one entry instead of two. This amends spec §8's conservative subset, and the README says so.
-- **Alternative:** leave pooling on source visibility and document K4 as a known limit. Task 3 then shrinks to that README line.
+The maintainer chose **merge by default, tell the user, and offer a way to unmerge**:
+- Pool regardless of `true` vs `legendonly`. Only `visible: false` and dropped traces stay out. The shown entry is the first member that is finally visible, otherwise the first. A click then never restructures a legend. A source with a hidden duplicate beside a visible twin now shows one entry instead of two; spec §8 and the README say so.
+- **Tell:** a pooled entry whose members differ in final visibility raises the warning `legends-merged`.
+- **Unmerge:** `mergeLegends: false` on the group that starts a collect scope keeps its identical entries apart; the recipe edit is `setMergeLegends`.
 
 ## Global Constraints
 
@@ -40,8 +41,8 @@ Everything in the v0.2 plan's Global Constraints applies:
 
 Additions:
 - **Branch:** `feat/v0.3` (created 2026-11-25 at `4cc3084`).
-- **No new `RecipeError` or `ComposeWarningCode` codes.** New crowding cases reuse `guides-crowded` with their own messages.
-- **No new public API** except one internal option, `ComposeInternal.measuredLegends` (Task 18), which `src/index.ts` does not export.
+- **No new `RecipeError` codes, and one new `ComposeWarningCode`, `legends-merged`** (Task 3, the maintainer's K4 decision). New crowding cases reuse `guides-crowded` with their own messages.
+- **No new public API** except `LayoutSpec.mergeLegends` and the recipe edit `setMergeLegends` (Task 3, the K4 decision), and one internal option, `ComposeInternal.measuredLegends` (Task 18), which `src/index.ts` does not export.
 - **Final visibility is the only visibility.** After M1, every place compose reads a trace's visibility reads `finalVisible` (or the `visible` callback remap receives). Review Focus 1's three-direction tables pin it; reviewer B checks for any remaining direct `trace.visible` read in `src/compose.ts` and `src/remap.ts`.
 - **Plotly is the oracle for data rules** (M2): every new drop or listing rule gets a positive and a negative fixture that passes on both bundles.
 - **The `npm run e2e` rules stand.** It is headed, needs R and takes about 11 minutes. Run it from a clean `bench/out`, never alongside tsup or render tests, and revert the report's timing-only churn.
@@ -116,22 +117,27 @@ The maintainer's standing authorization for gate fixes applies.
 - [ ] **Step 4: Run** `npm test`. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(compose): style a collected legend from a plot that lists entries (K2)`.
 
-### Task 3: Pooling holds through legend clicks (K4)
+### Task 3: Pooling holds through legend clicks; warn, and allow unmerging (K4)
 
-Implements the recommended option in "Decision needed before Task 3". If the maintainer picks the alternative, this task is one README line under "Legends and colour bars" and Steps 1–4 are skipped.
+Implements the maintainer's K4 decision: merge by default, tell the user, offer a way to unmerge.
 
 **Files:**
 - Modify: `src/legend.ts` (`legendKey` `:36-37`; `collectLegends` representative choice `:79-…`)
 - Modify: `src/guides.ts` (`legendEntries` key at `:268`)
-- Modify: `src/compose.ts` (the `collectLegends` call at `:554`)
-- Modify: `README.md`, and spec §8 in `docs/superpowers/specs/2026-11-23-js-patchwork-v0.2-editor-design.md` (amend the "hidden traces never pool" line)
-- Test: `test/legend.test.ts`, `test/legends.test.ts`, `test-render/legends.test.ts`
+- Modify: `src/compose.ts` (`legendPlan`'s `pooled` at `:159`; `pooledScope` and the `collectLegends` call at `:553-554`; the new warning)
+- Modify: `src/types.ts` (`LayoutSpec.mergeLegends`; `ComposeWarningCode` gains `'legends-merged'`)
+- Modify: `src/recipe/parse.ts` (layout key `mergeLegends`, boolean), `src/recipe/structure.ts` (`setMergeLegends`), and their exports in `src/recipe/index.ts`
+- Modify: `README.md`, and spec §8 in `docs/superpowers/specs/2026-11-23-js-patchwork-v0.2-editor-design.md` (amend the "hidden traces never pool" line; add the option and the warning)
+- Test: `test/legend.test.ts`, `test/legends.test.ts`, `test/recipe/parse.test.ts`, `test/recipe/structure.test.ts`, `test-render/legends.test.ts`
 
 **Interfaces:**
 - Produces:
   - `legendKey(trace: Trace)` returns null for `visible === false`, never for `'legendonly'`.
   - `collectLegends(panels: ReadonlyArray<{ traces; mode; scope?; pool?; visible?: (traceIndex: number) => unknown }>)`: the representative of a key is its first member whose `visible` (final, when given) is `true` or undefined, else the first member.
   - compose passes `visible: k => finalVisible(node.id, k, node.figure.data[k])` per panel. Remapped traces keep their source order.
+  - `LayoutSpec.mergeLegends?: boolean`. `false` on the group that starts a collect scope turns pooling off for that scope, in both the estimate and `collectLegends`, exactly as `groupclick: 'toggleitem'` does. On any other group it is ignored, like a stored scope `legend`.
+  - `setMergeLegends(r: Recipe, composition: string, merge: boolean | undefined): Recipe`. `false` stores `layout.mergeLegends: false`; `true` or `undefined` removes the key. An unknown or non-composition id throws `RecipeError('unknown-id')`.
+  - The warning, one per pooled entry whose members' final visibility differs (`true` or undefined against `'legendonly'`): `{ code: 'legends-merged', message: 'Legend entry "<name>" stands for traces shown in <shown panels> and hidden in <hidden panels>; clicking it shows or hides them together. Set mergeLegends: false on group "<id>" to list them apart.', panels: <member panels, creation order> }`. Panels are named `"a", "b"`. Without a group id the last sentence reads `Set mergeLegends: false on the group that collects them to list them apart.`
 
 - [ ] **Step 1: Write the failing tests:**
   - **Unit,** `test/legends.test.ts`, `pools a duplicate the same way whichever side hid it (K4)`. Sources a and b each hold a lines scatter `T` in `#f00`; there is a heatmap c, and the root is a collect scope. Assert one drawn entry `T` and the heatmap bar's `len` for one row (`0.9291`, to 4 digits, the value measured on 2026-11-25) in all three cases:
@@ -140,13 +146,17 @@ Implements the recommended option in "Decision needed before Task 3". If the mai
     - b `true` in the source and `legendonly` in the recipe.
   - **Unit,** `test/legend.test.ts`, rewrite `skips automatic colours, slice legends and hidden traces`. A `legendonly` bar now pools; a `visible: false` one does not. Ledger a Ruling citing this task.
   - **Unit,** `shows the visible member as a pooled entry's representative`: the first member is `legendonly` and the second visible, so the second keeps `showlegend` and the first is hidden from the legend.
+  - **Unit,** `test/legends.test.ts`, `warns when a pooled entry merges shown and hidden traces (K4)`: the second case above warns once, `code: 'legends-merged'`, `panels: ['a', 'b']`, with the message's entry name `"T"` and `mergeLegends: false`; the first case raises no `legends-merged` warning.
+  - **Unit,** `test/legends.test.ts`, `keeps a scope's entries apart under mergeLegends: false (K4)`: the same figure with `mergeLegends: false` on the collect group draws two `T` entries, sets no collected legend group, raises no `legends-merged` warning, and its bar `len` equals that of a figure whose names are `T` and `U`.
+  - **Unit,** `test/recipe/parse.test.ts`: `mergeLegends: false` parses; `mergeLegends: 'no'` throws `bad-value` at `root.layout.mergeLegends`.
+  - **Unit,** `test/recipe/structure.test.ts`, `sets and clears mergeLegends on a composition`: `false` stores it; `undefined` and `true` remove the key; a panel id throws `unknown-id`.
   - **Render,** both bundles, `keeps one pooled entry through a click and its undo`:
     - in the editor demo, click the pooled entry: one entry, greyed, and both traces hidden;
     - click again: one entry, and both traces drawn.
-- [ ] **Step 2: Run** `npx vitest run test/legend.test.ts test/legends.test.ts`. Expected: FAIL. The second case gives two entries and `len` 0.8945.
-- [ ] **Step 3: Implement.** Amend spec §8 and the README to say that hidden duplicates pool and `visible: false` ones never do.
-- [ ] **Step 4: Run** `npm test && npm run test:render -- test-render/legends.test.ts`. Expected: PASS.
-- [ ] **Step 5: Commit** `fix(legends): pooled entries hold through legend clicks and recipe visibility (K4)`.
+- [ ] **Step 2: Run** `npx vitest run test/legend.test.ts test/legends.test.ts test/recipe/parse.test.ts test/recipe/structure.test.ts`. Expected: FAIL. The second case gives two entries and `len` 0.8945; there is no warning, option or edit.
+- [ ] **Step 3: Implement.** Amend spec §8 and the README: hidden duplicates pool and `visible: false` ones never do; the warning; the option and the edit.
+- [ ] **Step 4: Run** `npm test && npm run typecheck && npm run test:render -- test-render/legends.test.ts`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(legends): pooled entries hold through clicks, warn when they hide a difference, and can be kept apart (K4)`.
 
 ### Task 4: Convert only the bars compose floated (K11)
 
