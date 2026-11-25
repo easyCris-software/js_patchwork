@@ -11,7 +11,7 @@ import { ownerKey } from '../../src/recipe/sources'
 import { findPanel } from '../../src/recipe/tree'
 import type { Recipe } from '../../src/recipe/types'
 import type { ComposeMeta, Figure, GuidePosition, Layout, Trace } from '../../src/types'
-import { deepFreeze } from '../helpers'
+import { allFinite, deepFreeze } from '../helpers'
 
 const metaOf = (layout: Layout) => (layout.meta as { compose: ComposeMeta }).compose
 const named = (name: string, y: number): Trace => ({ type: 'scatter', mode: 'markers', name, x: [1, 2], y: [y, y + 1], marker: { color: name === 'a' ? '#111' : '#222' } })
@@ -203,5 +203,18 @@ describe('review P2: margins Plotly drew', () => {
     expect(bar.x).toBeCloseTo((0.5 * 960 - 329) / (960 - 329 - 20), 12)
     expect(bar.y).toBeCloseTo((0.5 * 640 - 50) / (640 - 40 - 50), 12)
     expect(composeRecipe(r, s, size).data[0]!.colorbar).toMatchObject(paper(0.5, 0.5))
+  })
+})
+
+describe('floated and source colour bars side by side (K11)', () => {
+  it('converts only the bars compose floated', () => {
+    const undrawn = heat({ visible: 'legendonly', colorbar: { xref: 'container' } })
+    const s: Record<string, Figure> = { a: { data: [heat(), undrawn] } }
+    const r = setColourBarPosition(createRecipe(['a']), 'p2', barKey(s, 'a', 0), at(0.5, 0.5))
+    const out = composeRecipe(r, s, size)
+    expect(out.data[0]!.colorbar).toMatchObject({ xref: 'paper', yref: 'paper' })
+    expect(out.data[1]!.colorbar).toEqual({ xref: 'container' })
+    expect(allFinite(out.data)).toBe(true)
+    expect(allFinite(out.layout)).toBe(true)
   })
 })

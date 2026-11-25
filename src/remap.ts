@@ -35,6 +35,8 @@ export interface RemappedPanel {
   colourAxes: Record<string, Layout>
   /** Source colour-axis id to output id. */
   colorAxes: Record<string, string>
+  /** The colour-bar objects this panel floated at a dragged place (K11): only these are converted to paper coordinates. */
+  floated: Set<object>
   title?: string
   titleFont?: Layout
   meta?: unknown
@@ -269,13 +271,15 @@ export function remapPanel(
   const stacked = barSlots.filter(s => floating?.has(s.trace) !== true)
   const stackedAxes = axisBars.filter(a => floatingAxes?.has(a.id) !== true)
   const stackedBars = placeColourBars([...stacked.map(barOfSlot), ...stackedAxes.map(a => a.bar)], guideFrame)
+  const floated = new Set<object>()
+  const float = (bar: Obj, at: GuidePosition) => { const out = floatColourBar(bar, at, guideFrame.panel); floated.add(out); return out }
   const placedBars = barSlots.map(s => {
     const dragged = floating?.get(s.trace)
-    return dragged === undefined ? stackedBars[stacked.indexOf(s)]! : floatColourBar(barOfSlot(s), dragged.at, guideFrame.panel)
+    return dragged === undefined ? stackedBars[stacked.indexOf(s)]! : float(barOfSlot(s), dragged.at)
   })
   for (const a of axisBars) {
     const dragged = floatingAxes?.get(a.id)
-    const bar = dragged === undefined ? stackedBars[stacked.length + stackedAxes.indexOf(a)] : floatColourBar(a.bar, dragged.at, guideFrame.panel)
+    const bar = dragged === undefined ? stackedBars[stacked.length + stackedAxes.indexOf(a)] : float(a.bar, dragged.at)
     colourAxes[colorAxes[a.id]!] = { ...colourAxes[colorAxes[a.id]!]!, colorbar: bar }
   }
 
@@ -371,6 +375,7 @@ export function remapPanel(
     axisMap: Object.fromEntries(map),
     colourAxes,
     colorAxes,
+    floated,
     ...(title?.trim() ? { title, ...(isObj(layout.title) && isObj(layout.title.font) ? { titleFont: { ...layout.title.font } } : {}) } : {}),
     ...(layout.meta === undefined ? {} : { meta: layout.meta }),
     warnings: [],

@@ -617,6 +617,9 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     const container = e.host === '' ? undefined : trace[e.host]
     list[e.index] = e.host === '' ? { ...trace, ...patch } : { ...trace, [e.host]: { ...(typeof container === 'object' && container !== null ? container : {}), ...patch } }
   }
+  /** The colour bars floated at a dragged place, by remap or here (K11): the only bars written in paper coordinates. */
+  const floatedBars = new Set<object>(order.flatMap(i => [...remapped[i]!.floated]))
+  const float = (bar: Record<string, unknown>, at: GuidePosition, panel: Rect) => { const out = floatColourBar(bar, at, panel); floatedBars.add(out); return out }
   /** Collected bars that stand, as `placed index|trace index`: a dragged one that does not stand is stale. */
   const standingBars = new Set<string>()
   for (const scope of new Set([...scopeEntries.keys(), ...scopeAxes.keys()])) {
@@ -645,11 +648,11 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     axesInStrip.forEach((a, k) => colourAxesOut.set(a.out, { ...colourAxesOut.get(a.out)!, colorbar: bars[inStrip.length + k] }))
     for (const a of standingAxes) {
       const drop = draggedAxes(placed[a.i]!.node)?.get(a.id)
-      if (drop !== undefined) colourAxesOut.set(a.out, { ...colourAxesOut.get(a.out)!, colorbar: floatColourBar(a.bar, drop.at, frame.panel) })
+      if (drop !== undefined) colourAxesOut.set(a.out, { ...colourAxesOut.get(a.out)!, colorbar: float(a.bar, drop.at, frame.panel) })
     }
     for (const e of standing) {
       const drop = draggedBars(placed[e.i]!.node)?.get(e.index)
-      if (drop !== undefined) patchHost(e, { colorbar: floatColourBar(e.bar, drop.at, frame.panel) })
+      if (drop !== undefined) patchHost(e, { colorbar: float(e.bar, drop.at, frame.panel) })
     }
   }
   // A dragged guide whose owner draws none any more is skipped (guides plan, M3).
@@ -775,14 +778,16 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     x: ((place.x as number) * pageWidth - at.l) / Math.max(1, pageWidth - at.l - at.r),
     y: ((place.y as number) * pageHeight - at.b) / Math.max(1, pageHeight - at.t - at.b),
   })
+  // A source legend's place keys are dropped, so only a dragged legend is in container coordinates. A colour bar is
+  // converted only when compose floated it (K11): a source's own container-referenced bar stays as written.
   for (const legend of legends) layout[legend.id] = toPaper(layout[legend.id] as Layout)
   for (const [id, axis] of Object.entries(layout)) {
-    if (/^coloraxis\d*$/.test(id) && isObj(axis) && isObj(axis.colorbar) && axis.colorbar.xref === 'container') layout[id] = { ...axis, colorbar: toPaper(axis.colorbar) }
+    if (/^coloraxis\d*$/.test(id) && isObj(axis) && isObj(axis.colorbar) && floatedBars.has(axis.colorbar)) layout[id] = { ...axis, colorbar: toPaper(axis.colorbar) }
   }
   data.forEach((trace, k) => {
     for (const host of ['', 'marker', 'line'] as const) {
       const container = host === '' ? trace : trace[host]
-      if (!isObj(container) || !isObj(container.colorbar) || container.colorbar.xref !== 'container') continue
+      if (!isObj(container) || !isObj(container.colorbar) || !floatedBars.has(container.colorbar)) continue
       const bar = toPaper(container.colorbar)
       data[k] = host === '' ? { ...trace, colorbar: bar } : { ...trace, [host]: { ...container, colorbar: bar } }
     }

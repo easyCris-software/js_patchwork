@@ -3,7 +3,10 @@ import { barOf, visibleColourBars } from '../src/guides'
 import { remapPanel } from '../src/remap'
 import { AxisAllocator } from '../src/axes'
 import { ComposeError } from '../src/errors'
+import { compose } from '../src/index'
+import type { Layout, Trace } from '../src/types'
 import { TRUTH_TABLE } from './guides.cases'
+import { allFinite } from './helpers'
 
 const cell = { x0: 0, y0: 0, x1: 1, y1: 1 }
 
@@ -35,5 +38,24 @@ describe('remapPanel and colour bars', () => {
     expect(code({ type: 'heatmap', z: [[1]], colorbar: { xref: 'container' } })).toBe('unsupported-feature')
     expect(code({ type: 'scatter', mode: 'markers', x: [1], y: [1], marker: { color: [1], colorbar: { yref: 'container' } } })).toBe('unsupported-feature')
     expect(code({ type: 'heatmap', z: [[1]], showscale: false, colorbar: { xref: 'container' } })).toBe('composed') // no bar drawn
+  })
+})
+
+describe('source colour bars compose did not move (K11)', () => {
+  const heat = (colorbar: Record<string, unknown>, extra: Partial<Trace> = {}): Trace => ({ type: 'heatmap', z: [[0, 1], [2, 3]], colorbar, ...extra })
+  const barAfter = (trace: Trace) => {
+    const out = compose([{ data: [trace] }], { width: 960, height: 640 })
+    expect(allFinite(out.data), 'every number in data is finite').toBe(true)
+    expect(allFinite(out.layout), 'every number in layout is finite').toBe(true)
+    return out.data[0]!.colorbar as Layout
+  }
+
+  it("leaves every source colour bar's place as written (K11)", () => {
+    expect(barAfter(heat({ xref: 'container' }, { visible: 'legendonly' }))).toEqual({ xref: 'container' })
+    expect(barAfter(heat({ xref: 'container' }, { showscale: false }))).toEqual({ xref: 'container' })
+    expect(barAfter(heat({ xref: 'container', x: 0.5, y: 0.5 }, { visible: 'legendonly' }))).toMatchObject({ xref: 'container', x: 0.5, y: 0.5 })
+    const axisOnly = compose([{ data: [{ type: 'heatmap', z: [[0, 1]], coloraxis: 'coloraxis', visible: false }], layout: { coloraxis: { colorbar: { xref: 'container', x: 0.5 } } } }])
+    expect((axisOnly.layout.coloraxis as Layout).colorbar).toEqual({ xref: 'container', x: 0.5 })
+    expect(allFinite(axisOnly.layout)).toBe(true)
   })
 })
