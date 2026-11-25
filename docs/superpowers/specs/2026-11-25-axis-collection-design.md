@@ -2,7 +2,7 @@
 
 **Builds on:** `feat/v0.3` at `11d5a64` (v0.3 guides plan, M5 Task 20).
 **Date:** 2026-11-25
-**Status:** Draft for the maintainer's approval. The acceptance cases describe work to build and verify.
+**Status:** Reviewed for build planning. The acceptance cases describe work to build and verify.
 
 ## 1. Intent
 
@@ -32,7 +32,7 @@ js-patchwork figures are interactive, and patchwork's are not. A collected label
 
 **Anti-goals.** Any of these makes the feature a failure, even if it works otherwise:
 - **A wrong label:** a collected label describes a plot wrongly, at any time, including after a zoom or a legend click in the editor.
-- **A changed plot:** collecting changes what any plot shows (its range, type, categories or direction).
+- **A changed plot:** at the same final plotting dimensions, collection changes a panel’s range, type, categories or direction. Giving space back may change ordinary Plotly pixel padding or automatic tick density, as resizing does. Verify the geometry change separately.
 - **A disagreement:** `composeRecipe` on a server and the editor disagree about what is collected.
 
 ## 3. Constraints
@@ -55,177 +55,75 @@ Two more:
   - the read-only meta field `meta.compose.collectedAxes` and its type;
   - one new `ComposeWarningCode`, `axes-kept`.
 
-## 4. patchwork's rule (1.3.2, read from its source)
+## 4. R reference and the three fixtures
 
-- **Options.** `axes` takes `"keep"` (the default), `"collect"`, `"collect_x"` or `"collect_y"`. `axis_titles` takes the same values and defaults to `axes`.
-- **One level.** Collection works on one patchwork level's grid. A nested patchwork is a barrier, and so is an empty cell, because neither has that axis.
-- **Axes, and which one is kept:**
-  - x axes collect down each column. At the bottom (`axis-b`), the lowest axis of a run is kept; at the top (`axis-t`), the highest.
-  - y axes collect along each row. On the left (`axis-l`), the leftmost is kept; on the right (`axis-r`), the rightmost.
-- **When two axes match.** Two neighbouring axes are the same only if their drawings are identical (patchwork hashes the grob) and they span the same columns (x) or rows (y). A plot spanning two rows never collects its y axis with a one-row neighbour.
-- **Titles** have runs of their own, worked out apart from the axes.
-  - Titles compare by drawing only, without the span condition, so a run can stretch across several columns (x) or rows (y).
-  - When every title on a side of the grid is the same, they form one run over the whole grid, whatever the empty cells. This is the case named "Empty areas doesn't interfere with title collection". Otherwise, runs break at empty cells, nested patchworks and differing titles.
-  - The kept title is stretched across all the plots it stands for, such as one "mpg" under the whole bottom row.
-  - A title can collect where its axis does not. In `long-axis-labels`, the plot with red tick labels keeps its axis but loses its titles.
-- **Room.** Rows and columns of the grid that held only deleted axes shrink.
+R patchwork constructs a compact matrix for each side from the plotted objects’ track endpoints. Axis identity includes the drawing and its along-axis span. Bottom/top x runs go down columns and keep the bottommost/topmost member. Left/right y runs go along rows and keep the leftmost/rightmost. Title runs are calculated separately, without the span key. R remeasures affected axis tracks from their surviving contents; even a partially occupied track can shrink. [Reference implementation](https://github.com/thomasp85/patchwork/blob/6b1d88c/R/collect_axes.R)
 
-Mapped to the bench's reading order, this rule predicts every mismatch in the three partial cases. In that order, a tall plot is its own row band.
+The following distinctions were checked against installed R patchwork 1.3.2:
 
-## 5. Decisions
+- With two identical plots in `A#B`, or with an explicit `plot_spacer()` between them in one row, R keeps one outer left y axis and stretches one x title across both. The physical gap exists; a wholly unrepresented track is absent from that side’s comparison grid. A hole in an otherwise represented track can interrupt an axis run.
+- An explicitly untitled middle plot can break a title run. With titles `A A / A B`, x titles merge down the first column and y titles across the first row. Rectangles with the same identity can join only when their run endpoints agree; an L-shaped region is not one title.
+- The red-labelled plot in `long-axis-labels` retains its differently drawn ticks. Its own title object can be removed while a shared title remains visible along its edge. Benchmark observations of visible titles and editor membership are separate (§7).
 
-### The maintainer's (2026-11-25)
+## 5. Public contract
 
-1. **Zoom together.** A collected run is linked, as plotly.py's `make_subplots(shared_xaxes=True)` links its axes (`matches`, inner `showticklabels: false`). The one set of labels is always right. A collected plot cannot be zoomed on its own; to do that, turn collection off for its group.
-2. **Provable only.** Only axes Node can prove draw the same are collected. Autoranged plots with different data keep their own labels until the user links them (Link x) or copies a range, and then they collect. The rule is the same in Node and in the editor. The safe failure is extra labels, never wrong ones.
-3. **Give the room back.** Where every axis drawn into a gap was collected, the gap shrinks and the plots grow, as in patchwork.
-
-### My calls (correct any of them)
-
-- **Secondary axes stay out.** A panel with more than one axis of a letter keeps all its axes drawn.
-- **A constrained source axis** (it sets `matches` or `scaleanchor`) stays out of collection and keeps its labels. A recipe link is not a constraint here (see §6.4).
-- **What a collected axis hides.** Its tick labels and tick marks. It keeps its axis line, so a frame drawn with `mirror` stays whole, as R keeps its panel border. It also keeps its grid, zero line, hover, spikes and zoom.
-- **The smallest gap.** A shrunk gap keeps the room that the panel titles and tags drawn in it need, plus 8 px (about patchwork's 5.5 pt panel spacing).
-- **Spacers in title runs.** A spacer breaks a title run, as an untitled panel does. An empty design cell (`#`) breaks one only when the titles on that side differ.
-- **`equalSizes` keeps its signature.** The recipe edit judges `sizes-not-equal` with the recipe's own gaps, so across nested groups it can misjudge a figure whose gaps collection shrank. The editor's command checks the drawn plotting areas instead.
-- **`axes-kept`** fires only for the case the user can act on. That is two neighbours alike in everything except a range Node cannot prove equal.
+- `LayoutSpec.axes` and `LayoutSpec.axisTitles` each accept `'keep' | 'collect' | 'collect_x' | 'collect_y'`. Axes default to keep. Missing `axisTitles` follows the group’s axes setting. Settings apply to direct, placed children. Nested compositions own their settings and form barriers. Panels with secondary/overlaying axes keep their axes and titles in M5.
+- `setAxisCollection(recipe, groupId, axes, axisTitles?)` replaces the two options, leaving unrelated layout fields alone. Omission/undefined removes that field: titles may follow axes, titles-only collection is possible, and passing both undefined restores defaults. Validate the same values in raw layouts, the edit and `parseRecipe`; recipe errors identify the offending path. Keep `RECIPE_FORMAT` and version 1 for these optional keys, as with `mergeLegends`. A current reader opens old recipes unchanged; an older strict reader rejects a recipe using the new keys.
+- `editor.collectAxes(axes, axisTitles?)` operates on the lowest group containing all selected panels, the immediate parent for a single panel, or the root for an empty selection. A changing command is one undo step; skip no-ops and answer `not-ready` while a render is pending. The demo toggle must identify and operate on the same target. Keep `equalSizes` and `makeUniform` signatures.
+- Emit `axes-kept` once per group with the affected panel IDs only when the range is the *sole* unproven part and linking or copying from a **fixed** reference would resolve it. Copy range writes to its targets only. Copying from an automatic reference leaves that reference automatic. This feature does not silently freeze it. [Existing copy command](../../../src/editor/commands.ts)
+- `meta.compose.collectedAxes` describes axis and title runs separately: kind, letter, side, group, kept and member source panel/axis identities, current output axes, and the native title or generated annotation owner. Make anonymous raw groups identifiable within the result. Do not use display text as identity. Omit new metadata when collection is unset so legacy figure output stays identical.
 
 ## 6. Behaviour
 
-### 6.1 Options and recipe
+### 6.1 Locate candidate runs
 
-- **The options.** `LayoutSpec.axes?: 'keep' | 'collect' | 'collect_x' | 'collect_y'` (default `'keep'`) and `LayoutSpec.axisTitles?` with the same values (default: follows `axes`).
-  - Each applies to the group's own grid only.
-  - A nested group follows only its own options and is a barrier in its parent.
-- **The recipe.** The recipe stores the options in `RecipeComposition.layout`.
-  - `parseRecipe` checks their values and reports a bad one with its `path`.
-  - `setAxisCollection(recipe, groupId, axes, axisTitles?)` sets them. Passing `undefined` restores the defaults.
-  - A recipe without the new keys parses and composes exactly as before.
+Use direct, placed, unambiguously occupied children and the compact per-side grid in §4. Preserve the physical slot grid for placement and hit testing. Treat nested groups and ambiguous overlapping areas as barriers; a spanning panel contributes its axis once. Retain a bottom x axis on the bottommost member and a top x axis on the topmost. For left/right y axes retain the leftmost/rightmost member. Only suppress a run with at least two distinct eligible members. For x require the same column span and aligned physical x endpoints, for y the same row span and aligned y endpoints. Validate effective domain lengths after source remapping, guide strips and gap allocation. Inset/free-positioned axes, source-constrained axes and the **targets** of valid incoming source `matches` or `scaleanchor` constraints stay out. Preserve a disabled axis, an originally hidden label set and any source lock. Do not use an invisible member as a visible representative.
 
-### 6.2 Axis runs
+### 6.2 Prove the visible scale and ticks
 
-These rules are for axes; titles have their own runs (§6.5). Inside one group, take the grid of its direct children. An empty cell, a spacer or a nested group has no axes, so it breaks a run, as does a panel without an axis on that side.
+At the same final geometry compare the effective range, type, category order, direction, tick/label appearance and other relevant axis settings after recipe overrides and source revision checks. Canonicalise generated axis IDs only where their semantics agree. Preserve known unit differences; axis titles have their own drawing comparison. An active recipe link proves a shared scale, never equal tick formatting. Compare tick mode/values/text, prefix/suffix, font, step, range mode and axis drawing; a differing colour on the ticks keeps both axes. Keep the title identity independent of tick identity. A copied range alone cannot reconcile different axis types. Reuse `checkAxisCompatibility` for type and known category order; unknown facts are not proof. [Axis compatibility](../../../src/recipe/facts.ts)
 
-For each side (bottom x, top x, left y, right y), a run is a maximal line of neighbouring panels whose axes on that side match (§6.3):
-- for x, neighbours in the same columns, one above the other;
-- for y, neighbours in the same rows, side by side.
+Three admissible range proofs:
 
-Each run keeps one axis: the bottom one for bottom x, the top for top x, the leftmost for left y and the rightmost for right y. The others are collected.
+1. **Fixed range.** Both endpoints are fixed and provably equal in the representation for that axis type (log ranges use log units). Preserve reversal. Partial autoranges, unknown type and ambiguous date/number coercions supply no proof. Add coercions only with same-result tests in both bundles.
+2. **Existing link.** Both axes already participate in one active, validated recipe-link component. Suspended links cannot justify hiding labels.
+3. **Independent autoranges.** Start with simple repeated scatter data as used by the R fixtures. At equal final axis lengths prove equivalent data, padding/mark geometry, final visibility and all effective range contributors. A data-referenced shape or annotation, independent legend toggles, categorical ordering, histogram binning or a range break can invalidate a trace-only comparison. If unsure, retain independent axes. Shared source identity is a cheap positive check only after overrides and decorations have been considered. Keep the no-collection path free of data scans.
 
-### 6.3 When two axes match
+**Measured counterexample.** In both Plotly 2.35.2 and 4.3.0, identical scatter traces with x values 1 and 2 gave ranges of approximately [0.93, 2.07] and [−5.09, 100.22] when only the second panel had a line shape reaching x = 100. Adding `matches` changed the first panel to the wider range. Even without a shape, growing a panel changes Plotly’s ordinary marker-padding calculation. The oracle is separate axes at the **same final dimensions**, plus an independent geometry check. [Plotly matches semantics](https://plotly.com/javascript/reference/layout/xaxis/#layout-xaxis-matches)
 
-Two axes on the same side match when every part of their drawing can be proven equal from the composed figure, after the recipe's overrides (saved ranges, axis titles, axis styles, visibility):
-- **Type:** the same type, from an explicit `type` or the source's `axisFacts`. Identical inputs (below) also prove the type.
-- **Categories:** for category axes, the same categories in the same order (the existing `checkAxisCompatibility` rule).
-- **Range,** proven in one of three ways:
-  - both have an explicit range (a saved zoom counts) and the two are equal as Plotly reads them; or
-  - both are members of the same active recipe link; or
-  - neither has an explicit range, and the traces drawn on each axis are identical (data, type, style and final visibility), so Plotly autoranges them the same over axes of the same length.
-- **Direction and settings:** every other setting of the axis is equal, compared whatever the key order. That covers direction (`autorange: 'reversed'`), tick mode, values, text and format, prefix and suffix, tick font, `rangemode`, line and grid. Only these are left out: the axis's place (`domain`, `anchor`, `position`, `side`), its title (compared for titles only), its range keys (above) and render-only keys.
+Check equality without browser-only facts in the decision path; explicit source facts of the current revision are usable in Node too. A bare `compose()` figure has no recipe listener: decline derived autorange matching when a native toggle or shared bin/category calculation can silently change another panel’s scale. Editor and Node use the same eligibility rule. Re-evaluate when the recipe or sources change. For the visibility-edit test, a panel may initially have no independently toggleable legend entry; a subsequent recipe visibility edit still invalidates the proof.
 
-For titles, two titles match when their text (a string title is read as `{ text }`) and their font and standoff are equal. An empty title has nothing to collect.
+### 6.3 Apply matches and persist gestures
 
-**The negative case.** Any difference keeps both axes drawn: a log axis beside a linear one, other categories, different explicit ranges, or another tick format. Unlike axes raise no warning.
+Plan active recipe links from original source constraints using the existing validation before considering derived collection ties. The current link pass suspends a link that already has a source constraint; it must never mistake our generated tie for one. Geometric runs decide which labels disappear; effective link components decide which ranges move together. Consider all members, including members outside the grid. Preserve explicit link IDs and reference precedence. Decline a derived bridge unless it preserves every member’s scale; identical local traces cannot establish that if an external linked panel extends to 100. Emit acyclic native ties with one reference per component. Turning collection off removes only its derived ties. [Current validation](../../../src/recipe/links.ts)
 
-When the only unproven part is an autorange over different traces, compose raises `axes-kept`. It is raised once per group, names the panels, and says to link their axes or copy a range to collect them.
+Hide repeated major labels and tick marks while keeping lines, mirror frames, grids, zero lines, hover, spikes and original interaction policy. Either preserve the required visible edges for mirrored/minor tick configurations or keep those axes ineligible. In Explore, map a relayout from the last confirmed render to the full component once, including events sent for only one output axis. Save a zoom as one undo step. On autoscale, clear each automatic source’s override and give each fixed-range source its own auto override. Reopening, undo and redo reproduce the same ranges. Arrange stays locked. Never write derived constraints into source figures or persistent recipe links.
 
-### 6.4 What a collected axis becomes
+### 6.4 Titles and their editor owners
 
-- **What it hides and keeps.** Its tick labels (`showticklabels: false`) and tick marks (`ticks: ''`) are hidden. The axis itself stays: its line (with `mirror`), grid, zero line, hover, spikes and zoom work as before.
-- **Linking.** Every member of an axis run is tied to the kept axis with `matches`, so the run zooms as one.
-  - A member already tied by an active recipe link keeps that tie, and the run's ties are added so that every member ends in one Plotly match group.
-  - Plotly is the oracle: check the groups on both bundles.
-- **Re-decided on every render.** Collection is worked out again on every compose.
-  - If a legend click hides a trace in one of two otherwise identical autoranged plots, they stop matching, so on the next render each draws its own labels again.
-  - If a saved zoom leaves explicit ranges equal across the run, the run stays collected.
+Collect titles independently according to `axisTitles`; titles-only collection creates no range links. Match nonempty effective text, font, standoff and other appearance/placement settings. Keep titles native when equivalent drawing cannot be established. Use the rectangle rules in §4: for x find vertical runs, then join neighbouring columns only if the value and both row endpoints agree; transpose for y. On a single-width x run or single-height y run, repeated spanning cells count only once. A single repeated title identity can span empty slots; nested barriers and explicitly untitled panels cannot disappear under that shortcut.
 
-### 6.5 Title runs
+For x titles choose the first occupied column on the retained bottom/top row. For y choose the first occupied row on the retained left/right column. Keep one native title for a single-column x run or single-row y run. Singleton titles keep their original position and ownership. Otherwise clear *all* native titles in the run, including the keeper’s, and draw one centred paper annotation spanning the members at the kept edge. Account for surviving tick labels, title style, standoff, rotation and outer margins. Keep the native form if clearance cannot be established. Give the generated title a run owner in `meta.compose.annotations`. Editing its text, or a keeper’s native title, updates all title members in one undo step. Preserve original overrides on undo, disable position changes for generated titles, and suppress blank-member title placeholders in edit and export. The literal same text on another run must remain independently editable.
 
-Titles collect on their own, under `axisTitles`, whether or not their axes collect.
-- **What matches.** Two titles match when their text (a string title is read as `{ text }`), font and standoff are equal. There is no span condition. An empty title has nothing to collect.
-- **The runs.** A title run on a side (bottom x, top x, left y, right y) is a block of panels whose titles on that side match.
-  - x title runs go down columns and join neighbouring columns; y title runs go along rows and join neighbouring rows.
-  - When every titled panel in the group's grid has the same title on that side, and no nested group is in the grid, they form one run over the whole grid, whatever empty design cells lie between them.
-  - Otherwise, a run breaks at empty cells, spacers, nested groups, untitled panels and differing titles.
-- **The kept title.** In each run, the title kept is:
-  - for bottom x, the leftmost panel of the run's bottom row;
-  - for top x, the leftmost panel of its top row;
-  - for left y, the top panel of its left column;
-  - for right y, the top panel of its right column.
+### 6.5 Give freed room back
 
-  The other members' titles are blanked.
-- **Drawing it.**
-  - A run one plot wide (x) or tall (y) keeps the kept panel's own axis title.
-  - A wider or taller run draws its title once as a paper-positioned annotation at the kept edge, where the axis title would sit, rotated for y. It is centred across every member's span: all the run's columns for x, all its rows for y.
-  - The annotation's offset from the plot clears the tick labels on that edge. Their width is estimated with `textWidth`, from `ticktext` when it is given.
-  - The annotation is listed in `meta.compose.annotations` with an owner naming the run.
-- **In the editor,** editing a collected title (the kept axis title or the annotation) sets that text on every member of the title run, as one undo step. The editor shows no "Click to enter … axis title" placeholder on a blanked member.
+Use a per-boundary gap. At the target figure size compare the maximum decoration requirement before removal with the maximum surviving requirement across the boundary, including both facing sides. Account separately for labels, ticks, native/shared axis titles, panel headings and tags. Preserve space occupied by guide strips; avoid charging the same decoration twice. `axisRoom` currently measures clearance for right/bottom guides; it does not provide all four measurements. Retain the original gap when a nested or unknown occupant prevents a sound estimate.
 
-### 6.6 Room
+Reduce the configured gap by at most the positive saving. Keep the necessary surviving clearance and an 8 px breathing allowance where space permits. Clamp the result between zero and the original gap: a zero gap stays zero, a boundary with nothing removed cannot shrink, and an already tight user gap cannot grow as a side effect. A short axis remaining after long labels are removed may still permit a saving. Derive plotting rects, spanning panels, guides, annotations, slots and hit targets from the same final track geometry. Check that any membership justified by axis length remains valid at that geometry; fall back to the safe layout if uncertain.
 
-Each boundary between two grid tracks gets its own gap:
-- **When it shrinks.** A row boundary shrinks when every panel drawing its bottom x axis into it (panels ending above it) and every panel drawing a top x axis into it (panels starting below it) has those labels and title collected. Column boundaries shrink the same way for right and left y axes.
-- **What doesn't block.** Empty cells don't block shrinking. A nested group does: its inner axes are not collected at this level.
-- **How much.** The gap shrinks by the largest room the hidden labels and title took there. That is the `axisRoom` estimate: tick length, labels, title and padding.
-- **The floor.** A gap never shrinks below the room needed by the panel titles and tags drawn into it, plus 8 px. Panel titles and tags sit just above each plotting area, in the row gap above it; tags also reach into the column gap to the left.
-- **The rest of the grid.** Weights still share out the remaining space, and guide strips are unaffected.
-- **Everything else follows.** The editor's cards and slots, and every reader of the composed geometry, use the same per-boundary gaps. `equalSizes` is the one exception (§5).
+The core `equalSizes` warning is a recipe-only estimate when source-dependent collection changes nested gaps. The synchronous editor commands should verify the *proposed* recipe against its projected composed panel rects at the current size. They cannot inspect the next DOM render before returning. This also applies to Make uniform. [Current command contract](../../../src/editor/commands.ts)
 
-### 6.7 Editor
+## 7. Build and acceptance gates
 
-- **The command.** `editor.collectAxes(axes, axisTitles?)` acts on the innermost group holding the selection, or the root when nothing is selected.
-  - It returns a `CommandResult` and is one undo step.
-  - Like other commands, it answers `not-ready` while a render is pending.
-  - The demo gains a **Collect axes** button that toggles the root between `'keep'` and `'collect'`.
-- **Zooms.** In explore mode, a zoom on any member of a collected run saves the range on every member as one undo step, as linked axes do today. A double-click autoscale resets every member.
-- **Arrange mode** is unchanged: no zoom.
+Run browser checks on both pinned bundles. Use raw `compose`, `composeRecipe` and the editor for their respective public contracts.
 
-### 6.8 Metadata
+1. **R parity.** Enable collection in the three named JS inputs. Preserve the existing geometry, guide and title gates and all other 38 verdicts. Count actual native and generated titles and verify their centres independently of metadata. Associate a stretched title with a panel only when it spans its projected edge and no overlapping sibling intervenes, as [the R observer](../../../bench/r/parity.R) does. For `long-axis-labels` the observed x titles are `["","","mpg","mpg"]` and y titles `["disp","","disp",""]`; this differs from the list of edit targets. Also run the shortened-label control on JS: with only the removed long labels shortened, the interior gutter differs by less than 1 px at the fixture size, and surviving labels fit. Promote the three declarations only after measurement. Target 21 match, 0 partial, 20 unsupported. [Current R self-checks](../../../e2e/03-parity.e2e.ts)
+2. **Topology.** Cover top/right as well as bottom/left, unequal spans, a physical slot omitted from the compact grid, explicit spacer, untitled middle panel, mixed title rectangle, nested group and overlapping design areas. Native counts and observed positions decide success.
+3. **Scale proof.** Test the x=100 shape, unequal geometry, incoming constraint, different types/category order, fixed ranges, reversed/partial autorange, unequal tick formatting, secondary axes and an external link member. Compare independent ranges at final geometry. Equal but unsupported inputs keep labels. Verify warning deduplication and silence for incompatible axes. Copy from a fixed reference can collect; copying from an automatic one must not pretend it is fixed.
+4. **Lifecycle.** From both keeper and hidden member exercise Explore zoom, hover, per-member autoscale, one undo step, redo and fresh reopen. Include links extending outside the run, a native toggle in a bare figure, recipe visibility changes and source refresh dissolving a run. Disabling collection preserves explicit links and previously saved ranges. Reject stale events after swap/removal.
+5. **Drawing and editing.** Verify a fully and a partly freed track, a very small user gap, spanning panels, labelled tags, a guide and a resize. Measure actual panel growth and overlay hit targets. In the identical 2 × 2, editing one centred x or y title updates four panel overrides, leaves other runs alone and restores each original title on undo. Verify clean export and both Arrange/Explore behaviour.
+6. **Compatibility.** Test old recipes, no options, explicit keep, titles-only, reset-to-inherit, invalid values with paths, no-op history and raw immutable sources. Preserve the existing fast path and honour the existing performance checks.
 
-`meta.compose.collectedAxes` lists each run of two or more members, axis runs and title runs apart. Each entry gives:
-- whether it is an axis run or a title run;
-- its letter, side and group;
-- the kept panel and axis;
-- every member;
-- for a title run, whether its title is the kept axis title or a drawn annotation.
+## 8. Implementation boundaries
 
-The editor reads it to spread zooms (axis runs) and title edits (title runs); a host can read it too.
-
-## 7. Acceptance
-
-All browser checks run on both bundles.
-
-1. **The R cases.** `multi-cell-collect`, `long-axis-labels` and `empty-areas-collect` report `match` for `xTicks`, `yTicks`, `xTitle` and `yTitle`. The bench's JS side passes `axes: 'collect', axisTitles: 'collect'`. The report then reads 21 match, 0 partial, 20 unsupported.
-2. **The negative case.** In one collected grid, none of these collects, and none raises a warning:
-   - a log y beside a linear y;
-   - a category x beside a numeric x;
-   - two explicit ranges that differ;
-   - two tick formats that differ.
-3. **Autorange.** Two autoranged plots with different data keep their labels and raise `axes-kept`. After `linkAxes`, or after copying a range, they collect.
-4. **Zoom together.** In the editor's explore mode, a drag-zoom on a collected member zooms the whole run and saves the range on every member as one step, and undo restores them all. A plot whose labels are hidden still zooms and still shows hover.
-5. **A legend click.** One click that hides a trace in one of two identical autoranged plots makes both show their own labels after the render. Undo collects them again.
-6. **Room.** For a 2 × 2 of the same titled plot, collected:
-   - the interior gaps shrink by the label room, but no further than the lower row's panel titles (and the right column's tags) need plus 8 px;
-   - no panel title or tag overlaps a plot;
-   - the plots grow;
-   - all four plotting areas stay equal.
-7. **Titles collect apart from axes.** In `long-axis-labels`, the plot with red tick labels keeps its axes but loses its titles. In `empty-areas-collect`, a title collects across an empty cell while its axis stays drawn.
-8. **Titles.** For the same 2 × 2:
-   - one x title is drawn centred under the bottom row, and one y title centred beside the left column;
-   - editing either in the editor sets the title on all four plots, as one undo step.
-9. **No change without the options.** Every existing fixture composes exactly as before when the new options are unset.
-
-## 8. Approaches
-
-1. **Chosen: decide collection inside compose's layout walk, per group.** Compose already walks each group's grid and sizes its tracks, so it can work out runs, per-boundary gaps, hidden axes, `matches` ties and merged titles in one place. The editor and a server get the same figure.
-2. **Rejected: a pass over the finished figure** (a pure `collectAxes(result)` using the metadata). It can hide labels, but it cannot give the room back without laying the grid out again (decision 3).
-3. **Rejected: hiding labels in the editor after drawing.** `compose()` users and the R comparison would get nothing, and a server's figure would differ from the editor's (decision 2).
-
-## 9. Left to the builder
-
-- The names and shape of the `collectedAxes` entries and the title annotation's owner, within §6.8.
-- How a run's `matches` ties combine with recipe links into one Plotly match group, verified on both bundles. Today `applyLinks` writes the recipe links after compose, and it suspends a link whose member already has a `matches` tie. So compose needs to know the active links, and the order must never let a run's ties suspend the link that proves the run.
-- What "equal as Plotly reads them" means for ranges: numbers against numeric text, and date strings. Measure it, as the colour-range rule was measured.
-- Whether `RECIPE_FORMAT` needs a new version, given how `parseRecipe` treats unknown layout keys. A recipe without the new keys must still parse.
-- How the bench's JS observation reads hidden tick labels and a merged title. A merged title counts as the title of every panel it spans, as the R side associates a stretched title.
-- The split into tasks and milestones.
+Reuse the existing placement, source remapping, recipe validation, ownership and event pipeline. Plan collection inside group layout so released space reaches the panels. Determine effective inputs and link eligibility before laying out the group; resolve generated output IDs during assembly. Rendering can verify the output, but server-side composition needs the same decision without a DOM. The build plan may choose internal shapes and split milestones. It must preserve the contracts and independent oracles above.
