@@ -868,8 +868,8 @@ Steps:
 **Design.**
 - **Renamed per panel.** Each panel's colour axes get fresh ids in creation order (`coloraxis`, `coloraxis2`, …), like x and y axes. References are rewritten, and `PanelMeta.colorAxes` (additive) maps source id to output id.
 - **Placed like a trace bar.** A panel's drawn colour-axis bars stand in its strip beside its trace bars. They are placed by the same `placeColourBars`, written to `layout[<out>].colorbar`, and their legacy titles are normalized.
-- **Collected by re-pointing.** In a collect scope, colour axes that draw the same guide merge into the first in creation order: the later axes' traces point at it, and the later axes are not written. "The same guide" is the same scale with `reversescale`, the same range (explicit, else the union of their traces' colour data, where a `histogram2d` automatic range is never known), and every bar setting except its place. Plotly draws an axis's bar whatever its traces' visibility, so one merged axis keeps its bar while any of its traces is drawn. That is the M2 review F4 guarantee, without F4's hideable rule.
-- **Dragged.** A colour-axis bar is stored in `RecipePanel.colorbars` under the key `coloraxis:<source id>`. It floats like a trace bar, and its drag is mapped through `PanelMeta.colorAxes`.
+- **Collected by re-pointing.** In a collect scope, colour axes that draw the same guide merge into the first in creation order: the later axes' traces point at it, and the later axes are not written. "The same guide" is the same scale with `reversescale`, the same range (explicit, else a range every trace that can be drawn has on its own: legend-only traces included, dropped ones not, review P1; a `histogram2d` automatic range is never known), and every bar setting except its place. Plotly draws an axis's bar whatever its traces' visibility, so one merged axis keeps its bar while any of its traces is drawn. That is the M2 review F4 guarantee, without F4's hideable rule.
+- **Dragged.** A colour-axis bar is stored in `RecipePanel.colorbars` under the key `coloraxis:<source id>`. It floats like a trace bar, and its drag is stored on the owner `meta.compose.colorAxes` records for the axis (review P2; `PanelMeta.colorAxes` maps source ids to output ids).
 - **Unchanged.** The trace-bar rules stay as they are; there are no new error codes; the recipe stays at version 1 and meta at `'0.2'`.
 
 ### Task 15: Shared colour axes in compose
@@ -904,7 +904,7 @@ Steps:
 - [ ] **Step 1: Write the failing tests:**
   - `a dragged colour-axis bar floats and its strip is given back`;
   - `skips a stored colour-axis bar whose axis no longer draws`;
-  - `maps a colour-axis bar drag through PanelMeta.colorAxes`;
+  - `maps a colour-axis bar drag through meta.colorAxes` (renamed after review P2);
   - the editor check `editor-colour-axis-drag` (both bundles: moved by the dragged px within 6 px, room given back, undo);
   - the compose walkthrough `compose-shared-colour-scales`.
 - [ ] **Step 2: Run** them. Expected: FAIL.

@@ -244,7 +244,7 @@ The full design, its truth table and its measurements are in `docs/superpowers/p
 **Collection.** In a `collect` scope, bars that draw the same guide are shown once, beside the scope. "The same guide" means the same orientation, colour scale and direction, range, ticks, title, size and every other bar setting except its place, compared conservatively in the spirit of patchwork's `all.equal`. A range computed from bins (a `histogram2d` without `zmin` and `zmax`) is never known in advance, so its bar is never shared. The shown bar is the first whose trace is still visible.
 - *Amended 2026-11-24 (M2 review).* A bar is shared only where it survives every legend click that leaves the other traces drawn: no click can hide the shown bar's trace on its own, or the click that hides it hides the others too (one legend group, toggled as a group). Otherwise each bar stands, so a figure drawn with Plotly alone never shows a trace without its bar. ggplotly's colour traces are unlisted and still share one bar.
 
-**Shared colour scales (amended 2026-11-24, guides plan M4).** A source's `coloraxis*` is renamed per panel, as x and y axes are, and `PanelMeta.colorAxes` maps source id to output id. An axis's bar is placed like a trace bar, beside its panel. In a `collect` scope, axes that draw the same guide merge into the first in creation order: the later axes' traces point at it. Plotly draws an axis's bar whatever its traces' visibility, so the merged bar stays while any of its traces is drawn. A dragged axis bar is stored in `RecipePanel.colorbars` under `coloraxis:<source id>`.
+**Shared colour scales (amended 2026-11-24, guides plan M4).** A source's `coloraxis*` is renamed per panel, as x and y axes are, and `PanelMeta.colorAxes` maps source id to output id. An axis's bar is placed like a trace bar, beside its panel. In a `collect` scope, axes that draw the same guide merge into the first in creation order: the later axes' traces point at it. An automatic range counts as the same only when every trace that can be drawn on either axis has that range on its own (legend-only traces included, dropped ones not), so no legend click can make a merged axis draw a visible point in another colour than its own axis would (review P1, 2026-11-25). `meta.compose.colorAxes` records each written axis's panel and source axis, where a drag of its bar is stored. Plotly draws an axis's bar whatever its traces' visibility, so the merged bar stays while any of its traces is drawn. A dragged axis bar is stored in `RecipePanel.colorbars` under `coloraxis:<source id>`.
 
 **Dragged bars.** A dragged bar floats at its stored page position and gives up its strip. Compose writes the position in paper coordinates, converted with its final margins and size. Container coordinates would keep it put, but Plotly's auto-margin pushes the plotting area clear of a container-referenced guide (guides plan, M3 Task 13).
 
@@ -352,7 +352,7 @@ const editor = createEditor(element, {
   - exactly what `composeRecipe` returns for the current recipe, sources and options;
   - plus the resolved `width` and `height` when the recipe sets none.
 
-  It never carries render-only additions, so a Node rebuild with the same inputs and size deep-equals it.
+  It never carries render-only additions, so a Node rebuild with the same inputs and size deep-equals it. One exception (amended 2026-11-25, review P2): a dragged legend or colour bar is placed with the margins Plotly drew, which axis automargin can make wider than the composed ones; a Node rebuild places it with the composed margins.
 - `editor.apply(fn: (r: Recipe) => Recipe, cause?: string)` applies any operation as one history entry.
 - `editor.setRecipe(r)` opens a document and resets history and transient state. `editor.setSources(s: SourceMap)` refreshes the current document without a history entry, `editor.select(ids, { add? })`, `editor.undo()`, `editor.redo()`.
 - `editor.startText()`, `editor.cancelText()`, `editor.exportImage({ format, scale? }): Promise<string>`.
@@ -491,7 +491,7 @@ Map events using the owner table and `axisMap` from the emitting render. For pan
    - Pan mode stays on.
 7. Save to JSON, destroy the editor and reopen it in an element of the same size.
    - `editor.figure` deep-equals the one before saving.
-   - It also deep-equals `composeRecipe` run in Node with the same recipe, sources and size.
+   - It also deep-equals `composeRecipe` run in Node with the same recipe, sources and size, except for dragged guides under axis automargin (see above).
 8. Export an SVG through `editor.exportImage({ format: 'svg' })`.
    - It is the element's size.
    - It contains the notes and "Dose (mg)".

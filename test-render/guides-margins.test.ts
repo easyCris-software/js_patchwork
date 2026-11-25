@@ -1,7 +1,7 @@
 // Review P2: a guide dropped inside the figure stays where it was dropped when Plotly's automargin widens the
 // margins (long y-axis labels: 60 → hundreds of px), through the drop, a resize and a reopen. Both bundles.
 import { describe, expect, it } from 'vitest'
-import { dragGuide } from './checks/helpers'
+import { dragGuide, saveAndReopen } from './checks/helpers'
 import { afterRender, useBrowser, withEditor } from './serve'
 
 useBrowser()
@@ -40,9 +40,9 @@ describe.each(['plotly2', 'plotly4'])('a dragged guide with automatic margins on
     expect(Math.abs(fraction(await box(page), await figureBox(page)) - at) * (await figureBox(page)).width, 'after a resize').toBeLessThanOrEqual(6)
     await afterRender(page, () => page.evaluate(() => { document.getElementById('editor')!.style.width = '' }))
     await settle(page)
-    // Reopened, it is drawn where it was dropped.
-    const saved = await page.evaluate(() => JSON.stringify(__editor.recipe))
-    await afterRender(page, () => page.evaluate(json => __editor.setRecipe(JSON.parse(json)), saved))
+    // Reopened in a fresh editor, which knows no drawn margins yet: its first render places the guide with the
+    // composed ones, and the corrective render puts it back where it was dropped (M4 review fixes, reviewer B).
+    await saveAndReopen(page)
     await settle(page)
     const reopened = await box(page)
     expect(Math.abs(reopened.x - dropped.x), 'reopened x').toBeLessThanOrEqual(6)

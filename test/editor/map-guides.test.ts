@@ -64,7 +64,7 @@ describe('guide drags', () => {
     expect(stored.y).toBeCloseTo(pageY(0.6), 12)
   })
 
-  it('maps a colour-axis bar drag through PanelMeta.colorAxes', () => {
+  it('maps a colour-axis bar drag through meta.colorAxes', () => {
     const axis = (): Figure => ({ data: [{ type: 'heatmap', z: [[0, 1]], coloraxis: 'coloraxis2' }], layout: { coloraxis2: { colorscale: 'Viridis' } } })
     const s = { ...sources(), v: axis() }, r = createRecipe(['a', 'v']), ctx = context(r, s)
     expect(metaOf(ctx).panels.find(p => p.id === 'p3')!.colorAxes).toEqual({ coloraxis2: 'coloraxis' })
