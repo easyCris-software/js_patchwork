@@ -111,6 +111,21 @@ const scaleOf = (container: Obj, fallback: string, autoDefault: boolean) => {
 const autoByDefault = (type: string, host: BarHost) => (host === 'marker' ? true : host === 'line' ? type === 'parcats' : type === 'histogram2dcontour')
 /** A bound as Plotly reads it: a number or numeric text (agent B), else undefined. */
 const bound = (v: unknown) => (isNumeric(v) ? Number(v) : undefined)
+/**
+ * The range a colour scale is drawn over, as Plotly works it out (colorscale defaults and calc; reviewer A, measured
+ * on both bundles), or undefined when it needs data that cannot be known. The range is fixed when the automatic flag
+ * is false, or when it is not a boolean and both bounds are numeric with min < max as given (two texts compare as
+ * text, so '2' < '10' is false). A fixed range takes a missing bound from the data; an automatic one is the data's,
+ * with its mid.
+ */
+function colourRange(container: Obj, [min, max, mid, auto]: readonly [string, string, string, string], data: () => [number, number] | undefined) {
+  const lo = container[min], hi = container[max]
+  const fixed = typeof container[auto] === 'boolean' ? container[auto] === false : isNumeric(lo) && isNumeric(hi) && (lo as number) < (hi as number)
+  if (fixed && bound(lo) !== undefined && bound(hi) !== undefined) return [bound(lo), bound(hi)]
+  const drawn = data()
+  if (drawn === undefined) return undefined
+  return fixed ? [bound(lo) ?? drawn[0], bound(hi) ?? drawn[1]] : [drawn[0], drawn[1], bound(container[mid]) ?? null]
+}
 /** Types whose marker (and its line) can use a colour axis; treemap, sunburst and icicle colour from `marker.colors`. */
 const MARKER_AXES = new Set(['scatter', 'scattergl', 'bar', 'histogram']), TREE_AXES = new Set(['treemap', 'sunburst', 'icicle'])
 
@@ -523,7 +538,7 @@ function drawing(trace: Trace, host: BarHost): unknown {
  * What a bar draws, as a comparable key, or undefined when that cannot be established (then the bar is unique
  * and never merged). Two bars collect only when they would draw the same guide, in the spirit of patchwork's
  * `all.equal` on guide grobs: orientation, size, the effective colour scale (with `reversescale`), the range
- * (explicit `cmin`/`cmax` or `zmin`/`zmax`, else the data's), the tick specification and the title. Every other
+ * Plotly draws (`colourRange`), the tick specification and the title. Every other
  * setting of the bar except its place (`labelalias`, `tickformatstops`, any key added later) must match too,
  * whatever its key order (M2 review F2). A histogram2d's automatic range comes from its bins, not its data, so it
  * is never established (M2 review F1).
@@ -532,18 +547,10 @@ export function barIdentity(trace: Trace, host: BarHost): string | undefined {
   const container = host === '' ? trace : trace[host]
   if (!isObj(container)) return undefined
   const bar = normalizeBar(barOf(trace, host) ?? {})
-  const [min, max, mid, auto] = host === '' ? ['zmin', 'zmax', 'zmid', 'zauto'] : ['cmin', 'cmax', 'cmid', 'cauto']
-  let range: unknown
-  const lo = bound(container[min]), hi = bound(container[max])
-  if (lo !== undefined && hi !== undefined && container[auto] !== true) {
-    range = [lo, hi]
-  } else {
-    if (host === '' && BINNED.has(typeof trace.type === 'string' ? trace.type : 'scatter')) return undefined
-    const data = extent(host === '' ? trace.z : container.color ?? container.colors)
-    if (data === undefined) return undefined
-    range = [data[0], data[1], bound(container[mid]) ?? null]
-  }
   const type = typeof trace.type === 'string' ? trace.type : 'scatter'
+  const range = colourRange(container, host === '' ? ['zmin', 'zmax', 'zmid', 'zauto'] : ['cmin', 'cmax', 'cmid', 'cauto'],
+    () => (host === '' && BINNED.has(type) ? undefined : extent(host === '' ? trace.z : container.color ?? container.colors)))
+  if (range === undefined) return undefined
   const title = isObj(bar.title) ? bar.title : {}
   return stableJson([drawing(trace, host), scaleOf(container, `default:${type}:${host}`, autoByDefault(type, host)), container.reversescale === true, range, barParts(bar, title)])
 }
@@ -559,8 +566,8 @@ const tickOrigin = (tick0: unknown) => (tick0 === undefined || tick0 === null ? 
 
 /**
  * What a colour axis's bar draws, as a comparable key, or undefined when that cannot be established (guides plan,
- * M4): its scale (with `reversescale`), its range (explicit `cmin`/`cmax`, else the union of the colour data of its
- * traces' common range; a histogram2d's automatic range comes from its bins and is never known), how its traces draw,
+ * M4): its scale (with `reversescale`), its range (`colourRange`, where an automatic range is its traces' common
+ * colour data range; a histogram2d's automatic range comes from its bins and is never known), how its traces draw,
  * and every setting of its bar except its place.
  *
  * Plotly draws an automatic axis's range from its visible traces, so a merged axis's range follows the union of both
@@ -570,33 +577,35 @@ const tickOrigin = (tick0: unknown) => (tick0 === undefined || tick0 === null ? 
  * them agree: legend-only traces count (a click shows them), and traces Plotly drops or never draws do not.
  */
 export function colourAxisIdentity(axis: Obj, traces: readonly Trace[], id: string): string | undefined {
-  let range: unknown
   const kinds = new Set<string>()
   for (const trace of traces) for (const ref of colourAxisRefs(trace)) if (ref.id === id) kinds.add(JSON.stringify(drawing(trace, ref.path === 'trace' ? '' : 'marker')))
-  const lo = bound(axis.cmin), hi = bound(axis.cmax)
-  if (lo !== undefined && hi !== undefined && axis.cauto !== true) {
-    range = [lo, hi]
-  } else {
-    let common: [number, number] | undefined
-    for (const trace of traces) {
-      if (trace.visible === false || dropsForNoData(trace)) continue
-      let own: [number, number] | undefined
-      for (const ref of colourAxisRefs(trace)) {
-        if (ref.id !== id) continue
-        if (ref.path === 'trace' && BINNED.has(typeof trace.type === 'string' ? trace.type : 'scatter')) return undefined
-        const data = extent(colourData(trace, ref.path))
-        if (data === undefined) return undefined
-        own = own === undefined ? data : [Math.min(own[0], data[0]), Math.max(own[1], data[1])]
-      }
-      if (own === undefined) continue
-      if (common !== undefined && (common[0] !== own[0] || common[1] !== own[1])) return undefined
-      common = own
-    }
-    if (common === undefined) return undefined
-    range = [common[0], common[1], bound(axis.cmid) ?? null]
-  }
+  const range = colourRange(axis, ['cmin', 'cmax', 'cmid', 'cauto'], () => sharedExtent(traces, id))
+  if (range === undefined) return undefined
   const bar = normalizeBar(isObj(axis.colorbar) ? axis.colorbar : {})
   return stableJson(['coloraxis', [...kinds].sort(), scaleOf(axis, 'default', true), axis.reversescale === true, range, barParts(bar, titleOf(bar))])
+}
+
+/**
+ * The colour data range every trace that can be drawn on axis `id` has on its own, or undefined when they differ or
+ * one cannot be known (see `colourAxisIdentity`).
+ */
+function sharedExtent(traces: readonly Trace[], id: string): [number, number] | undefined {
+  let common: [number, number] | undefined
+  for (const trace of traces) {
+    if (trace.visible === false || dropsForNoData(trace)) continue
+    let own: [number, number] | undefined
+    for (const ref of colourAxisRefs(trace)) {
+      if (ref.id !== id) continue
+      if (ref.path === 'trace' && BINNED.has(typeof trace.type === 'string' ? trace.type : 'scatter')) return undefined
+      const data = extent(colourData(trace, ref.path))
+      if (data === undefined) return undefined
+      own = own === undefined ? data : [Math.min(own[0], data[0]), Math.max(own[1], data[1])]
+    }
+    if (own === undefined) continue
+    if (common !== undefined && (common[0] !== own[0] || common[1] !== own[1])) return undefined
+    common = own
+  }
+  return common
 }
 
 /** Types whose colour range is computed from their bins. */

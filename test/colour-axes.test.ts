@@ -69,6 +69,15 @@ describe('shared colour axes', () => {
     // The same explicit range merges, whatever the data.
     const fixed = { coloraxis: { colorscale: 'Viridis', cmin: 0, cmax: 10 } }
     expect(collected(onAxis([heat([[0, 1]])], fixed), onAxis([heat([[4, 9]])], fixed))).toEqual(['coloraxis', 'coloraxis'])
+    // Bounds Plotly does not fix (equal, reversed, or text that sorts the wrong way) leave the range to the data
+    // (reviewer A), so different data stays apart.
+    for (const [cmin, cmax] of [[5, 5], [10, 0], ['2', '10']]) {
+      const loose = { coloraxis: { colorscale: 'Viridis', cmin, cmax } }
+      expect(collected(onAxis([heat([[0, 1]])], loose), onAxis([heat([[4, 9]])], loose)), `${cmin}..${cmax}`).toEqual(['coloraxis', 'coloraxis2'])
+    }
+    // A fixed axis with one bound takes the other from the data.
+    const half = { coloraxis: { colorscale: 'Viridis', cauto: false, cmin: 0 } }
+    expect(collected(onAxis([heat([[2, 9]])], half), onAxis([heat([[5, 9]])], half))).toEqual(['coloraxis', 'coloraxis'])
   })
 
   it('never merges a histogram2d axis with an automatic range', () => {

@@ -92,6 +92,22 @@ describe('valid colour scales and identity keys (T16, K10)', () => {
     expect(barIdentity({ type: 'heatmap', z: [[1, 2]], zmin: '0', zmax: '9' }, '')).toBe(barIdentity({ type: 'heatmap', z: [[1, 2]], zmin: 0, zmax: 9 }, ''))
   })
 
+  // Reviewer A, measured on both bundles: Plotly fixes a range only when its automatic flag is false, or unset with
+  // both bounds numeric and min < max as given (text compares as text: '2' < '10' is false). An automatic range comes
+  // from the data; a fixed range takes a missing bound from the data.
+  it('takes a range Plotly would not fix as automatic, and fills a missing fixed bound from the data (reviewer A)', () => {
+    const heatId = (extra: Partial<Trace>) => barIdentity({ type: 'heatmap', z: [[1, 2], [3, 4]], ...extra }, '')
+    const fromData = heatId({})
+    expect(heatId({ zmin: 5, zmax: 5 }), 'equal bounds').toBe(fromData)
+    expect(heatId({ zmin: 10, zmax: 0 }), 'reversed bounds').toBe(fromData)
+    expect(heatId({ zmin: '2', zmax: '10' }), "'2' < '10' is false").toBe(fromData)
+    expect(heatId({ zauto: true, zmin: 0, zmax: 9 }), 'automatic on request').toBe(fromData)
+    expect(heatId({ zmin: 2, zmax: '10' }), 'a number against text compares as numbers').toBe(heatId({ zmin: 2, zmax: 10 }))
+    expect(heatId({ zauto: false, zmin: 0 }), 'fixed, max from the data').toBe(heatId({ zauto: false, zmin: 0, zmax: 4 }))
+    expect(heatId({ zauto: false, zmin: 10, zmax: 0 }), 'fixed and reversed').not.toBe(fromData)
+    expect(heatId({ zauto: 'false', zmin: 0, zmax: 9 }), 'a flag that is not a boolean is ignored').toBe(heatId({ zmin: 0, zmax: 9 }))
+  })
+
   it('keeps an invalid-scale heatmap bar apart from an unscaled one when collected (final review I1)', () => {
     const plain: Trace = { type: 'heatmap', z: [[1, 2], [3, 4]] }
     const out = compose(wrap([{ data: [plain] }, { data: [{ ...plain, colorscale: 'viridis' }] }].map(f => plot(f)), { guides: 'collect' }))

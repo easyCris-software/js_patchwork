@@ -58,6 +58,15 @@ describe.each(['plotly2', 'plotly4'])('shared colour axes with %s', bundle => {
     expect(alone[0]![1], 'value 1 on 0-1 and on 0-100 draw differently').not.toBe(alone[1]![1])
     const collected = await fills(compose(wrap([plot(panel('1')), plot(panel('100'))], { guides: 'collect' }), { width: 600, height: 400 }) as any)
     expect(collected).toEqual(alone)
+
+    // Bounds Plotly does not fix ('2' < '10' is false as text) leave each axis automatic (reviewer A).
+    const loose = (top: number): Figure => ({
+      data: [{ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color: [1, top], coloraxis: 'coloraxis', size: 14 } }],
+      layout: { coloraxis: { colorscale: 'Viridis', cmin: '2', cmax: '10' } },
+    })
+    const own = [(await fills(loose(20) as any))[0], (await fills(loose(40) as any))[0]]
+    expect(own[0]![1], 'each top value draws the top colour alone').toBe(own[1]![1])
+    expect(await fills(compose(wrap([plot(loose(20)), plot(loose(40))], { guides: 'collect' }), { width: 600, height: 400 }) as any)).toEqual(own)
   }))
 
   it('keeps the colour of a visible point when its guides are collected (review P1)', () => open(async page => {
