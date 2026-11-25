@@ -148,7 +148,12 @@ export function titleRuns(cells: readonly RunCell[], side: Side, identity: (id: 
       : { first: Math.min(...areas.map(a => a.t)), last: Math.max(...areas.map(a => a.b)) }
     runs.push({ side, kept, members: readingOrder([...members], byId), tracks, order: x ? [s.c0, s.r0] : [s.r0, s.c0] })
   }
-  return runs.sort((p, q) => p.order[0] - q.order[0] || p.order[1] - q.order[1]).map(({ order: _, ...run }) => run)
+  // A spanning panel can fall in two runs, kept by one and blanked by the other, which would leave its plots with no
+  // title (M1 gate, reviewer A). Runs that share a member are dropped, so those panels keep their own titles.
+  const count = new Map<string, number>()
+  for (const run of runs) for (const m of run.members) count.set(m, (count.get(m) ?? 0) + 1)
+  return runs.filter(run => run.members.every(m => count.get(m) === 1))
+    .sort((p, q) => p.order[0] - q.order[0] || p.order[1] - q.order[1]).map(({ order: _, ...run }) => run)
 }
 
 /** Ids by their cell's top, then left track. */

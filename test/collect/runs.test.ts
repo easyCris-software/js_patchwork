@@ -82,6 +82,12 @@ describe('titleRuns', () => {
     expect(titleRuns(grid, 'left', id)).toEqual([{ side: 'left', kept: 'p1', members: ['p1', 'p2'], tracks: { first: 1, last: 1 } }])
   })
 
+  it('a panel in two title runs keeps its title: both runs are dropped (M1 gate)', () => {
+    // P spans columns 1-2: it is the kept bottom of {Q, P} and a hidden member of {R, P, T}
+    const grid = [cell('Q', 1, 1), cell('R', 1, 2), cell('U', 1, 3), cell('P', 2, 1, 2, 2), cell('T', 3, 2)]
+    expect(titleRuns(grid, 'bottom', p => (p === 'U' ? null : 'mpg'))).toEqual([])
+  })
+
   it('a barrier keeps the shortcut off', () => {
     const g = { id: 'g', area: { t: 1, l: 2, b: 1, r: 2 }, kind: 'barrier' as const }
     expect(titleRuns([cell('a', 1, 1), g, cell('c', 1, 3)], 'bottom', () => 'mpg')).toEqual([])

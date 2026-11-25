@@ -1,5 +1,5 @@
 import { layoutKeyFor, parseAxisRef } from '../axes'
-import { stableJson } from '../guides'
+import { listsEntry, showsLegend, stableJson } from '../guides'
 import type { AxisFacts } from '../recipe/types'
 import { CARTESIAN_TRACE_TYPES, discoverAxes } from '../remap'
 import type { Figure, Layout, Trace } from '../types'
@@ -73,6 +73,10 @@ export function eligibleAxis(figure: Figure, axis: string): boolean {
 }
 
 const categorical = (type: unknown) => type === 'category' || type === 'multicategory'
+/** Plotly's axis types. Anything else, including its autotype `'-'`, is read from the data, so it is not known (M1 gate). */
+const AXIS_TYPES: ReadonlySet<unknown> = new Set(['linear', 'log', 'date', 'category', 'multicategory'])
+/** The axis's type when it is known: an explicit real type, else the source's facts. */
+const knownType = (a: Obj, facts: AxisFacts | undefined) => (AXIS_TYPES.has(a.type) ? (a.type as string) : facts?.type)
 const reversed = (autorange: unknown) => typeof autorange === 'string' && autorange.includes('reversed')
 
 /**
@@ -84,32 +88,46 @@ const reversed = (autorange: unknown) => typeof autorange === 'string' && autora
 export function drawingKey(input: AxisInput): string | null {
   if (!eligibleAxis(input.figure, input.axis)) return null
   const a = axisOf(input.figure, input.axis)
-  const own = Object.fromEntries(Object.entries(a).filter(([k]) => !NOT_DRAWING.has(k)))
-  const type = a.type ?? input.facts?.type ?? null
+  const own = Object.fromEntries(Object.entries(a).filter(([k]) => !NOT_DRAWING.has(k) && k !== 'type'))
+  const type = knownType(a, input.facts) ?? null
   const categories = categorical(type) ? (input.facts?.categories ?? null) : null
   return stableJson([own, type, categories, reversed(a.autorange)]) ?? null
 }
 
-/** Whether a trace on this axis can be shown or hidden by a click on its legend entry in a bare Plotly figure. */
-function toggleable(figure: Figure, indices: readonly number[]) {
-  const layout: Layout = figure.layout ?? {}
-  if (layout.showlegend === false) return false
-  const listed = figure.data.filter(t => t.showlegend !== false)
-  if (layout.showlegend !== true && listed.length < 2) return false
-  return indices.some(i => figure.data[i]!.showlegend !== false)
+/**
+ * Whether a trace on this axis has a legend entry a click could show or hide in a bare Plotly figure (M1 gate): it is
+ * listed, and its legend is drawn, either because Plotly shows the panel's own legend (`showsLegend`) or because a
+ * collect scope pools it (`pooled`).
+ */
+function toggleable(input: AxisInput, indices: readonly number[], pooled: boolean) {
+  const { figure } = input
+  if (!indices.some(i => listsEntry(figure.data[i]!))) return false
+  return pooled || showsLegend(figure, i => input.visible(i))
 }
 
-/** Whether a decoration of the figure is placed in data coordinates on `axis` (a domain reference moves no range). */
+/** Lists of decorations, and whether a missing or invalid ref puts one on the first axis (images go to paper). */
+const DECORATIONS: ReadonlyArray<readonly [string, boolean]> = [['shapes', true], ['annotations', true], ['selections', true], ['images', false]]
+
+/**
+ * Whether a decoration of the figure is placed in data coordinates on `axis` (a domain reference moves no range).
+ * Plotly reads a missing or invalid `xref`/`yref` on a shape, annotation or selection as the figure's first axis that
+ * a trace uses (as `remap` does), which on an eligible panel is `axis` itself, the panel's only axis of its letter.
+ */
 function decorated(figure: Figure, axis: string) {
   const layout: Layout = figure.layout ?? {}
-  for (const list of ['shapes', 'annotations', 'images', 'selections']) {
+  const letter = axis[0]!
+  for (const [list, onFirstAxis] of DECORATIONS) {
     const items = layout[list]
     if (!Array.isArray(items)) continue
     for (const item of items) {
       if (!isObj(item)) continue
-      for (const ref of ['xref', 'yref', 'axref', 'ayref']) {
-        const parsed = parseAxisRef(item[ref])
-        if (parsed && !parsed.domain && parsed.axis === axis) return true
+      const raw = item[`${letter}ref`], parsed = parseAxisRef(raw)
+      const valid = raw === 'paper' || (parsed !== null && parsed.axis[0] === letter)
+      if (!valid && onFirstAxis) return true
+      if (parsed && !parsed.domain && parsed.axis === axis) return true
+      for (const arrow of ['axref', 'ayref']) {
+        const ref = parseAxisRef(item[arrow])
+        if (ref && !ref.domain && ref.axis === axis) return true
       }
     }
   }
@@ -130,11 +148,11 @@ const endpoint = (v: unknown, date: boolean) => (typeof v === 'number' && Number
  *   figure (`toggleSafe: false`) declines when a legend click could change one panel's traces alone.
  * - `none` otherwise: unsure, so the axes keep their own labels.
  */
-export function rangeProof(input: AxisInput, options: { toggleSafe: boolean }): RangeProof {
+export function rangeProof(input: AxisInput, options: { toggleSafe: boolean; pooled?: boolean }): RangeProof {
   if (input.link !== undefined) return { kind: 'link', component: input.link }
   const { figure, axis } = input
   const a = axisOf(figure, axis)
-  const type = a.type ?? input.facts?.type
+  const type = knownType(a, input.facts)
   const auto = a.autorange
   const range = a.range
   if (Array.isArray(range) && (auto === undefined || auto === false)) {
@@ -151,7 +169,7 @@ export function rangeProof(input: AxisInput, options: { toggleSafe: boolean }): 
   if (indices.length === 0) return { kind: 'none' }
   if (indices.some(i => !['scatter', 'scattergl'].includes(traceType(figure.data[i]!)))) return { kind: 'none' }
   if (decorated(figure, axis)) return { kind: 'none' }
-  if (!options.toggleSafe && toggleable(figure, indices)) return { kind: 'none' }
+  if (!options.toggleSafe && toggleable(input, indices, options.pooled === true)) return { kind: 'none' }
   const traces = indices.map(i => {
     const { uid: _u, xaxis: _x, yaxis: _y, ...rest } = figure.data[i]!
     return [rest, input.visible(i)]

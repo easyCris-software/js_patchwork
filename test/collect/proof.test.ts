@@ -69,6 +69,28 @@ it('ineligible axes break runs and keep their settings', () => {
   expect(input.figure.layout).toEqual({ xaxis: { showticklabels: false } })
 })
 
+it('a decoration with no ref, or an invalid one, sits on the first axis and blocks the autorange proof (M1 gate)', () => {
+  expect(rangeProof(panel({ shapes: [{ type: 'line', x0: 1, x1: 100, y0: 3, y1: 4 }] }), safe).kind).toBe('none')
+  expect(rangeProof(panel({ annotations: [{ x: 100, y: 3, text: 'far' }] }), safe).kind).toBe('none')
+  expect(rangeProof(panel({ shapes: [{ type: 'line', xref: 'nonsense', x0: 1, x1: 100, y0: 3, y1: 4 }] }), safe).kind).toBe('none')
+  expect(rangeProof(panel({ images: [{ source: 'a.png', x: 0, y: 0 }] }), safe).kind).toBe('auto') // images default to paper
+  expect(rangeProof(panel({ shapes: [{ type: 'rect', xref: 'paper', yref: 'paper', x0: 0, x1: 1, y0: 0, y1: 1 }] }), safe).kind).toBe('auto')
+})
+
+it('only a real axis type is a known type (M1 gate)', () => {
+  for (const type of ['-', '', 'Linear', 'lin']) expect(rangeProof(panel({ xaxis: { type, range: [0, 10] } }), safe).kind).toBe('none')
+  expect(rangeProof({ ...panel({ xaxis: { type: '-', range: [0, 10] } }), facts: { type: 'linear' } }, safe).kind).toBe('fixed')
+  expect(drawingKey(panel({ xaxis: { type: '-' } }))).toBe(drawingKey(panel())) // Plotly's autotype draws like an unset type
+  expect(drawingKey(panel({ xaxis: { type: 'log' } }))).not.toBe(drawingKey(panel()))
+})
+
+it('a bare figure declines any trace whose legend entry a click could toggle (M1 gate)', () => {
+  expect(rangeProof(panel({}, { type: 'scatter', x: [1, 2], y: [3, 4], showlegend: true }), { toggleSafe: false }).kind).toBe('none')
+  expect(rangeProof(panel(), { toggleSafe: false, pooled: true }).kind).toBe('none') // a collect scope lists it
+  expect(rangeProof(panel({}, { type: 'scatter', x: [1, 2], y: [3, 4], showlegend: false }), { toggleSafe: false, pooled: true }).kind).toBe('auto')
+  expect(rangeProof(panel(), { toggleSafe: true, pooled: true }).kind).toBe('auto') // the recipe path re-decides after a click
+})
+
 it('title keys read a string as { text } and compare font and standoff', () => {
   expect(titleKey({ title: 'mpg' })).toBe(titleKey({ title: { text: 'mpg' } }))
   expect(titleKey({ title: { text: 'mpg', font: { size: 16 } } })).not.toBe(titleKey({ title: { text: 'mpg' } }))
