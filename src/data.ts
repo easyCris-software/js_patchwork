@@ -4,14 +4,25 @@ import type { Trace } from './types'
  * Plotly's typed-array spec (`{ dtype, bdata, shape? }`, base64 or an ArrayBuffer), as plotly.py 6 writes numpy
  * data; Plotly 2.35.2 and 4.3.0 decode it as an array (M2 review fixes, reviewer A I1, measured on both bundles).
  */
-const isTypedArraySpec = (v: unknown): v is { dtype: string; bdata: string | ArrayBuffer; shape?: unknown } =>
-  typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as Record<string, unknown>).dtype === 'string' &&
-  (typeof (v as Record<string, unknown>).bdata === 'string' || (v as Record<string, unknown>).bdata instanceof ArrayBuffer)
-/** Bytes per item of each dtype Plotly decodes; another dtype is read one byte per item. */
-const ITEM_BYTES: Record<string, number> = { i1: 1, u1: 1, u1c: 1, i2: 2, u2: 2, i4: 4, u4: 4, f4: 4, f8: 8 }
-const ARRAYS: Record<string, new (buffer: ArrayBuffer) => ArrayLike<number>> = {
+const isTypedArraySpec = (v: unknown): v is { dtype: string; bdata: string | ArrayBuffer; shape?: string | number } => {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false
+  const { dtype, bdata, shape } = v as Record<string, unknown>
+  // Plotly takes a shape only as text or a number (T17): an array shape makes the object no spec at all.
+  return typeof dtype === 'string' && (typeof bdata === 'string' || bdata instanceof ArrayBuffer) &&
+    (shape === undefined || typeof shape === 'string' || typeof shape === 'number')
+}
+/** Each dtype Plotly decodes, with its nine long aliases (`float64` is `f8`, …). */
+const SHORT_ARRAYS: Record<string, new (buffer: ArrayBuffer) => ArrayLike<number>> = {
   i1: Int8Array, u1: Uint8Array, u1c: Uint8ClampedArray, i2: Int16Array, u2: Uint16Array, i4: Int32Array, u4: Uint32Array, f4: Float32Array, f8: Float64Array,
 }
+const ALIASES: Record<string, string> = { uint8c: 'u1c', uint8: 'u1', int8: 'i1', uint16: 'u2', int16: 'i2', uint32: 'u4', int32: 'i4', float32: 'f4', float64: 'f8' }
+const ARRAYS: Record<string, new (buffer: ArrayBuffer) => ArrayLike<number>> = {
+  ...SHORT_ARRAYS, ...Object.fromEntries(Object.entries(ALIASES).map(([long, short]) => [long, SHORT_ARRAYS[short]!])),
+}
+/** Bytes per item of each dtype Plotly decodes; another dtype is read one byte per item. */
+const ITEM_BYTES: Record<string, number> = Object.fromEntries(
+  Object.entries(ARRAYS).map(([dtype, T]) => [dtype, (T as unknown as { BYTES_PER_ELEMENT: number }).BYTES_PER_ELEMENT]),
+)
 
 /**
  * A typed-array spec's values, decoded as Plotly decodes them (little-endian, as typed arrays read on the platforms
@@ -33,10 +44,13 @@ function decode(v: { dtype: string; bdata: string | ArrayBuffer }): ArrayLike<nu
   } else buffer = v.bdata
   return buffer.byteLength % ITEM_BYTES[v.dtype]! === 0 ? new Array(buffer) : undefined
 }
-/** A spec's dimensions: its `shape` ("2,3" or [2, 3]), else one dimension of its decoded length. */
-function specShape(spec: { dtype: string; bdata: string | ArrayBuffer; shape?: unknown }): number[] {
-  const shape = typeof spec.shape === 'string' ? spec.shape.split(',').map(Number) : Array.isArray(spec.shape) ? spec.shape.map(Number) : []
-  if (shape.length > 0 && shape.every(n => Number.isFinite(n))) return shape
+/**
+ * A spec's dimensions in numpy order, as Plotly reads them: `String(shape).split(',')` when it has two or more,
+ * else one dimension of its decoded length (Plotly decodes 1-D data from the whole buffer, whatever its shape).
+ */
+function specShape(spec: { dtype: string; bdata: string | ArrayBuffer; shape?: string | number }): number[] {
+  const shape = spec.shape === undefined ? [] : String(spec.shape).split(',').map(Number)
+  if (shape.length > 1 && shape.every(n => Number.isFinite(n))) return shape
   const data = spec.bdata
   const bytes = typeof data === 'string' ? Math.floor((data.replace(/=+$/, '').length * 3) / 4) : data.byteLength
   return [Math.floor(bytes / (ITEM_BYTES[spec.dtype] ?? 1))]
