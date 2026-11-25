@@ -1,0 +1,181 @@
+import { layoutKeyFor, parseAxisRef } from '../axes'
+import { stableJson } from '../guides'
+import type { AxisFacts } from '../recipe/types'
+import { CARTESIAN_TRACE_TYPES, discoverAxes } from '../remap'
+import type { Figure, Layout, Trace } from '../types'
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** One panel's axis as the proofs see it (axis-collection spec §6.2). */
+export interface AxisInput {
+  panel: string
+  /** The panel's figure after the recipe's overrides. */
+  figure: Figure
+  /** A source axis id, such as `'x'` or `'x2'`. */
+  axis: string
+  /** Facts the source supplies for this axis at its current revision. */
+  facts?: AxisFacts
+  /** A trace's final visibility, by its index in `figure.data`. */
+  visible: (traceIndex: number) => true | 'legendonly' | false
+  /** The id of the active, validated recipe link that holds this axis. */
+  link?: string
+}
+
+/** How a scale is proven: fixed endpoints, an active link, identical autorange inputs, or not at all. */
+export type RangeProof =
+  | { kind: 'fixed'; range: readonly [number | string, number | string] }
+  | { kind: 'link'; component: string }
+  | { kind: 'auto'; key: string }
+  | { kind: 'none' }
+
+const axisOf = (figure: Figure, axis: string): Obj => {
+  const value = (figure.layout ?? {})[layoutKeyFor(figure.layout, axis)]
+  return isObj(value) ? value : {}
+}
+const traceType = (trace: Trace) => (typeof trace.type === 'string' ? trace.type : 'scatter')
+/** A trace's axis on `letter`: Plotly reads a missing or invalid value as the first axis. */
+const traceAxis = (trace: Trace, letter: string) => {
+  const parsed = parseAxisRef(trace[`${letter}axis`])
+  return parsed && !parsed.domain && parsed.axis[0] === letter ? parsed.axis : letter
+}
+/** The indices of the cartesian traces drawn on `axis`. */
+const tracesOn = (figure: Figure, axis: string) =>
+  figure.data.flatMap((t, i) => (CARTESIAN_TRACE_TYPES.includes(traceType(t)) && traceAxis(t, axis[0]!) === axis ? [i] : []))
+
+/** Mirror settings that draw ticks on the far side too, which hiding this side's ticks would change (§6.3). */
+const MIRRORED_TICKS = new Set(['ticks', 'all', 'allticks'])
+/** Keys an axis drawing is compared without: its place, its range, its title, and render-only or link keys. */
+const NOT_DRAWING = new Set(['domain', 'anchor', 'position', 'side', 'overlaying', 'range', 'autorange', 'title', 'uirevision', 'matches', 'scaleanchor'])
+
+/**
+ * Whether `axis` can take part in collection at all (spec §6.1). It cannot when the panel has another axis of that
+ * letter (secondary or overlaying axes); when the source constrains it or targets it with `matches` or
+ * `scaleanchor`; when it is free or explicitly positioned; when it is hidden, already has no tick labels, or is
+ * locked (`fixedrange`); or when hiding its ticks would change mirrored or minor ticks.
+ */
+export function eligibleAxis(figure: Figure, axis: string): boolean {
+  const letter = axis[0] as 'x' | 'y'
+  const ids = discoverAxes(figure)
+  if (ids[letter].length !== 1 || ids[letter][0] !== axis) return false
+  const a = axisOf(figure, axis)
+  if (a.overlaying !== undefined || a.matches !== undefined || a.scaleanchor !== undefined) return false
+  for (const other of [...ids.x, ...ids.y]) {
+    if (other === axis) continue
+    const o = axisOf(figure, other)
+    if (o.matches === axis || o.scaleanchor === axis || o.overlaying === axis) return false
+  }
+  if (a.anchor === 'free' || a.position !== undefined) return false
+  if (a.visible === false || a.showticklabels === false || a.fixedrange === true) return false
+  if (typeof a.mirror === 'string' && MIRRORED_TICKS.has(a.mirror)) return false
+  if (isObj(a.minor) && typeof a.minor.ticks === 'string' && a.minor.ticks !== '') return false
+  return true
+}
+
+const categorical = (type: unknown) => type === 'category' || type === 'multicategory'
+const reversed = (autorange: unknown) => typeof autorange === 'string' && autorange.includes('reversed')
+
+/**
+ * The key of everything about an axis's drawing except its range and title (spec §6.2): tick mode, values, text and
+ * format, prefix and suffix, fonts, steps, range mode, lines and grids, direction, its type and, for a category axis,
+ * the category order its facts give. Two axes with equal keys draw alike once their scale is the same. `null` when the
+ * axis cannot collect.
+ */
+export function drawingKey(input: AxisInput): string | null {
+  if (!eligibleAxis(input.figure, input.axis)) return null
+  const a = axisOf(input.figure, input.axis)
+  const own = Object.fromEntries(Object.entries(a).filter(([k]) => !NOT_DRAWING.has(k)))
+  const type = a.type ?? input.facts?.type ?? null
+  const categories = categorical(type) ? (input.facts?.categories ?? null) : null
+  return stableJson([own, type, categories, reversed(a.autorange)]) ?? null
+}
+
+/** Whether a trace on this axis can be shown or hidden by a click on its legend entry in a bare Plotly figure. */
+function toggleable(figure: Figure, indices: readonly number[]) {
+  const layout: Layout = figure.layout ?? {}
+  if (layout.showlegend === false) return false
+  const listed = figure.data.filter(t => t.showlegend !== false)
+  if (layout.showlegend !== true && listed.length < 2) return false
+  return indices.some(i => figure.data[i]!.showlegend !== false)
+}
+
+/** Whether a decoration of the figure is placed in data coordinates on `axis` (a domain reference moves no range). */
+function decorated(figure: Figure, axis: string) {
+  const layout: Layout = figure.layout ?? {}
+  for (const list of ['shapes', 'annotations', 'images', 'selections']) {
+    const items = layout[list]
+    if (!Array.isArray(items)) continue
+    for (const item of items) {
+      if (!isObj(item)) continue
+      for (const ref of ['xref', 'yref', 'axref', 'ayref']) {
+        const parsed = parseAxisRef(item[ref])
+        if (parsed && !parsed.domain && parsed.axis === axis) return true
+      }
+    }
+  }
+  return false
+}
+
+/** A finite number, or a string (for an explicit date axis). */
+const endpoint = (v: unknown, date: boolean) => (typeof v === 'number' && Number.isFinite(v)) || (date && typeof v === 'string' && v !== '')
+
+/**
+ * How this axis's scale can be proven equal to another's (spec §6.2, three admissible proofs).
+ * - `link`: the axis is in an active, validated recipe link.
+ * - `fixed`: an axis of known type with both endpoints fixed (finite numbers, or strings on an explicit date axis)
+ *   and no automatic range. A category axis also needs its category order from the source's facts.
+ * - `auto`: no fixed range, and every trace on the axis is a simple `scatter` or `scattergl`, with no data-referenced
+ *   decoration on the axis, no range breaks, no category axis and no partial autorange. The key is the traces
+ *   themselves with their final visibility, so equal keys at equal axis lengths autorange alike. A bare `compose()`
+ *   figure (`toggleSafe: false`) declines when a legend click could change one panel's traces alone.
+ * - `none` otherwise: unsure, so the axes keep their own labels.
+ */
+export function rangeProof(input: AxisInput, options: { toggleSafe: boolean }): RangeProof {
+  if (input.link !== undefined) return { kind: 'link', component: input.link }
+  const { figure, axis } = input
+  const a = axisOf(figure, axis)
+  const type = a.type ?? input.facts?.type
+  const auto = a.autorange
+  const range = a.range
+  if (Array.isArray(range) && (auto === undefined || auto === false)) {
+    if (type === undefined || range.length !== 2) return { kind: 'none' }
+    if (categorical(type) && input.facts?.categories === undefined) return { kind: 'none' }
+    const date = a.type === 'date'
+    if (!endpoint(range[0], date) || !endpoint(range[1], date)) return { kind: 'none' }
+    return { kind: 'fixed', range: [range[0] as number | string, range[1] as number | string] }
+  }
+  if (auto !== undefined && auto !== true && auto !== 'reversed') return { kind: 'none' }
+  if (Array.isArray(a.rangebreaks) && a.rangebreaks.length > 0) return { kind: 'none' }
+  if (categorical(type)) return { kind: 'none' }
+  const indices = tracesOn(figure, axis)
+  if (indices.length === 0) return { kind: 'none' }
+  if (indices.some(i => !['scatter', 'scattergl'].includes(traceType(figure.data[i]!)))) return { kind: 'none' }
+  if (decorated(figure, axis)) return { kind: 'none' }
+  if (!options.toggleSafe && toggleable(figure, indices)) return { kind: 'none' }
+  const traces = indices.map(i => {
+    const { uid: _u, xaxis: _x, yaxis: _y, ...rest } = figure.data[i]!
+    return [rest, input.visible(i)]
+  })
+  const key = stableJson([reversed(auto), traces])
+  return key === undefined ? { kind: 'none' } : { kind: 'auto', key }
+}
+
+/** Whether two proofs show the same scale. */
+export function sameScale(a: RangeProof, b: RangeProof): boolean {
+  if (a.kind === 'fixed' && b.kind === 'fixed') return a.range[0] === b.range[0] && a.range[1] === b.range[1]
+  if (a.kind === 'link' && b.kind === 'link') return a.component === b.component
+  if (a.kind === 'auto' && b.kind === 'auto') return a.key === b.key
+  return false
+}
+
+/**
+ * A title's drawing key (spec §6.4): the whole title object, a string read as `{ text }`, so text, font, standoff
+ * and every other setting must match. `null` when there is no title text.
+ */
+export function titleKey(axisObject: unknown): string | null {
+  if (!isObj(axisObject)) return null
+  const raw = axisObject.title
+  const title = typeof raw === 'string' ? { text: raw } : isObj(raw) ? raw : undefined
+  if (title === undefined || typeof title.text !== 'string' || title.text.trim() === '') return null
+  return stableJson(title) ?? null
+}

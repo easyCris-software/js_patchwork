@@ -1,0 +1,80 @@
+// Scale, drawing and title proofs (axis-collection plan, Task 4; spec §6.1, §6.2).
+import { expect, it } from 'vitest'
+import { drawingKey, eligibleAxis, rangeProof, sameScale, titleKey, type AxisInput } from '../../src/collect/proof'
+import type { Figure, Layout, Trace } from '../../src/types'
+
+const panel = (layout: Layout = {}, trace: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }): AxisInput =>
+  ({ panel: 'p', figure: { data: [trace], layout }, axis: 'x', visible: () => true })
+const safe = { toggleSafe: true }
+
+it('fixed ranges prove a scale only when equal, finite, of a known type and not reversed against each other', () => {
+  const fixed = (range: unknown) => rangeProof(panel({ xaxis: { type: 'linear', range } }), safe)
+  expect(sameScale(fixed([0, 10]), fixed([0, 10]))).toBe(true)
+  expect(sameScale(fixed([0, 10]), fixed([10, 0]))).toBe(false)
+  expect(fixed([null, 10]).kind).toBe('none')
+  expect(rangeProof(panel({ xaxis: { type: 'linear', range: [0, 10], autorange: 'min' } }), safe).kind).toBe('none')
+  expect(rangeProof(panel({ xaxis: { range: [0, 10] } }), safe).kind).toBe('none') // unknown type
+  expect(drawingKey(panel({ xaxis: { mirror: 'ticks' } }))).toBeNull()
+  const log = () => rangeProof(panel({ xaxis: { type: 'log', range: [0, 2] } }), safe)
+  expect(sameScale(log(), log())).toBe(true)
+  // a category axis needs its category order from the source's facts
+  expect(rangeProof(panel({ xaxis: { type: 'category', range: [0, 2] } }), safe).kind).toBe('none')
+  expect(rangeProof({ ...panel({ xaxis: { type: 'category', range: [0, 2] } }), facts: { type: 'category', categories: ['a', 'b', 'c'] } }, safe).kind).toBe('fixed')
+})
+
+it('identical simple scatter proves an autorange; a decoration reaching x = 100 does not', () => {
+  expect(sameScale(rangeProof(panel(), safe), rangeProof(panel(), safe))).toBe(true)
+  const shaped = panel({ shapes: [{ type: 'line', xref: 'x', yref: 'y', x0: 1, x1: 100, y0: 3, y1: 4 }] })
+  expect(rangeProof(shaped, safe).kind).toBe('none')
+  expect(rangeProof(panel({ annotations: [{ xref: 'x domain', yref: 'paper', x: 0.5, y: 1, text: 'a' }] }), safe).kind).toBe('auto') // a domain reference moves no range
+  expect(rangeProof(panel({}, { type: 'histogram', x: [1, 2] }), safe).kind).toBe('none')
+  expect(rangeProof(panel({ xaxis: { rangebreaks: [{ bounds: [1, 2] }] } }), safe).kind).toBe('none')
+  expect(rangeProof(panel({}, { type: 'scatter', x: ['a', 'b'], y: [1, 2] }), safe).kind).toBe('auto') // identical data still proves
+  expect(rangeProof(panel({ xaxis: { type: 'category' } }), safe).kind).toBe('none')
+  expect(sameScale(rangeProof(panel(), safe), rangeProof(panel({}, { type: 'scatter', mode: 'markers', x: [1, 3], y: [3, 4] }), safe))).toBe(false)
+})
+
+it('final visibility enters the autorange key; raw compose declines toggleable traces', () => {
+  const hiddenTrace: AxisInput = { ...panel(), visible: () => 'legendonly' }
+  expect(sameScale(rangeProof(panel(), safe), rangeProof(hiddenTrace, safe))).toBe(false)
+  const listed = panel({ showlegend: true }, { type: 'scatter', x: [1, 2], y: [3, 4], name: 'a' })
+  expect(rangeProof(listed, { toggleSafe: false }).kind).toBe('none')
+  expect(rangeProof(listed, safe).kind).toBe('auto')
+  expect(rangeProof(panel(), { toggleSafe: false }).kind).toBe('auto') // one trace: Plotly shows no legend
+})
+
+it('an active link proves the scale but not the drawing', () => {
+  expect(sameScale(rangeProof({ ...panel(), link: 'l1' }, safe), rangeProof({ ...panel({ xaxis: { type: 'linear', range: [0, 5] } }), link: 'l1' }, safe))).toBe(true)
+  expect(sameScale({ kind: 'link', component: 'l1' }, { kind: 'link', component: 'l2' })).toBe(false)
+  expect(drawingKey(panel({ xaxis: { tickformat: '.1f' } }))).not.toBe(drawingKey(panel({ xaxis: { tickformat: '.2f' } })))
+})
+
+it('the drawing key: a red tick font or a reversed axis differs; a title or a domain does not enter it', () => {
+  expect(drawingKey(panel({ xaxis: { tickfont: { color: 'red' } } }))).not.toBe(drawingKey(panel()))
+  expect(drawingKey(panel({ xaxis: { autorange: 'reversed' } }))).not.toBe(drawingKey(panel()))
+  expect(drawingKey(panel({ xaxis: { title: { text: 'a' }, domain: [0, 0.5] } }))).toBe(drawingKey(panel()))
+  expect(drawingKey(panel({ xaxis: { dtick: 1, rangemode: 'tozero' } }))).not.toBe(drawingKey(panel({ xaxis: { dtick: 1 } })))
+})
+
+it('ineligible axes break runs and keep their settings', () => {
+  for (const xaxis of [{ visible: false }, { showticklabels: false }, { fixedrange: true }, { anchor: 'free', position: 0.1 }, { matches: 'x2' }, { minor: { ticks: 'outside' } }])
+    expect(drawingKey(panel({ xaxis }))).toBeNull()
+  const twin: Figure = { data: [{ type: 'scatter', x: [1], y: [1] }, { type: 'scatter', x: [1], y: [1], yaxis: 'y2' }], layout: { yaxis2: { overlaying: 'y' } } }
+  expect(eligibleAxis(twin, 'y')).toBe(false)
+  expect(eligibleAxis(twin, 'x')).toBe(true)
+  expect(eligibleAxis({ data: [{ type: 'scatter', x: [1], y: [1] }], layout: { yaxis: { scaleanchor: 'x' } } }, 'x')).toBe(false) // a source target
+  expect(eligibleAxis({ data: [{ type: 'pie', values: [1] }] }, 'x')).toBe(false) // no axis drawn
+  const input = panel({ xaxis: { showticklabels: false } })
+  drawingKey(input)
+  expect(input.figure.layout).toEqual({ xaxis: { showticklabels: false } })
+})
+
+it('title keys read a string as { text } and compare font and standoff', () => {
+  expect(titleKey({ title: 'mpg' })).toBe(titleKey({ title: { text: 'mpg' } }))
+  expect(titleKey({ title: { text: 'mpg', font: { size: 16 } } })).not.toBe(titleKey({ title: { text: 'mpg' } }))
+  expect(titleKey({ title: { text: 'mpg', standoff: 4 } })).not.toBe(titleKey({ title: { text: 'mpg' } }))
+  expect(titleKey({ title: { text: '' } })).toBeNull()
+  expect(titleKey({ title: { text: '  ' } })).toBeNull()
+  expect(titleKey({})).toBeNull()
+  expect(titleKey(undefined)).toBeNull()
+})

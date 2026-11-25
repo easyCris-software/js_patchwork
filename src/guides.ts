@@ -616,7 +616,7 @@ const IDENTITY_KEYS = new Set(['orientation', 'len', 'lenmode', 'thickness', 'th
  * JSON with every object's keys sorted, so two settings that differ only in key order compare equal; undefined when a
  * value is an object JSON would flatten (a Date, a Map, a class instance), so its bar is unique and never merges (K10).
  */
-function stableJson(value: unknown): string | undefined {
+export function stableJson(value: unknown): string | undefined {
   let flattened = false
   const sorted = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(sorted)
