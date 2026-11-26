@@ -83,6 +83,20 @@ export function marginSources() {
   }
 }
 
+/**
+ * The same long y labels without Plotly's automargin, so only js-patchwork's own margin sizing can make room for them
+ * (auto-margins plan, Task 6); `short` swaps in short labels for the same plot.
+ */
+export function coreMarginSources(short = false) {
+  const labels = short ? ['one', 'two', 'three'] : ['A rather long category label, number one', 'A rather long category label, number two', 'A rather long category label, number three']
+  return {
+    m: {
+      data: [{ type: 'heatmap', y: labels, z: [[1, 2, 3], [3, 1, 2], [2, 3, 1]], colorbar: { title: { text: 'Level' }, len: 0.5 } }],
+      layout: { yaxis: { automargin: false } },
+    },
+  }
+}
+
 /** Two pies sharing the label Control, and a scatter panel with a shape and a trace in one legend group. */
 export function pieSources() {
   const pie = () => ({ data: [{ type: 'pie', labels: ['Control', 'Dose'], values: [1, 2] }] })
