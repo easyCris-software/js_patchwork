@@ -4,6 +4,10 @@
   "description": "Compose Plotly figures into one figure with patchwork-style layouts.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/easyCris-software/js_patchwork.git"
+  },
   "sideEffects": false,
   "engines": {
     "node": ">=20"

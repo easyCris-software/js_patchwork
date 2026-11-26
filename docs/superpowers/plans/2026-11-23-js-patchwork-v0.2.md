@@ -2234,7 +2234,7 @@ git commit -m "test(e2e): headed walkthrough of every editor feature, sharing ch
 - **Writing the `r` expressions:**
   - `pw` is `((p1 / p2) | p3) / p4`.
   - Cells written as code are the exact expressions.
-  - Cells written as descriptions (the collect, fixed-aspect, inset and `free()` rows) must be written into `cases.ts` exactly as the named snapshot test builds them. The tests are `tests/testthat/test-*.R` at 6b1d88c, in the clone at `C:\Users\RajLord_new\Desktop\tauri\_references\patchwork`.
+  - Cells written as descriptions (the collect, fixed-aspect, inset and `free()` rows) must be written into `cases.ts` exactly as the named snapshot test builds them. The tests are `tests/testthat/test-*.R` at 6b1d88c, in the [upstream patchwork test directory](https://github.com/thomasp85/patchwork/tree/6b1d88c/tests/testthat).
 - Produces (in `bench/plots.ts`): `makePlots(mtcars): Plots`, with Plotly figures for:
   - **`p1`:** points with x = mpg and y = disp, titled `Plot 1`.
   - **`p2`:** one box per gear, with x = gear (numeric 3, 4 and 5) and y = disp, titled `Plot 2`.
