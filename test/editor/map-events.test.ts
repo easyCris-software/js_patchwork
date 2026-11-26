@@ -6,7 +6,7 @@ import {
 } from '../../src/index'
 import type { AnnotationOwner, ComposeMeta } from '../../src/types'
 import { fig } from '../helpers'
-import { collectedBarsRecipe, collectedBarsSources, sources } from '../recipe/fixtures'
+import { collectedBarsRecipe, collectedBarsSources, recipeOf, sources, tCol, tRow } from '../recipe/fixtures'
 import { p1 } from '../collect/fixtures'
 
 const context = (recipe: Recipe, s: SourceMap = sources()): MapContext => ({ recipe, figure: composeRecipe(recipe, s), sources: s, facts: () => undefined })
@@ -27,12 +27,28 @@ it('a zoom on a hidden member reaches its whole collected run (axis collection, 
   expect(edit.coalesceKey).toBe('range:p2|x,p3|x')
 })
 
-it('a zoom reaches the links beyond a collected run, once per member', () => {
-  const base = setAxisCollection(createRecipe(['a', 'a', 'a'], { ncol: 1 }), 'g1', 'collect')
-  const r = linkAxes(base, [{ panel: 'p2', axis: 'x', revision: 'a', facts }, { panel: 'p3', axis: 'x', revision: 'a', facts }, { panel: 'p4', axis: 'x', revision: 'a', facts }]).recipe
+it('a zoom reaches a link member outside the collected run, once per member (M3 gate)', () => {
+  // A row of [a collecting column g3 (p4 over p5), p6]: the x run is p4-p5, and the link adds p6 beyond it.
+  const base = recipeOf(tRow(tCol('p4', 'p5'), 'p6'))
+  const column = (base.root.children[0] as { id: string }).id
+  const r = linkAxes(setAxisCollection(base, column, 'collect'), [
+    { panel: 'p4', axis: 'x', revision: 'a', facts }, { panel: 'p5', axis: 'x', revision: 'a', facts }, { panel: 'p6', axis: 'x', revision: 'a', facts }]).recipe
   const ctx = context(r, { a: fig() })
-  const edit = mapEvent(relayout({ 'xaxis.range': [1, 2] }), ctx)
-  expect(rangesOf(edit.apply!(r), ['p2', 'p3', 'p4'])).toEqual({ 'p2|x': [1, 2], 'p3|x': [1, 2], 'p4|x': [1, 2] })
+  const run = meta(ctx).collectedAxes!.find(c => c.kind === 'axes' && c.letter === 'x')!
+  expect(run.members.map(m => m.panel)).toEqual(['p4', 'p5'])
+  const hidden = run.members.find(m => m !== run.kept)!
+  const edit = mapEvent(relayout({ [`${keyFromAxisId(hidden.output)}.range`]: [1, 2] }), ctx)
+  expect(rangesOf(edit.apply!(r), ['p4', 'p5', 'p6'])).toEqual({ 'p4|x': [1, 2], 'p5|x': [1, 2], 'p6|x': [1, 2] })
+})
+
+it('autoscale leaves a reversed or partly automatic source automatic (M3 gate)', () => {
+  const r = linkAxes(createRecipe(['a', 'b'], { ncol: 1 }), [{ panel: 'p2', axis: 'x', revision: 'a', facts }, { panel: 'p3', axis: 'x', revision: 'b', facts }]).recipe
+  for (const autorange of ['reversed', 'min', 'max reversed']) {
+    const s = { a: fig(), b: fig({}, { xaxis: { range: [0, 10], autorange } }) }
+    const zoomed = setAxisRange(setAxisRange(r, 'p2', 'x', [1, 2]), 'p3', 'x', [1, 2])
+    const edit = mapEvent(relayout({ 'xaxis.autorange': true }), context(zoomed, s))
+    expect(rangesOf(edit.apply!(zoomed), ['p2', 'p3']), autorange).toEqual({ 'p2|x': undefined, 'p3|x': undefined })
+  }
 })
 
 it('autoscale decides per member: a fixed source gets auto, an automatic one is cleared', () => {

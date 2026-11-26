@@ -27,6 +27,19 @@ it('fixed ranges prove a scale only when equal, finite, of a known type and not 
   expect(rangeProof({ ...panel({ xaxis: { type: 'category', range: [0, 2] } }), facts: { type: 'category', categories: ['a', 'b', 'c'] } }, safe).kind).toBe('fixed')
 })
 
+it('a zoom saved as date strings keeps identical bare date axes provable (M3 gate)', () => {
+  const dates = { type: 'scatter', mode: 'markers', x: ['2020-01-01', '2020-01-03'], y: [3, 4] }
+  const zoomed = (range: unknown, extra: Partial<AxisInput> = {}) => rangeProof({ ...panel({ xaxis: { range } }, dates), ...extra }, safe)
+  const saved = ['2020-01-01 06:00', '2020-01-02 18:00']
+  expect(zoomed(saved).kind).toBe('fixed')
+  expect(sameScale(zoomed(saved), zoomed(saved))).toBe(true)
+  expect(sameScale(zoomed(saved), zoomed(['2020-01-01 06:00', '2020-01-02 19:00']))).toBe(false)
+  // a date type from the source's facts reads string ends too
+  expect(rangeProof({ ...panel({ xaxis: { range: saved } }, { type: 'histogram', x: [1] }), facts: { type: 'date' } }, safe).kind).toBe('fixed')
+  // a linear axis never takes string ends
+  expect(rangeProof(panel({ xaxis: { type: 'linear', range: ['1', '2'] } }), safe).kind).toBe('none')
+})
+
 it('identical simple scatter proves an autorange; a decoration reaching x = 100 does not', () => {
   expect(sameScale(rangeProof(panel(), safe), rangeProof(panel(), safe))).toBe(true)
   const shaped = panel({ shapes: [{ type: 'line', xref: 'x', yref: 'y', x0: 1, x1: 100, y0: 3, y1: 4 }] })

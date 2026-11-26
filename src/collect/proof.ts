@@ -162,7 +162,9 @@ export function rangeProof(input: AxisInput, options: { toggleSafe: boolean; poo
     const basis = type === undefined ? tracesKey(input, options, auto) : undefined
     if (type === undefined && basis === undefined) return { kind: 'none' }
     if (categorical(type) && input.facts?.categories === undefined) return { kind: 'none' }
-    const date = a.type === 'date'
+    // String ends are dates: on a date axis (explicit, or from the facts), or between identical traces (M3 gate), which
+    // Plotly reads alike, as it saves a date zoom as strings.
+    const date = type === 'date' || basis !== undefined
     if (!endpoint(range[0], date) || !endpoint(range[1], date)) return { kind: 'none' }
     return { kind: 'fixed', range: [range[0] as number | string, range[1] as number | string], ...(basis !== undefined && { basis }) }
   }

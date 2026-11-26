@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender, clickText } from '../serve'
-import { applyOp, command, dragZoom, exportSvg, recipeJson, saveAndReopen, textCentre, typeInto } from './helpers'
+import { applyOp, command, dragZoom, exportSvg, plotBox, recipeJson, saveAndReopen, textCentre, typeInto } from './helpers'
 
 /** Each panel's saved x and y ranges. */
 type Saved = Record<'p2' | 'p3' | 'p4' | 'p5', { x?: unknown[]; y?: unknown[] }>
@@ -35,6 +35,26 @@ export async function editorCollectZoom(page: Page) {
   await dragZoom(page, 'p3', [0.25, 0.35], [0.75, 0.8]) // p3's x labels are hidden; its column keeps p5's
   r = await savedRanges(page)
   expect(r.p3.x).toEqual(r.p5.x); expect(r.p3.y).toEqual(r.p2.y); expect(r.p3.x).toBeDefined()
+  // A double-click autoscale, from a hidden member and then from a keeper, clears each run it reaches in one step:
+  // every source here is automatic (M3 gate, reviewer B).
+  const centre = async (id: string) => { const b = await plotBox(page, id); return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
+  const zoomedP3 = r.p3.x
+  await page.waitForTimeout(1100) // past history's one-second merge of gestures on the same axes
+  let at = await centre('p3')
+  await afterRender(page, () => page.mouse.dblclick(at.x, at.y))
+  r = await savedRanges(page)
+  expect([r.p3.x, r.p5.x, r.p3.y, r.p2.y]).toEqual([undefined, undefined, undefined, undefined])
+  expect(r.p4.x, 'another run keeps its zoom').toBeDefined()
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  r = await savedRanges(page)
+  expect(r.p3.x).toEqual(zoomedP3); expect(r.p5.x).toEqual(zoomedP3)
+  await page.waitForTimeout(1100)
+  at = await centre('p5')
+  await afterRender(page, () => page.mouse.dblclick(at.x, at.y))
+  r = await savedRanges(page)
+  expect([r.p3.x, r.p5.x]).toEqual([undefined, undefined])
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  r = await savedRanges(page)
   const saved = await saveAndReopen(page)
   expect(await recipeJson(page)).toBe(saved)
   const drawn = await page.evaluate(() => {

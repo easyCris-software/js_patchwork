@@ -273,7 +273,10 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     const autoscaleOf = (panel: string, axis: string) => {
       const source = sourceOf(panel)
       const definition = source?.figure.layout?.[layoutKeyFor(source.figure.layout, axis)]
-      return isObj(definition) && Array.isArray(definition.range) && definition.autorange !== true ? 'auto' as const : undefined
+      // Fixed exactly as compose reads it (M3 gate): a range with no autorange, or autorange false. A reversed or partly
+      // automatic source stays automatic, so clearing the override keeps its direction.
+      const fixed = isObj(definition) && Array.isArray(definition.range) && (definition.autorange === undefined || definition.autorange === false)
+      return fixed ? 'auto' as const : undefined
     }
     const members = new Map<string, { panel: string; axis: string; output: string; value: [number | string, number | string] | 'auto' | undefined }>()
     for (const [output, value] of ranges) {
