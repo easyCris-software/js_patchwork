@@ -1,6 +1,6 @@
 {
   "name": "js-patchwork",
-  "version": "0.0.0",
+  "version": "0.3.0",
   "description": "Compose Plotly figures into one figure with patchwork-style layouts.",
   "type": "module",
   "license": "MIT",
@@ -38,6 +38,7 @@
   },
   "scripts": {
     "build": "tsup",
+    "prepack": "npm run build",
     "test": "vitest run",
     "test:render": "tsup && vitest run --config vitest.render.config.ts",
     "e2e": "tsup && vitest run --config vitest.e2e.config.ts",
