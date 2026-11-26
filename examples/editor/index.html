@@ -56,6 +56,14 @@
       scrolling: [() => api.createRecipe(['n', 'o']), scrollingLegendSources],
       // Four copies of one framed plot, for axis collection (axis-collection plan, Task 10).
       collect: [() => api.createRecipe(['f', 'f', 'f', 'g'], { ncol: 2 }), collectSources],
+      // A row of two rows, g2 collecting and g5 not, for the size commands (Task 13).
+      nested: [() => api.parseRecipe({
+        format: 'js-patchwork.recipe', version: 1, nextId: 8,
+        root: { kind: 'composition', id: 'g1', layout: { nrow: 1 }, children: [
+          { kind: 'composition', id: 'g2', layout: { nrow: 1, axes: 'collect' }, children: [{ kind: 'panel', id: 'p3', source: 'f' }, { kind: 'panel', id: 'p4', source: 'f' }] },
+          { kind: 'composition', id: 'g5', layout: { nrow: 1 }, children: [{ kind: 'panel', id: 'p6', source: 'f' }, { kind: 'panel', id: 'p7', source: 'f' }] },
+        ] },
+      }), collectSources],
     }
 
     try {

@@ -25,6 +25,25 @@ export interface CommandContext {
   selection: readonly string[]
   /** The live graph div, for facts and ranges. */
   gd: HTMLElement
+  /** The figure a proposed recipe will draw at the current size, with the host's compose options (Task 13). */
+  project?: (recipe: Recipe) => ComposeResult
+}
+
+/**
+ * Size warnings judged from the layout the proposed recipe will draw (axis collection, Task 13): collection can free a
+ * gap inside one nested group, which the recipe-only estimate cannot see. Replaces the core's `sizes-not-equal`
+ * warnings when the editor can project; otherwise keeps them.
+ */
+function projectedSizes(ctx: CommandContext, next: Recipe, warnings: ComposeWarning[], dimensions: readonly ('width' | 'height')[]): ComposeWarning[] {
+  if (ctx.project === undefined) return warnings
+  const panels = (ctx.project(next).layout.meta as { compose: ComposeMeta }).compose.panels
+  const rect = (id: string) => panels.find(p => p.id === id)?.rect
+  const out = warnings.filter(w => w.code !== 'sizes-not-equal')
+  for (const dim of dimensions) {
+    const sizes = ctx.selection.map(id => { const r = rect(id); return r === undefined ? NaN : dim === 'width' ? r.x1 - r.x0 : r.y1 - r.y0 })
+    if (sizes.some(s => !(Math.abs(s - sizes[0]!) <= 1e-9))) out.push({ code: 'sizes-not-equal', message: `Nesting keeps these panels' ${dim}s apart.`, panels: [...ctx.selection] })
+  }
+  return out
 }
 
 /** A command's outcome, and the recipe to commit as one undo step when it succeeded. */
@@ -104,7 +123,7 @@ export const commands = {
     if (missing) return missing
     try {
       const { recipe, warnings } = equalSizes(ctx.recipe, { panels: [...ctx.selection], dimension })
-      return ok(recipe, warnings)
+      return ok(recipe, projectedSizes(ctx, recipe, warnings, dimension === 'both' ? ['width', 'height'] : [dimension]))
     } catch (e) { return caught(e) }
   },
 
@@ -125,7 +144,7 @@ export const commands = {
     try {
       const styled = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1) })
       const { recipe, warnings } = equalSizes(styled, { panels: [...ctx.selection], dimension: 'both' })
-      return ok(recipe, warnings)
+      return ok(recipe, projectedSizes(ctx, recipe, warnings, ['width', 'height']))
     } catch (e) { return caught(e) }
   },
 

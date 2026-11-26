@@ -149,6 +149,27 @@ export async function editorCollectCommand(page: Page) {
 }
 
 /**
+ * Equal widths and Make uniform judge their sizes-not-equal warning from the layout the proposed recipe will draw
+ * (axis-collection plan, Task 13). The demo is a row of two rows, g2 [p3 p4] collecting and g5 [p6 p7] not: equal
+ * weights make p3 and p6 equal for the recipe alone, but g2's freed gap widens p3.
+ */
+export async function editorCollectSizes(page: Page) {
+  const width = (id: string) => page.evaluate(id => {
+    const gd = document.querySelector('.jsp-plot') as any, panel = __editor.figure.layout.meta.compose.panels.find((p: any) => p.id === id)
+    const xa = gd._fullLayout[panel.axes.x[0] === 'x' ? 'xaxis' : `xaxis${panel.axes.x[0].slice(1)}`]
+    return xa._length as number
+  }, id)
+  const codes = (r: { warnings?: Array<{ code: string }> }) => (r.warnings ?? []).map(w => w.code)
+  const widths = await command(page, ['p3', 'p6'], 'Equal widths')
+  expect(codes(widths)).toContain('sizes-not-equal')
+  expect(Math.abs(await width('p3') - await width('p6'))).toBeGreaterThan(1) // the drawn plots agree with the warning
+  expect(codes(await command(page, ['p3', 'p6'], 'Make uniform'))).toContain('sizes-not-equal')
+  await applyOp(page, 'setAxisCollection', 'g2', undefined)
+  expect(codes(await command(page, ['p3', 'p6'], 'Equal widths'))).not.toContain('sizes-not-equal')
+  expect(Math.abs(await width('p3') - await width('p6'))).toBeLessThan(0.5)
+}
+
+/**
  * The shared title stands for every member: editing it sets all four titles in one undo step, a drag snaps it back,
  * and no blanked member shows a "Click to enter" placeholder, in the page or the export (axis-collection plan,
  * Task 12).

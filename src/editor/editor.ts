@@ -334,7 +334,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     if (renderer.transitioning || view.recipe !== history.current || view.sources !== sources) {
       return { ok: false, code: 'not-ready', reason: 'The editor is still drawing the latest change; try again after the next render.' }
     }
-    const outcome = fn({ recipe: history.current, sources, figure: view.figure, selection, gd: plotDiv })
+    const project = (r: Recipe) => composeRecipeDrawn(r, sources, { ...options.composeOptions, ...size() })
+    const outcome = fn({ recipe: history.current, sources, figure: view.figure, selection, gd: plotDiv, project })
     if (outcome.result.ok && outcome.next) api.apply(() => outcome.next!, cause)
     return outcome.result
   }

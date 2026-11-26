@@ -57,4 +57,5 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-collect-zoom': { run: checks.editorCollectZoom, opts: { recipe: 'collect' } },
   'editor-collect-lifecycle': { run: checks.editorCollectLifecycle, opts: { recipe: 'collect', delay: true } },
   'editor-collect-titles': { run: checks.editorCollectTitles, opts: { recipe: 'collect' } },
+  'editor-collect-sizes': { run: checks.editorCollectSizes, opts: { recipe: 'nested' } },
 }

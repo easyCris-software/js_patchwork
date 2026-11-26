@@ -90,7 +90,7 @@ export async function openPage(path: string, ready: () => unknown, check: (page:
   }
 }
 
-export type DemoRecipe = 'default' | 'collected' | 'pies' | 'ranged' | 'bars' | 'axes' | 'margins' | 'wide' | 'wrapped' | 'scrolling' | 'collect'
+export type DemoRecipe = 'default' | 'collected' | 'pies' | 'ranged' | 'bars' | 'axes' | 'margins' | 'wide' | 'wrapped' | 'scrolling' | 'collect' | 'nested'
 
 /** Opens the editor demo with one Plotly bundle and waits for its first render. */
 export async function withEditor(bundle: string, check: (page: Page) => Promise<void>, opts: { delay?: boolean; recipe?: DemoRecipe } = {}) {
