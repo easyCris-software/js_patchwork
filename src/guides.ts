@@ -615,11 +615,14 @@ const IDENTITY_KEYS = new Set(['orientation', 'len', 'lenmode', 'thickness', 'th
 /**
  * JSON with every object's keys sorted, so two settings that differ only in key order compare equal; undefined when a
  * value is an object JSON would flatten (a Date, a Map, a class instance), so its bar is unique and never merges (K10).
- * `token` may give a short string standing for an array's contents, written in its place (final review).
+ * `token` may give a short string standing for an array's contents, written in its place (final review). A token
+ * starts with a NUL; with a token given, a string of the value that starts with one is written with a second NUL in
+ * front, so no string reads as a token (second maintainer review P2).
  */
 export function stableJson(value: unknown, token?: (values: ArrayLike<unknown>) => string | undefined): string | undefined {
   let flattened = false
   const sorted = (v: unknown): unknown => {
+    if (token !== undefined && typeof v === 'string' && v.startsWith('\u0000')) return `\u0000${v}`
     const array = Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView))
     const stands = array && token !== undefined ? token(v as ArrayLike<unknown>) : undefined
     if (stands !== undefined) return stands

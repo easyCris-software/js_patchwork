@@ -177,7 +177,8 @@ describe('collection in compose', () => {
       expect(metaOf(out).collectedAxes!.filter(r => r.letter === 'x').map(r => r.title), name).toEqual(['native', 'native'])
     }
     expect(edgeRoom(withXY(p1, { tickangle: 0 }, {}), 'bottom', { labels: false, title: true })).toBeDefined()
-    expect(edgeRoom(withXY(p1, { type: 'date', tickformat: '%Y' }, {}), 'bottom', { labels: false, title: true })).toBeDefined()
+    // a formatted date held level (at the automatic angle Plotly may rotate it: second maintainer review P2)
+    expect(edgeRoom(withXY(p1, { type: 'date', tickformat: '%Y', tickangle: 0 }, {}), 'bottom', { labels: false, title: true })).toBeDefined()
     expect(edgeRoom(withXY(p1, {}, { tickangle: -30 }), 'left', { labels: false, title: true })).toBeUndefined()
   })
 
@@ -204,6 +205,33 @@ describe('collection in compose', () => {
       ['a break in the prefix', data([1, 2, 3], { tickprefix: 'a<br>' })],
     ] as const) expect(edgeRoom(figure, 'bottom', { labels: false, title: true }), name).toBeUndefined()
     expect(edgeRoom(data([1, 2, 3]), 'bottom', { labels: false, title: true })).toBeDefined()
+  })
+
+  it('formatted x numbers Plotly may rotate, label aliases and multi-line titles cannot be estimated (second maintainer review P2)', () => {
+    const room = (figure: Figure, side: 'bottom' | 'left') => edgeRoom(figure, side, { labels: false, title: true })
+    // A format makes x numbers wider than the estimate knows, so at the automatic angle Plotly may rotate them.
+    for (const x of [{ tickprefix: 'distance travelled ' }, { ticksuffix: ' km' }, { tickformat: ',.2f' }, { separatethousands: true }, { exponentformat: 'e' }, { type: 'date', tickformat: '%d %B %Y' }])
+      expect(room(withXY(p1, x, {}), 'bottom'), JSON.stringify(x)).toBeUndefined()
+    expect(room(withXY(p1, { tickprefix: 'distance travelled ', tickangle: 0 }, {}), 'bottom'), 'held level, one line').toBeDefined()
+    // An alias can add a line, or widen labels Plotly may then rotate; on y it changes the width the estimate reads.
+    expect(room(withXY(p1, { tickangle: 0, labelalias: { 20: 'twenty<br>mpg' } }, {}), 'bottom')).toBeUndefined()
+    expect(room(withXY(p1, { labelalias: { 20: 'twenty' } }, {}), 'bottom')).toBeUndefined()
+    expect(room(withXY(p1, { tickangle: 0, labelalias: { 20: 'twenty' } }, {}), 'bottom')).toBeDefined()
+    expect(room(withXY(p1, {}, { labelalias: { 200: 'two hundred' } }), 'left')).toBeUndefined()
+    // A title of several lines: its own room is unknown, and a shared one stays native.
+    const multi = withXY(p1, { title: { text: 'miles<br>per<br>gallon' } }, {})
+    expect(edgeRoom(multi, 'bottom', { labels: false, title: false })).toBeUndefined()
+    const out = compose(wrap([multi, multi], { ncol: 2, axisTitles: 'collect' }), { ...size, margin: { b: 160 } })
+    expect(metaOf(out).annotations.filter(o => o.kind === 'axis-title')).toEqual([])
+    expect(metaOf(out).panels.map(p => ((out.layout[keyFromAxisId(p.axisMap.x!)] as Layout).title as Layout).text), 'each plot keeps its own').toEqual(['miles<br>per<br>gallon', 'miles<br>per<br>gallon'])
+  })
+
+  it('an explicit label standoff counts toward the room; a negative one never shrinks it (second maintainer review P2)', () => {
+    const room = (figure: Figure, side: 'bottom' | 'left') => edgeRoom(figure, side, { labels: false, title: true })!
+    expect(room(withXY(p1, { ticklabelstandoff: 12 }, {}), 'bottom')).toBe(room(p1, 'bottom') + 12)
+    expect(room(withXY(p1, {}, { ticklabelstandoff: 12 }), 'left')).toBe(room(p1, 'left') + 12)
+    expect(room(withXY(p1, { ticklabelstandoff: -12 }, {}), 'bottom')).toBe(room(p1, 'bottom'))
+    expect(edgeRoom(withXY(p1, { ticklabelstandoff: 12 }, {}), 'bottom', { labels: true, title: true }), 'hidden labels take no standoff').toBe(0)
   })
 
   it('members drawn on different edges keep native titles; ticks of a source-hidden member count (review gate A4)', () => {
@@ -292,6 +320,30 @@ describe('scale safety in compose (review P1)', () => {
   })
 })
 
+describe('legend clicks and automatic ranges (second maintainer review)', () => {
+  // Two listed traces: Plotly draws the plot's legend, and a click on `far` can hide it in one plot alone.
+  const toggly: Figure = {
+    data: [{ type: 'scatter', mode: 'markers', name: 'near', x: [1, 2], y: [1, 2] }, { type: 'scatter', mode: 'markers', name: 'far', x: [1, 50], y: [1, 50] }],
+    layout: { xaxis: { title: { text: 'x' } }, yaxis: { title: { text: 'y' } } },
+  }
+  const runsOf = (out: ComposeResult) => (metaOf(out).collectedAxes ?? []).filter(r => r.kind === 'axes').length
+
+  it('composeRecipe declines automatic ranges a legend click could change, as compose() does', () => {
+    const r = setAxisCollection(createRecipe(['a', 'a'], { ncol: 1 }), 'g1', 'collect')
+    expect(runsOf(composeRecipe(r, { a: toggly }, size))).toBe(0)
+    expect(runsOf(compose(wrap([toggly, toggly], { ncol: 1, axes: 'collect' }), size))).toBe(0)
+  })
+
+  it('fixed ranges and explicit links still collect beside a clickable legend', () => {
+    const fixed = withXY(toggly, { type: 'linear', range: [0, 60] }, { type: 'linear', range: [0, 60] })
+    const r = setAxisCollection(createRecipe(['a', 'a'], { ncol: 1 }), 'g1', 'collect')
+    expect(runsOf(composeRecipe(r, { a: fixed }, size))).toBeGreaterThan(0)
+    const linked = linkAxes(createRecipe(['a', 'a'], { ncol: 1 }), [
+      { panel: 'p2', axis: 'x', revision: 'a', facts: { type: 'linear' } }, { panel: 'p3', axis: 'x', revision: 'a', facts: { type: 'linear' } }])
+    expect(runsOf(composeRecipe(setAxisCollection(linked.recipe, 'g1', 'collect'), { a: toggly }, size))).toBeGreaterThan(0)
+  })
+})
+
 describe('data compared by content in compose (final review)', () => {
   const panel = (x: ArrayLike<number | string>, y: ArrayLike<number>): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x, y }], layout: {} })
   const xs = Array.from({ length: 200 }, (_, i) => i), ys = Array.from({ length: 200 }, (_, i) => Math.sin(i))
@@ -314,6 +366,19 @@ describe('data compared by content in compose (final review)', () => {
     expect(xRuns(compose(wrap([cats(NaN), cats(null)], { ncol: 1, axes: 'collect' }), size))).toBe(0)
     expect(xRuns(compose(wrap([cats(Infinity), cats(null)], { ncol: 1, axes: 'collect' }), size))).toBe(0)
     expect(xRuns(compose(wrap([cats(NaN), cats(NaN)], { ncol: 1, axes: 'collect' }), size))).toBe(1)
+  })
+
+  it('a NaN is never the text the comparison once wrote for it (second maintainer review P2)', () => {
+    const cats = (last: unknown): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x: ['a', 'b', 'c', last] as never, y: [1, 2, 3, 4] }], layout: {} })
+    expect(xRuns(compose(wrap([cats(NaN), cats('\u0000NaN')], { ncol: 1, axes: 'collect' }), size))).toBe(0)
+    expect(xRuns(compose(wrap([cats(Infinity), cats('\u0000Infinity')], { ncol: 1, axes: 'collect' }), size))).toBe(0)
+  })
+
+  it('no string in a trace reads as the token standing for an array (second maintainer review P2)', () => {
+    // Plotly ignores a string x and draws the second plot at x = 0, 1; the first draws at x = 1, 2.
+    const first: Figure = { data: [{ type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }], layout: {} }
+    const second: Figure = { data: [{ type: 'scatter', mode: 'markers', x: '\u0000data:0' as never, y: [3, 4] }], layout: {} }
+    expect(xRuns(compose(wrap([first, second], { ncol: 1, axes: 'collect' }), size))).toBe(0)
   })
 
   it('the sample hash only picks what to compare: a difference between samples still counts; -0 and 0 match (maintainer review)', () => {

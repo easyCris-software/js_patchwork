@@ -5,7 +5,7 @@ import type { Figure, Layout, Trace } from '../../src/types'
 
 const panel = (layout: Layout = {}, trace: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }): AxisInput =>
   ({ panel: 'p', figure: { data: [trace], layout }, axis: 'x', visible: () => true })
-const safe = { toggleSafe: true }
+const safe = {}
 
 it('fixed ranges prove a scale only when equal, finite, of a known type and not reversed against each other', () => {
   const fixed = (range: unknown) => rangeProof(panel({ xaxis: { type: 'linear', range } }), safe)
@@ -57,6 +57,12 @@ it('an incoming constraint is read as Plotly reads its reference: x1 is x (revie
   expect(eligibleAxis({ data: [scatter], layout: { yaxis: { matches: 'y1' } } }, 'y')).toBe(false)
 })
 
+it('a constraint written with a domain suffix still names its axis, as Plotly honours it (second maintainer review P1)', () => {
+  const scatter: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }
+  for (const key of ['matches', 'scaleanchor']) for (const ref of ['x domain', 'x1 domain'])
+    expect(eligibleAxis({ data: [scatter], layout: { yaxis: { [key]: ref } } }, 'x'), `${key} ${ref}`).toBe(false)
+})
+
 it('date range ends prove a scale only when they are dates the package can read (review P1)', () => {
   const dated = (range: unknown[]) => rangeProof(panel({ xaxis: { type: 'date', range } }), safe)
   expect(dated(['not a date', 'also not']).kind).toBe('none')
@@ -70,11 +76,26 @@ it('date range ends prove a scale only when they are dates the package can read 
   expect(rangeProof(panel({ xaxis: { type: 'date', range: ['2000-01-01', '2000-02-01'], calendar: 'ethiopian' } }), safe).kind).toBe('none')
   expect(rangeProof(panel({ calendar: 'coptic', xaxis: { type: 'date', range: ['2000-01-01', '2000-02-01'] } }), safe).kind).toBe('none')
   expect(rangeProof(panel({ xaxis: { type: 'date', range: ['2000-01-01', '2000-02-01'], calendar: 'gregorian' } }), safe).kind).toBe('fixed')
+  // Plotly refuses milliseconds on a world calendar and draws its default date range on every such axis alike
   expect(rangeProof(panel({ xaxis: { type: 'date', range: [946684800000, 949363200000], calendar: 'ethiopian' } }), safe).kind).toBe('fixed')
   // between identical traces on an axis of unknown type, the same rule holds
   const zoomed = (range: unknown[]) => rangeProof(panel({ xaxis: { range } }), safe)
   expect(zoomed(['bad', 'worse']).kind).toBe('none')
   expect(zoomed(['2000-01-01', '2000-02-01']).kind).toBe('fixed')
+})
+
+it('numeric date ends prove a scale only inside the dates Plotly can draw (second maintainer review P1)', () => {
+  // Plotly reads a number on a date axis only from a day after -9999-01-01 to a day before 9999-12-31 23:59:59.9999
+  // (its ms2DateTimeLocal, on both bundles); outside that it ignores the range.
+  const MIN = Date.UTC(-9999, 0, 1), MAX = Date.UTC(9999, 11, 31, 23, 59) + 59999.9, DAY = 864e5
+  const dated = (range: unknown[]) => rangeProof(panel({ xaxis: { type: 'date', range } }), safe)
+  expect(dated([1e19, 1e20]).kind).toBe('none')
+  expect(dated([-1e19, 0]).kind).toBe('none')
+  expect(dated([MIN + DAY, MAX - DAY]).kind).toBe('fixed')
+  expect(dated([MIN + DAY - 1, 0]).kind).toBe('none')
+  expect(dated([0, MAX - DAY + 1]).kind).toBe('none')
+  // the same numbers on a linear axis are an ordinary range
+  expect(rangeProof(panel({ xaxis: { type: 'linear', range: [1e19, 1e20] } }), safe).kind).toBe('fixed')
 })
 
 it('a zoom saved as date strings keeps identical bare date axes provable (M3 gate)', () => {
@@ -102,13 +123,13 @@ it('identical simple scatter proves an autorange; a decoration reaching x = 100 
   expect(sameScale(rangeProof(panel(), safe), rangeProof(panel({}, { type: 'scatter', mode: 'markers', x: [1, 3], y: [3, 4] }), safe))).toBe(false)
 })
 
-it('final visibility enters the autorange key; raw compose declines toggleable traces', () => {
+it('final visibility enters the autorange key; toggleable traces are declined', () => {
   const hiddenTrace: AxisInput = { ...panel(), visible: () => 'legendonly' }
   expect(sameScale(rangeProof(panel(), safe), rangeProof(hiddenTrace, safe))).toBe(false)
   const listed = panel({ showlegend: true }, { type: 'scatter', x: [1, 2], y: [3, 4], name: 'a' })
-  expect(rangeProof(listed, { toggleSafe: false }).kind).toBe('none')
-  expect(rangeProof(listed, safe).kind).toBe('auto')
-  expect(rangeProof(panel(), { toggleSafe: false }).kind).toBe('auto') // one trace: Plotly shows no legend
+  // declined on every path, the recipe's too (second maintainer review: it once trusted the editor to re-decide)
+  expect(rangeProof(listed).kind).toBe('none')
+  expect(rangeProof(panel()).kind).toBe('auto') // one trace: Plotly shows no legend
 })
 
 it('an active link proves the scale but not the drawing', () => {
@@ -161,11 +182,10 @@ it('only a real axis type is a known type (M1 gate)', () => {
   expect(drawingKey(panel({ xaxis: { type: 'log' } }))).not.toBe(drawingKey(panel()))
 })
 
-it('a bare figure declines any trace whose legend entry a click could toggle (M1 gate)', () => {
-  expect(rangeProof(panel({}, { type: 'scatter', x: [1, 2], y: [3, 4], showlegend: true }), { toggleSafe: false }).kind).toBe('none')
-  expect(rangeProof(panel(), { toggleSafe: false, pooled: true }).kind).toBe('none') // a collect scope lists it
-  expect(rangeProof(panel({}, { type: 'scatter', x: [1, 2], y: [3, 4], showlegend: false }), { toggleSafe: false, pooled: true }).kind).toBe('auto')
-  expect(rangeProof(panel(), { toggleSafe: true, pooled: true }).kind).toBe('auto') // the recipe path re-decides after a click
+it('any trace whose legend entry a click could toggle is declined (M1 gate, second maintainer review)', () => {
+  expect(rangeProof(panel({}, { type: 'scatter', x: [1, 2], y: [3, 4], showlegend: true })).kind).toBe('none')
+  expect(rangeProof(panel(), { pooled: true }).kind).toBe('none') // a collect scope lists it
+  expect(rangeProof(panel({}, { type: 'scatter', x: [1, 2], y: [3, 4], showlegend: false }), { pooled: true }).kind).toBe('auto')
 })
 
 it('title keys read a string as { text } and compare font and standoff', () => {

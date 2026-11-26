@@ -23,7 +23,7 @@ import { effectiveCollection } from './collect/options'
 import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
 import { collectablePanel, type AxisInput } from './collect/proof'
 import type { RunCell } from './collect/runs'
-import { collectedGaps, edgeRoom, titleSize, type RoomCell } from './collect/room'
+import { collectedGaps, edgeRoom, severalLines, titleSize, type RoomCell } from './collect/room'
 
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
@@ -504,7 +504,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       })
       const barrier = (c: { id: string; area: Area }) => cells.some(o => o.id !== c.id && overlaps(o.area, c.area))
       const plan = planGroup(cells.map(c => (barrier(c) ? { ...c, kind: 'barrier' as const } : c)), inputs, settings,
-        { toggleSafe: internal.visibility !== undefined, pooled: () => mode === 'collect' })
+        { pooled: () => mode === 'collect' })
       collection = { plan, placedOf: new Map() }
       groupPlans.push({ group: groupKeys.get(node) ?? node.id ?? 'root', ...collection })
       const hidden = new Set<string>()
@@ -962,7 +962,8 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   const sharedTitle = (run: PlannedTitleRun, e: { kept: { output: string }; members: { output: string }[] }): Layout | undefined => {
     const title = axisAt(e.kept.output).title
     const own = isObj(title) ? title : typeof title === 'string' ? { text: title } : undefined
-    if (own === undefined || typeof own.text !== 'string') return undefined
+    // A title of several lines needs a clearance the placement below does not work out (second maintainer review P2).
+    if (own === undefined || typeof own.text !== 'string' || severalLines(own.text)) return undefined
     // Where the axes are drawn (review P2): each member's span along the run and its edge on the run's side, from its
     // remapped axis domains, so an inset domain moves the title with the plot.
     const kept = drawnAxis(e.kept.output, run.side)

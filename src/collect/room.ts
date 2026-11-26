@@ -55,13 +55,17 @@ function dataStrings(figure: Figure, key: 'x' | 'y'): string[] {
 const formatted = (axis: Obj) => axis.tickformat !== undefined || axis.tickprefix !== undefined || axis.ticksuffix !== undefined
   || axis.separatethousands === true || (axis.exponentformat !== undefined && axis.exponentformat !== 'B')
   || (axis.showexponent !== undefined && axis.showexponent !== 'all')
+/** An axis whose labels Plotly replaces with aliases (`labelalias`), whose text the estimate does not read. */
+const aliases = (axis: Obj): unknown[] => (isObj(axis.labelalias) ? Object.values(axis.labelalias) : [])
 
 /**
  * The widest y tick label, in px: `ticktext` when given, category strings, else four characters at 0.6 em for plain
- * numbers. Undefined for dates, multicategory axes and formatted numbers, whose width the estimate cannot know.
+ * numbers. Undefined for dates, multicategory axes, formatted numbers and aliased labels, whose width the estimate
+ * cannot know.
  */
 function yLabelWidth(figure: Figure, axis: Obj, base: number): number | undefined {
   const size = fontSize(axis.tickfont, base)
+  if (aliases(axis).length > 0) return undefined
   if (Array.isArray(axis.ticktext)) return widest(axis.ticktext.map(t => String(t)), size)
   if (axis.type === 'date' || axis.type === 'multicategory') return undefined
   const strings = dataStrings(figure, 'y')
@@ -79,17 +83,19 @@ const angleOf = (axis: Obj) => {
 const rotated = (axis: Obj) => { const a = angleOf(axis); return typeof a === 'number' && a % 180 !== 0 }
 const autoAngle = (axis: Obj) => { const a = angleOf(axis); return a === undefined || a === 'auto' }
 const BREAK = /<br\s*\/?>|\n/i
+/** Whether Plotly draws this text on more than one line. */
+export const severalLines = (text: string) => BREAK.test(text)
 
 /**
  * The height of x tick labels, in px, when it can be estimated: one line of 1.5 em. Undefined for labels that can draw
- * taller (review P2, review gate A3): several lines (a break in `ticktext`, the format, a prefix or suffix, or the
- * data), multicategory data, strings Plotly may rotate to fit (`ticktext`, a category axis or string data at the
- * automatic angle), and date labels, explicit or inferred from the data, without a non-empty `tickformat`, which Plotly
- * can draw on two lines.
+ * taller (review P2, review gate A3): several lines (a break in `ticktext`, the format, a prefix or suffix, an alias or
+ * the data), multicategory data, labels Plotly may rotate to fit (`ticktext`, a category axis, string data, formatted
+ * numbers or aliases at the automatic angle: second maintainer review P2), and date labels, explicit or inferred from
+ * the data, without a non-empty `tickformat`, which Plotly can draw on two lines.
  */
 function xLabelHeight(figure: Figure, axis: Obj, base: number): number | undefined {
   const summaries = dataSummaries(figure, 'x')
-  const lines = [...(Array.isArray(axis.ticktext) ? axis.ticktext : []), axis.tickformat, axis.tickprefix, axis.ticksuffix, ...dataStrings(figure, 'x')]
+  const lines = [...(Array.isArray(axis.ticktext) ? axis.ticktext : []), axis.tickformat, axis.tickprefix, axis.ticksuffix, ...aliases(axis), ...dataStrings(figure, 'x')]
   if (lines.some(t => typeof t === 'string' && BREAK.test(t))) return undefined
   if (axis.type === 'multicategory' || summaries.some(s => s.nested)) return undefined
   const inferred = axis.type === undefined || axis.type === '-'
@@ -97,6 +103,7 @@ function xLabelHeight(figure: Figure, axis: Obj, base: number): number | undefin
   if (date && (typeof axis.tickformat !== 'string' || axis.tickformat === '')) return undefined
   if (autoAngle(axis)) {
     if (Array.isArray(axis.ticktext) || axis.type === 'category' || axis.type === 'multicategory') return undefined
+    if (formatted(axis) || aliases(axis).length > 0) return undefined
     if (dataStrings(figure, 'x').length > 0) return undefined
   }
   return 1.5 * fontSize(axis.tickfont, base)
@@ -105,11 +112,12 @@ function xLabelHeight(figure: Figure, axis: Obj, base: number): number | undefin
 /**
  * The room, in px, a panel's axis decorations on `side` take outside its plotting area (axis-collection spec §6.5):
  * outside tick marks (their `ticklen`, 5 by default), tick labels (a line of 1.5 em for x; for y the widest label,
- * from `ticktext`, category strings or four characters at 0.6 em), the title (1.4 em at the title font plus 4 px) and
- * 6 px of padding; 0 when nothing is drawn there. `hidden.labels` drops the labels and their tick marks, as a collected
- * axis does; `hidden.title` drops the title. Undefined when the labels cannot be estimated (rotated labels, x labels
- * that can draw taller than a line (`xLabelHeight`), or a date or multicategory
- * y axis without `ticktext`), so the gap keeps its size. Fonts not set on the axis follow the figure font `base`
+ * from `ticktext`, category strings or four characters at 0.6 em) and their explicit `ticklabelstandoff` when positive,
+ * the title (1.4 em at the title font plus 4 px) and 6 px of padding; 0 when nothing is drawn there. `hidden.labels`
+ * drops the labels and their tick marks, as a collected axis does; `hidden.title` drops the title. Undefined when the
+ * labels cannot be estimated (rotated labels, x labels that can draw taller than a line (`xLabelHeight`), or y labels
+ * whose width is unknown (`yLabelWidth`)) or a shown title has several lines (second maintainer review P2), so the gap
+ * keeps its size. Fonts not set on the axis follow the figure font `base`
  * (12 px by default), as Plotly draws them: tick labels at `base`, titles at `titleSize(base)`.
  */
 export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; title: boolean }, base = 12): number | undefined {
@@ -123,10 +131,12 @@ export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; 
       if (rotated(axis)) return undefined
       const width = side === 'bottom' || side === 'top' ? xLabelHeight(figure, axis, base) : yLabelWidth(figure, axis, base)
       if (width === undefined) return undefined
-      labels = width
+      labels = width + Math.max(0, finite(axis.ticklabelstandoff, 0))
     }
     const title = titleOf(axis.title)
-    const named = !hidden.title && hasText(title) ? 1.4 * fontSize(title.font, titleSize(base)) + 4 : 0
+    const shown = !hidden.title && hasText(title)
+    if (shown && severalLines(title.text as string)) return undefined
+    const named = shown ? 1.4 * fontSize(title.font, titleSize(base)) + 4 : 0
     if (ticks + labels + named > 0) room = Math.max(room, ticks + labels + named + 6)
   }
   return room

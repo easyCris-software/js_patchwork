@@ -76,8 +76,9 @@ export function withDataCache<T>(fn: () => T): T {
 }
 
 /**
- * A flat data value as Plotly tells it apart: -0 as 0, and NaN and the infinities as values of their own, not the
- * null JSON writes, since Plotly can draw NaN as a category named "NaN" (review gate A5).
+ * A flat data value as the sample hash reads it: -0 as 0, and NaN and the infinities as text of their own, not the
+ * null JSON writes. Text can collide with a string that looks the same, which costs the hash time, never truth: values
+ * are compared as they are (second maintainer review P2).
  */
 const asJson = (v: unknown) => (typeof v === 'number' ? (Number.isFinite(v) ? v + 0 : `\u0000${v}`) : v)
 /** The summary of an array of numbers alone. */
@@ -141,8 +142,8 @@ function sampleHash(values: ArrayLike<unknown>): string {
  * value get the same number, so traces compare by a short key instead of a serialisation of all their data on every
  * compose. An array object is resolved once: it is compared, exactly, only with the arrays of its length and sample
  * hash, so long series that share a history and differ at their last sample are not compared in full (maintainer
- * review). Two values are equal when they are the same value, or -0 and 0, or both NaN; an object is equal only to itself, so equal numbers never come from different contents. Undefined outside
- * a composition.
+ * review). Two values are equal when they are the same value, or -0 and 0, or both NaN; an object is equal only to
+ * itself, so equal numbers never come from different contents. Undefined outside a composition.
  */
 export function dataId(values: ArrayLike<unknown>): number | undefined {
   const table = interned
@@ -150,10 +151,12 @@ export function dataId(values: ArrayLike<unknown>): number | undefined {
   return cachedFor('dataId', values as unknown as object, () => {
     const hash = sampleHash(values)
     const bucket = table.buckets.get(hash) ?? []
+    // The values themselves, never a text written for them (second maintainer review P2): the same value (-0 is 0, and
+    // an object only itself), or two NaNs, which Plotly draws alike.
     const equal = (other: ArrayLike<unknown>) => {
       for (let i = 0; i < values.length; i++) {
         const v = values[i], w = other[i]
-        if (v !== w && ((v !== null && typeof v === 'object') || (w !== null && typeof w === 'object') || asJson(v) !== asJson(w))) return false
+        if (v !== w && !(v !== v && w !== w)) return false
       }
       return true
     }

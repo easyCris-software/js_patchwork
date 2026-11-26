@@ -70,11 +70,12 @@ const BINNED_ACROSS: ReadonlySet<string> = new Set(['histogram', 'histogram2d', 
 /** An offset or alignment group Plotly lays out across matched axes: any non-empty name. */
 const grouped = (v: unknown) => (typeof v === 'string' || typeof v === 'number') && String(v) !== ''
 
-/** The axis a constraint names, read as Plotly reads it (`x1` is `x`); undefined for anything else. */
-const constraintOf = (ref: unknown) => {
-  const parsed = parseAxisRef(ref)
-  return parsed !== null && !parsed.domain ? parsed.axis : undefined
-}
+/**
+ * The axis a constraint names, read as Plotly reads it: `x1` is `x`, and `x domain` is `x` too, since Plotly accepts
+ * and honours the domain spelling in `matches` and `scaleanchor` (second maintainer review P1). Undefined for anything
+ * else.
+ */
+const constraintOf = (ref: unknown) => parseAxisRef(ref)?.axis
 
 /**
  * Whether `axis` can take part in collection at all (spec §6.1). It cannot when its panel cannot (`collectablePanel`:
@@ -126,9 +127,10 @@ export function drawingKey(input: AxisInput): string | null {
 }
 
 /**
- * Whether a trace on this axis has a legend entry a click could show or hide in a bare Plotly figure (M1 gate): it is
- * listed, and its legend is drawn, either because Plotly shows the panel's own legend (`showsLegend`) or because a
- * collect scope pools it (`pooled`).
+ * Whether a trace on this axis has a legend entry a click could show or hide (M1 gate): it is listed, and its legend
+ * is drawn, either because Plotly shows the panel's own legend (`showsLegend`) or because a collect scope pools it
+ * (`pooled`). Whatever draws the figure, the editor or a bare Plotly host, such a click changes this plot's traces
+ * alone (second maintainer review).
  */
 function toggleable(input: AxisInput, indices: readonly number[], pooled: boolean) {
   const { figure } = input
@@ -176,12 +178,21 @@ function readableDate(s: string): boolean {
   return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d && t.getUTCHours() === h && t.getUTCMinutes() === mi && t.getUTCSeconds() === se
 }
 /**
- * A finite number, or, on a date axis, a date string the package can read; anything else proves nothing. Plotly reads
- * string ends in the axis's calendar (or the figure's), so a string proves a scale only in the Gregorian one (review
- * gate).
+ * The milliseconds Plotly reads as a date on both bundles (its `ms2DateTimeLocal`): from a day after its first date,
+ * -9999-01-01, to a day before its last, 9999-12-31 23:59:59.9999. It ignores a range with a number outside them.
  */
-const endpoint = (v: unknown, date: boolean, gregorian: boolean) =>
-  (typeof v === 'number' && Number.isFinite(v)) || (date && gregorian && typeof v === 'string' && readableDate(v))
+const DAY = 864e5
+const FIRST_MS = Date.UTC(-9999, 0, 1) + DAY, LAST_MS = Date.UTC(9999, 11, 31, 23, 59) + 59999.9 - DAY
+/**
+ * A finite number, or, on a date axis, a date string the package can read; anything else proves nothing. On a date
+ * axis a number must be a date Plotly draws (second maintainer review P1). Plotly reads string ends in the axis's
+ * calendar (or the figure's), so a string proves a scale only in the Gregorian one (review gate); it refuses
+ * milliseconds on any other and draws its default date range on every such axis alike (measured on both bundles).
+ */
+const endpoint = (v: unknown, date: boolean, gregorian: boolean) => {
+  if (typeof v === 'number') return Number.isFinite(v) && (!date || (v >= FIRST_MS && v <= LAST_MS))
+  return date && gregorian && typeof v === 'string' && readableDate(v)
+}
 const isGregorian = (calendar: unknown) => calendar === undefined || calendar === 'gregorian'
 
 /**
@@ -191,11 +202,12 @@ const isGregorian = (calendar: unknown) => calendar === undefined || calendar ==
  *   and no automatic range. A category axis also needs its category order from the source's facts.
  * - `auto`: no fixed range, and every trace on the axis is a simple `scatter` or `scattergl`, with no data-referenced
  *   decoration on the axis, no range breaks, no category axis and no partial autorange. The key is the traces
- *   themselves with their final visibility, so equal keys at equal axis lengths autorange alike. A bare `compose()`
- *   figure (`toggleSafe: false`) declines when a legend click could change one panel's traces alone.
+ *   themselves with their final visibility, so equal keys at equal axis lengths autorange alike. It is declined when
+ *   a legend click could change one panel's traces alone, in `compose()`, `composeRecipe()` and the editor alike, so
+ *   the figure a recipe rebuilds anywhere collects what the editor drew (second maintainer review).
  * - `none` otherwise: unsure, so the axes keep their own labels.
  */
-export function rangeProof(input: AxisInput, options: { toggleSafe: boolean; pooled?: boolean }): RangeProof {
+export function rangeProof(input: AxisInput, options: { pooled?: boolean } = {}): RangeProof {
   if (input.link !== undefined) return { kind: 'link', component: input.link }
   const { figure, axis } = input
   const a = axisOf(figure, axis)
@@ -225,9 +237,9 @@ export function rangeProof(input: AxisInput, options: { toggleSafe: boolean; poo
 /**
  * The traces on an axis with their final visibility, as one key, when two equal keys must draw alike (spec §6.2):
  * every trace is a simple `scatter` or `scattergl`, no data-referenced decoration sits on the axis, it has no range
- * breaks, and a bare figure (`toggleSafe: false`) has no trace a legend click could toggle. Undefined otherwise.
+ * breaks, and no trace a legend click could toggle. Undefined otherwise.
  */
-function tracesKey(input: AxisInput, options: { toggleSafe: boolean; pooled?: boolean }, auto: unknown): string | undefined {
+function tracesKey(input: AxisInput, options: { pooled?: boolean }, auto: unknown): string | undefined {
   const { figure, axis } = input
   const a = axisOf(figure, axis)
   if (Array.isArray(a.rangebreaks) && a.rangebreaks.length > 0) return undefined
@@ -235,11 +247,12 @@ function tracesKey(input: AxisInput, options: { toggleSafe: boolean; pooled?: bo
   if (indices.length === 0) return undefined
   if (indices.some(i => !['scatter', 'scattergl'].includes(traceType(figure.data[i]!)))) return undefined
   if (decorated(figure, axis)) return undefined
-  if (!options.toggleSafe && toggleable(input, indices, options.pooled === true)) return undefined
+  if (toggleable(input, indices, options.pooled === true)) return undefined
   // In a composition a data array is written as its contents' number, so equal data gives equal keys without a
   // serialisation of all of it on every compose (final review), and NaN is not taken for null, as JSON would take it
-  // (review gate A5). A string with a NUL cannot be mistaken for data. Each trace is written on its own, so the token
-  // sees the traces' own arrays and not the key's lists of traces.
+  // (review gate A5). A token starts with a NUL, and `stableJson` escapes a trace's own strings that do, so no value of
+  // the trace reads as one (second maintainer review P2). Each trace is written on its own, so the token sees the
+  // traces' own arrays and not the key's lists of traces.
   const token = (values: ArrayLike<unknown>) => {
     const id = dataId(values)
     return id === undefined ? undefined : `\u0000data:${id}`
