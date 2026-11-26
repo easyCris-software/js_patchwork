@@ -167,6 +167,9 @@ function rSelfChecks(r: Record<string, Layout>) {
   // Its one stretched x title shows along the bottom row and its one y title along the left column (spec §7.1).
   expect(each('long-axis-labels', 'xTitle')).toEqual(['', '', 'mpg', 'mpg'])
   expect(each('long-axis-labels', 'yTitle')).toEqual(['disp', '', 'disp', ''])
+  // R draws one title per letter in each collecting case: a stretched title is one gtable cell (maintainer review).
+  for (const id of ['multi-cell-collect', 'long-axis-labels', 'empty-areas-collect'])
+    expect([obs(id, 'axisTitles.x'), obs(id, 'axisTitles.y')], `${id} R axis titles`).toEqual([1, 1])
   const long = r['long-axis-labels']!
   const gutter = long.panels[1]!.x0 - long.panels[0]!.x1
   expect(Math.abs(gutter - Number(long.observations.shortLabelGutterPx))).toBeLessThan(1)

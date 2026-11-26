@@ -106,6 +106,16 @@ measure <- function(png, p) {
       obs[[paste0("p", k, ".", side[1], "Title")]] <- if (is.null(lab)) "" else cell_text(pn$parent, lab)
     }
   }
+  # Axis titles drawn in all, by letter: xlab and ylab cells with text, each counted once however many plots it spans
+  # (maintainer review: a stretched title is one title, not one per plot).
+  title_count <- function(pattern) {
+    cells <- vps[grepl(pattern, vps$name), ]
+    cells <- cells[!duplicated(paste(cells$vp, cells$name)), ]
+    if (nrow(cells) == 0) return(0L)
+    sum(vapply(seq_len(nrow(cells)), function(i) nzchar(cell_text(cells$vp[i], cells$name[i])), TRUE))
+  }
+  obs[["axisTitles.x"]] <- title_count("^xlab-[bt]")
+  obs[["axisTitles.y"]] <- title_count("^ylab-[lr]")
   # Colour bars: `bar` cells inside guide boxes. Legend containers: guide-box cells holding a guide table.
   inBox <- grepl("::guide-box", vps$vp)
   obs[["guides.colorbars"]] <- sum(inBox & grepl("^bar\\.", vps$name))

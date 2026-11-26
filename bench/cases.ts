@@ -50,7 +50,8 @@ const js = (tree: Tree, bw: number[] = []) => (plots: Plots, api: Api) => build(
 
 const pw = group([group([group(['p1', 'p2'], { ncol: 1 }), 'p3'], { nrow: 1 }), 'p4'], { ncol: 1 })
 const all4 = ['p1', 'p2', 'p3', 'p4'] as const
-const AXES = ['p*.xTicks', 'p*.yTicks', 'p*.xTitle', 'p*.yTitle'] as const
+/** Each plot's ticks and titles as R reads them, and the titles drawn in all: a stretched title is one (maintainer review). */
+const AXES = ['p*.xTicks', 'p*.yTicks', 'p*.xTitle', 'p*.yTitle', 'axisTitles.x', 'axisTitles.y'] as const
 /** R's `axes = "collect", axis_titles = "collect"` (axis-collection plan Task 14). */
 const COLLECT = { axes: 'collect', axisTitles: 'collect' } as const
 const unsupported = (id: string, group: Case['group'], mirrors: string, r: string, reason: string): Case =>
@@ -80,7 +81,8 @@ export const CASES: ReadonlyArray<Case> = [
   {
     id: 'long-axis-labels', group: 'collect', mirrors: 'corrected spacing for long axis labels',
     r: 'p5l + p5l + p5l + p6 + plot_layout(2, 2, axes = "collect", axis_titles = "collect")',
-    js: js(group(['p5l', 'p5l', 'p5l', 'p6'], { ncol: 2, nrow: 2, ...COLLECT })), required: AXES, expected: 'match',
+    js: js(group(['p5l', 'p5l', 'p5l', 'p6'], { ncol: 2, nrow: 2, ...COLLECT })), required: AXES, expected: 'partial',
+    reason: 'R stretches one y title across both rows; JS draws one per row, as its fixed left margin, which the long labels already overflow, leaves no room for a shared one',
   },
   {
     id: 'empty-areas-collect', group: 'collect', mirrors: 'Empty areas doesn\'t interfere with title collection',
