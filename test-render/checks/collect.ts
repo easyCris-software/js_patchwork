@@ -165,7 +165,56 @@ export async function editorCollectCommand(page: Page) {
   expect(held).toMatchObject({ ok: false, code: 'not-ready' })
   expect(await page.evaluate(() => __editor.recipe.root.layout.axes)).toBeUndefined()
   await afterRender(page, () => page.evaluate(() => (window as any).__gate.release()))
-  expect(await page.evaluate(() => __editor.collectAxes('collect'))).toEqual({ ok: true, warnings: [] })
+  expect(await afterRender(page, () => page.evaluate(() => __editor.collectAxes('collect')))).toEqual({ ok: true, warnings: [] })
+  // Task 15: with the gaps shrunk, each card covers its drawn plot area (the sources draw no guides, so a card is
+  // its plot) to within 1 px. A resize recomputes the gaps: the figure is compose's at the new size, the cards follow,
+  // and with the collection ties removed every member draws the same range there (the independent-range oracle).
+  await expectCardsOnPlots(page)
+  const rects = () => page.evaluate(() => JSON.stringify(__editor.figure.layout.meta.compose.panels.map((p: any) => p.rect)))
+  const wide = await rects()
+  await afterRender(page, () => page.evaluate(() => { (document.getElementById('editor') as HTMLElement).style.width = '720px' }))
+  const resized = await page.evaluate(() => {
+    const plot = document.querySelector('#editor .jsp-plot') as HTMLElement
+    const fresh = __api.composeRecipe(__editor.recipe, (window as any).__sources, { width: Math.round(plot.clientWidth), height: Math.round(plot.clientHeight) })
+    return { width: plot.clientWidth, same: JSON.stringify(fresh) === JSON.stringify(__editor.figure) }
+  })
+  expect(resized).toEqual({ width: 720, same: true })
+  expect(await rects(), 'the gaps were recomputed for the new width').not.toBe(wide)
+  await expectCardsOnPlots(page)
+  const oracle = await page.evaluate(async () => {
+    const gd = document.querySelector('#editor .jsp-plot') as any, figure = __editor.figure
+    const key = (id: string) => `${id[0]}axis${id.slice(1)}`
+    const members = figure.layout.meta.compose.collectedAxes.filter((r: any) => r.kind === 'axes').flatMap((r: any) => r.members.map((m: any) => key(m.output)))
+    const loose = JSON.parse(JSON.stringify(figure))
+    for (const k of members) delete loose.layout[k].matches
+    const scratch = document.createElement('div')
+    Object.assign(scratch.style, { position: 'absolute', left: '0', top: '0', width: `${gd.clientWidth}px`, height: `${gd.clientHeight}px` })
+    document.body.append(scratch)
+    await (window as any).Plotly.newPlot(scratch, loose.data, loose.layout)
+    const differ = members.filter((k: string) => {
+      const [a, b] = [gd._fullLayout[k].range, (scratch as any)._fullLayout[k].range]
+      return Math.abs(a[0] - b[0]) > 1e-9 || Math.abs(a[1] - b[1]) > 1e-9
+    })
+    ;(window as any).Plotly.purge(scratch)
+    scratch.remove()
+    return { members: members.length, differ }
+  })
+  expect(oracle.members).toBeGreaterThan(0)
+  expect(oracle.differ).toEqual([])
+}
+
+/** Every panel's card covers its drawn plot area to within 1 px. */
+async function expectCardsOnPlots(page: Page) {
+  const off = await page.evaluate(() => {
+    const gd = document.querySelector('#editor .jsp-plot') as any, fl = gd._fullLayout, g = gd.getBoundingClientRect()
+    const axis = (id: string) => fl[`${id[0]}axis${id.slice(1)}`]
+    return __editor.figure.layout.meta.compose.panels.map((p: any) => {
+      const card = document.querySelector(`.jsp-card[data-slot-id="${p.id}"]`)!.getBoundingClientRect()
+      const xa = axis(p.axes.x[0]), ya = axis(p.axes.y[0])
+      return [p.id, Math.max(Math.abs(card.left - g.left - xa._offset), Math.abs(card.width - xa._length), Math.abs(card.top - g.top - ya._offset), Math.abs(card.height - ya._length))]
+    }) as Array<[string, number]>
+  })
+  expect(off.filter(([, d]) => d >= 1), 'cards off their plots by 1 px or more').toEqual([])
 }
 
 /**

@@ -52,6 +52,7 @@ Try the [composition example](examples/browser/index.html) or the [interactive e
 - `guides`: `'auto' | 'collect' | 'keep'`
 - `mergeLegends`: on the group that starts a collect scope, `false` lists identical legend entries apart (default `true`); ignored on other groups
 - `tagLevel`: `'keep' | 'new'`
+- `axes`, `axisTitles`: `'keep'` (default), `'collect'`, `'collect_x'` or `'collect_y'`; a missing `axisTitles` follows `axes` (see [Axes and axis titles](#axes-and-axis-titles))
 
 **Annotation:**
 - `title`, `subtitle`, `caption`
@@ -67,6 +68,7 @@ Try the [composition example](examples/browser/index.html) or the [interactive e
 - `layout.meta.compose.panels` lists each panel's `id`, its plotting area `rect`, its `cell` (the plotting area plus the strips its legend and colour bars stand in), axis ids, `axisMap` (source axis id to output axis id) and shape offset (`shapeStart`, `shapeCount`), so an app can map edits back to the source figure.
 - `layout.meta.compose.traces` and `.annotations` say which panel (and which source item) owns each trace and annotation; `.slots` lists every cell, including empty ones; `.legends` names each drawn legend (`legend`, `legend2`, …) and its owner, a panel or a collect scope.
 - `panelOrder` (an option) fixes the order panels' contents enter the figure, so moving a panel does not change automatic colours.
+- `layout.meta.compose.collectedAxes` lists the collected axis and title runs, when a group collects any.
 - A dropped-panel warning includes the ids of the omitted panels.
 - Problems that would misrepresent a chart throw a `ComposeError` with a `code` and the `panels` involved.
 
@@ -83,6 +85,27 @@ Try the [composition example](examples/browser/index.html) or the [interactive e
 - **Legacy titles.** ggplotly's colour-bar `title` string, `titlefont` and `titleside` are converted to `title.text`, `title.font` and `title.side`, which plotly.js 4 draws.
 - **Dragging.** In the editor, a legend or a colour bar can be dragged anywhere on the figure, and stays where it was dropped. The recipe stores its page position (`RecipePanel.legend`, `RecipeComposition.legend` for a collect scope's legend, `RecipePanel.colorbars` keyed by trace, or `coloraxis:<id>` for a shared colour axis's bar), and its strip is given back to the plot. `editor.resetGuides()` puts every guide back. A guide dropped outside the plotting area makes Plotly widen the margins, which moves the plot.
 - **Naming.** Data keys use Plotly's spelling (`colorbar`, `colorbars`); functions and prose use British spelling (`setColourBarPosition`, `visibleColourBars`).
+
+## Axes and axis titles
+
+When plots in a group share an axis, the group can draw it once, as `plot_layout(axes = "collect", axis_titles = "collect")` does in patchwork:
+
+```js
+compose(wrap([a, b, c, d], { ncol: 2, axes: 'collect' }))   // titles follow: axisTitles defaults to the axes setting
+```
+
+- **Options.** `axes` and `axisTitles` each take `'keep'` (the default), `'collect'`, `'collect_x'` or `'collect_y'`. A missing `axisTitles` follows `axes`, so `axisTitles` alone collects titles and nothing else. They apply to the group's own placed plots; a nested group has its own settings and breaks its parent's runs.
+- **Runs.** As in patchwork, x axes run down a column and the bottom one (or the top one, for a top axis) is kept; y axes run along a row and the left one (or right one) is kept. Members need the same span and aligned edges. A track with no plot on that side does not break a run; a hole in a track that has plots does.
+- **Only axes that draw the same collect.** A collected label must stay true for every plot it stands for, including after a zoom or a legend click, so js-patchwork collects only what it can prove:
+  - **the same drawing:** tick mode, values, text and format, prefix and suffix, fonts, lines, grid, direction, type and category order; a different tick colour keeps both axes;
+  - **the same range,** proven one of three ways: both fixed with equal endpoints on an axis of known type; both in one active recipe link (`linkAxes`); or both automatic over identical simple `scatter` or `scattergl` traces, with no shape, annotation or selection placed on the axis in data coordinates, no range breaks and no categories. A bare `compose()` figure declines the last proof when a legend click could hide one plot's traces alone.
+  - Secondary and overlaying axes, axes the source ties with `matches` or `scaleanchor`, free or positioned axes, hidden or locked (`fixedrange`) axes, axes already without tick labels, and mirrored or minor ticks keep their labels.
+  - Unsure means kept. When axes draw alike and only their range is unproven, compose warns `axes-kept` once per group, naming the plots: link their axes, or copy a range from a plot with a fixed one, to collect them.
+- **They zoom together.** Collected axes are tied with Plotly's `matches`, so zooming one zooms all. In the editor a zoom is saved on every member as one undo step, including linked plots beyond the run; a double-click gives each member its own automatic range back. Turning collection off removes only these ties; explicit links and saved ranges stay.
+- **The room is given back.** Each gap that loses its labels shrinks by the room they took, keeping what the surviving labels and titles need plus 8 px where there is space. A gap never grows and never goes below zero, and a gap with nothing removed stays as it is.
+- **Shared titles.** A title run one plot wide keeps the kept plot's own title. A wider run draws one title centred across its members on the kept edge: a paper annotation owned by `{ kind: 'axis-title', run }` in `meta.compose.annotations`. When there is no room for it, the kept plot's own title stays instead. Titles collect only when their text and every title setting match; an untitled plot breaks a run.
+- **Editing.** `setAxisCollection(recipe, groupId, axes, axisTitles?)` sets a group's options in a recipe (`undefined` removes one). `editor.collectAxes(axes, axisTitles?)` sets them on the lowest group holding the selection: a single plot's own group, or the whole figure when nothing is selected. Editing a shared title, or a kept plot's own title, retitles every member in one undo step; a shared title cannot be dragged.
+- **Metadata.** `meta.compose.collectedAxes` lists every run: its `id`, `kind` (`'axes'` or `'titles'`), `letter`, `side`, `group`, the `kept` member and all `members` (each a panel, its source axis and its output axis), and for a title run whether the title is `'native'` or an `'annotation'`. It is omitted when no group sets these options, so existing figures are unchanged.
 
 ## Recipes
 
@@ -114,6 +137,7 @@ const reopened = parseRecipe(JSON.parse(saved))
 | `setTraceVisibility`, `setShapeVisibility`, `setSliceVisibility`, `setFigureSize` | Legend clicks and export size |
 | `setLegendPosition`, `setColourBarPosition` | Where a dragged legend or colour bar stays, as a page position with its anchors; `undefined` puts it back |
 | `setMergeLegends` | Whether a collecting group merges identical legend entries; `false` lists them apart, `undefined` restores merging |
+| `setAxisCollection` | A group's `axes` and `axisTitles`; `undefined` removes one, so titles follow axes again |
 | `setAxisStyle`, `matchAppearance`, `equalSizes` | Style broadcast, make panels look alike, even out sizes |
 
 - **Ids.** Every node, note and link has an id such as `p2` or `n5`, drawn from one counter (`nextId`). Ids are never reused, even after a removal. `toRecipe` always allocates fresh ids and ignores `plot()` ids.
@@ -161,6 +185,7 @@ editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
 | `equalSizes('width' \| 'height' \| 'both')` | Changes track weights where needed. Already-equal tracks keep their existing layout, so a flowing grid can still grow | data ranges |
 | `makeUniform()` | Match appearance and equal sizes, as one undo step | as above |
 | `copyRange('x' \| 'y')` | Copies the reference's visible range | refuses axes of another type or category order (`type-differs`, `categories-differ`) |
+| `collectAxes(axes, axisTitles?)` | Collects axes and titles in the lowest group holding the selection (the whole figure when nothing is selected) | ranges, and which axes draw alike |
 | `linkAxes(letter)` / `unlinkAxes(letter)` | Zooming one linked axis moves the others | the same refusals as copyRange; a link is suspended (`link-skipped`) while a refreshed source is incompatible |
 
 **Events:** `change` (`{ recipe, cause }`, for saving), `selection`, `warning` (compose warnings such as `missing-source`, `stale-override` or `link-skipped`, once per document while the warning stands; one that clears and comes back is announced again), `render` and `add`. `on()` returns an unsubscribe function.
@@ -191,6 +216,7 @@ function FigureEditor({ recipe, sources, onSave }) {
 ## Differences from patchwork
 
 - **Functions instead of operators.** JavaScript has no operator overloading, so `p1 | (p2 / p3)` is `row(p1, column(p2, p3))`.
+- **Axis collection proves what it hides.** patchwork collects axes whose drawn grobs are identical; a ggplot is static, so equal-looking axes stay equal. A Plotly figure can be zoomed and its traces hidden, so js-patchwork also proves the axes share a range, and keeps the labels whenever it cannot (see [Axes and axis titles](#axes-and-axis-titles)). Panels with secondary or overlaying axes keep all their axes. patchwork remeasures the tracks from what is left; js-patchwork shrinks each gap by an estimate of the labels' room. Margins are not measured from labels either: beside tick labels that overflow a margin, a shared title has no room, so the kept plot keeps its own title (the `long-axis-labels` case in the R report).
 - **Plotly domains instead of ggplot alignment.** Panels are placed by axis domains. Gaps are fixed fractions of the figure rather than measured from label text, so very long axis labels can need a larger `gap`.
 - **Guide sizes are estimated.** patchwork measures each guide; js-patchwork estimates a legend's box from its labels, using per-character widths measured in Chromium (the wider of Verdana and Arial, Plotly's fallback fonts). Markup is measured as Plotly draws it (tags and entities as their text, the widest line of a `<br>`); wide East Asian characters take 1 em, combining marks none, and any other character 0.7 em. A legend drawn bold or in another font can still be wider than its strip; the editor measures such a legend and corrects its room once (see [Legends and colour bars](#legends-and-colour-bars)).
 - A horizontal legend wider than its plot's cell can overlap its neighbour; compose warns `guides-crowded` naming the plot (a plot alone in the figure never warns). For a publication export, check the figure at its final dimensions. A wider canvas, shorter legend labels, or moving a guide can free space. Dragging a colour bar out of a shared strip can also lengthen it as its plot reclaims the strip.
@@ -231,7 +257,6 @@ The latter is the closer comparison for a figure you intend to publish.
   - named design areas, insert-style reordering and notes anchored to data points
   - drag-to-resize cards
   - `guideArea()`
-  - axis and axis-title collection
   - insets
   - polar, ternary, geo, map and 3D panels
   - absolute-size tracks, text-measured gaps, `free()` and fixed-aspect panels

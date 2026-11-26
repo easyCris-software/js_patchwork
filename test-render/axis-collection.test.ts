@@ -1,8 +1,8 @@
 // Axis collection drawn on both bundles (axis-collection plan, Tasks 8-9; spec §6.2, §6.5, §7). The geometry and the
 // ranges are measured from Plotly, never read from compose's metadata alone.
 import { describe, expect, it } from 'vitest'
-import { compose, wrap, type ComposeResult } from '../src/index'
-import type { ComposeMeta, Layout } from '../src/types'
+import { annotate, area, column, compose, spacer, wrap, type ComposeResult } from '../src/index'
+import type { ComposeMeta, Figure, Layout } from '../src/types'
 import { p1, shaped, size } from '../test/collect/fixtures'
 import { openPage } from './serve'
 import { useBrowser } from './serve'
@@ -43,6 +43,54 @@ async function draw(page: import('playwright-core').Page, figure: ComposeResult)
 }
 const metaOf = (out: ComposeResult) => (out.layout.meta as { compose: ComposeMeta }).compose
 const keyOf = (id: string) => `${id[0]}axis${id.slice(1) === '1' ? '' : id.slice(1)}`
+
+type Box = { l: number; t: number; r: number; b: number }
+type Plot = Box & { xTicks: number; yTicks: number; xTitle: string; yTitle: string; titleBoxes: { x?: Box; y?: Box } }
+type Seen = { plots: Plot[]; annotations: Array<{ text: string; box: Box }>; legends: Box[] }
+/**
+ * Draws a figure and reads it from the DOM alone (Task 15: native title counts and observed positions decide): each
+ * plot's area, its drawn tick labels and native titles, every annotation and every legend box. Plots come in reading
+ * order (top to bottom by their tops, then left to right).
+ */
+async function look(page: import('playwright-core').Page, figure: ComposeResult): Promise<Seen> {
+  const seen = await page.evaluate(async f => {
+    const gd = document.getElementById('chart') as any
+    await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+    const fl = gd._fullLayout, g = gd.getBoundingClientRect()
+    const box = (el: Element) => { const r = el.getBoundingClientRect(); return { l: r.left - g.left, t: r.top - g.top, r: r.right - g.left, b: r.bottom - g.top } }
+    const text = (el: Element | null | undefined) => (el?.textContent ?? '').trim()
+    const count = (selector: string) => Array.from(gd.querySelectorAll(selector)).filter(t => text(t as Element) !== '').length
+    const plots = Object.values(fl._plots as Record<string, any>).filter(p => !p.mainplot).map(p => {
+      const xa = p.xaxis, ya = p.yaxis
+      const xt = gd.querySelector(`.infolayer .g-${xa._id}title`), yt = gd.querySelector(`.infolayer .g-${ya._id}title`)
+      return {
+        l: xa._offset, r: xa._offset + xa._length, t: ya._offset, b: ya._offset + ya._length,
+        xTicks: count(`.xaxislayer-above .${xa._id}tick text`), yTicks: count(`.yaxislayer-above .${ya._id}tick text`),
+        xTitle: text(xt), yTitle: text(yt),
+        titleBoxes: { ...(text(xt) !== '' && { x: box(xt) }), ...(text(yt) !== '' && { y: box(yt) }) },
+      }
+    })
+    const annotations = Array.from(gd.querySelectorAll('.infolayer .annotation')).map(el => ({ text: text(el as Element), box: box(el as Element) }))
+    const legends = (Array.from(gd.querySelectorAll('.infolayer > g')) as Element[])
+      .filter(el => /^legend\d*$/.test((el.getAttribute('class') ?? '').split(' ')[0]!)).map(el => box(el.querySelector('.bg') ?? el))
+    ;(window as any).Plotly.purge(gd)
+    return { plots, annotations, legends }
+  }, figure as any) as Seen
+  seen.plots.sort((a, b) => Math.round(a.t) - Math.round(b.t) || a.l - b.l)
+  return seen
+}
+/** Every drawn title with this text, native or generated, by its box. */
+const drawnTitles = (seen: Seen, text: string): Box[] => [
+  ...seen.plots.flatMap(p => [p.xTitle === text ? p.titleBoxes.x : undefined, p.yTitle === text ? p.titleBoxes.y : undefined]).filter((b): b is Box => b !== undefined),
+  ...seen.annotations.filter(a => a.text === text).map(a => a.box),
+]
+const overlaps = (a: Box, b: Box) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t
+const centreX = (b: Box) => (b.l + b.r) / 2
+const centreY = (b: Box) => (b.t + b.b) / 2
+const withAxes = (figure: Figure, x: Layout, y: Layout): Figure => ({
+  ...figure, layout: { ...figure.layout, xaxis: { ...(figure.layout?.xaxis as Layout), ...x }, yaxis: { ...(figure.layout?.yaxis as Layout), ...y } },
+})
+const titled = (figure: Figure, x: string, y: string) => withAxes(figure, { title: { text: x } }, { title: { text: y } })
 
 describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle => {
   const open = (check: (page: import('playwright-core').Page) => Promise<void>) =>
@@ -115,5 +163,133 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
           expect(a[1]).toBeCloseTo(b[1]!, 9)
         }
     }
+  }))
+
+  // ---- Topology (spec §7.2; Task 15). Each case is decided from what the DOM draws.
+  it('top and right axes keep the topmost and rightmost labels, and their titles stand on those edges', () => open(async page => {
+    const p = withAxes(p1, { side: 'top' }, { side: 'right' })
+    const seen = await look(page, compose(wrap([p, p, p, p], { ncol: 2, axes: 'collect' }), size))
+    const [tl, tr, bl, br] = seen.plots as [Plot, Plot, Plot, Plot]
+    expect([tl.xTicks > 0, tr.xTicks > 0, bl.xTicks, br.xTicks]).toEqual([true, true, 0, 0])
+    expect([tl.yTicks, tr.yTicks > 0, bl.yTicks, br.yTicks > 0]).toEqual([0, true, 0, true])
+    const [mpg, disp] = [drawnTitles(seen, 'mpg'), drawnTitles(seen, 'disp')]
+    expect([mpg.length, disp.length], 'one title per letter').toEqual([1, 1])
+    expect(mpg[0]!.b, 'the x title stands above the top row').toBeLessThanOrEqual(tl.t + 1)
+    expect(disp[0]!.l, 'the y title stands right of the right column').toBeGreaterThanOrEqual(tr.r - 1)
+  }))
+
+  it('unequal spans: a plot spanning two columns keeps its x labels, and the hole it leaves in a used track breaks its row', () => open(async page => {
+    // AAB / CDE: column 2 holds D's left edge, so A's covered cell in row 1 is a hole that interrupts A … B (spec §4).
+    const seen = await look(page, compose(wrap([p1, p1, p1, p1, p1], { design: 'AAB\nCDE', axes: 'collect' }), size))
+    const [a, b, c, d, e] = seen.plots as [Plot, Plot, Plot, Plot, Plot]
+    expect(a.r - a.l, 'A spans two columns').toBeGreaterThan(1.5 * (b.r - b.l))
+    expect([a, b, c, d, e].map(q => q.xTicks > 0)).toEqual([true, false, true, true, true])
+    expect([a, b, c, d, e].map(q => q.yTicks > 0)).toEqual([true, true, true, false, false])
+    expect([drawnTitles(seen, 'mpg').length, drawnTitles(seen, 'disp').length]).toEqual([1, 1])
+    // AAB / CCD: no plot has its left edge on column 2, so that track is absent from the comparison grid and the rows join.
+    const joined = await look(page, compose(wrap([p1, p1, p1, p1], { design: 'AAB\nCCD', axes: 'collect' }), size))
+    expect(joined.plots.map(q => q.xTicks > 0)).toEqual([false, false, true, true])
+    expect(joined.plots.map(q => q.yTicks > 0)).toEqual([true, false, true, false])
+  }))
+
+  for (const [name, layout] of [
+    ['a slot absent from the compact grid (A#B)', wrap([p1, p1], { design: 'A#B', axes: 'collect' })],
+    ['an explicit spacer', wrap([p1, spacer(), p1], { nrow: 1, axes: 'collect' })],
+  ] as const) {
+    it(`${name}: one outer y axis, and one x title stretched across both plots`, () => open(async page => {
+      const seen = await look(page, compose(layout, size))
+      const [a, b] = seen.plots as [Plot, Plot]
+      expect(b.l - a.r, 'the empty column keeps its room').toBeGreaterThan(100)
+      expect([a.yTicks > 0, b.yTicks, a.xTicks > 0, b.xTicks > 0]).toEqual([true, 0, true, true])
+      const mpg = drawnTitles(seen, 'mpg')
+      expect(mpg).toHaveLength(1)
+      expect(Math.abs(centreX(mpg[0]!) - (a.l + b.r) / 2), 'centred across both plots').toBeLessThan(1)
+      expect(mpg[0]!.t).toBeGreaterThanOrEqual(a.b)
+    }))
+  }
+
+  it('an untitled middle plot breaks the x title run; the others keep their own titles', () => open(async page => {
+    const untitled = withAxes(p1, { title: { text: '' } }, {})
+    const seen = await look(page, compose(wrap([p1, untitled, p1], { nrow: 1, axes: 'collect' }), size))
+    const [a, m, c] = seen.plots as [Plot, Plot, Plot]
+    expect([a.xTitle, m.xTitle, c.xTitle]).toEqual(['mpg', '', 'mpg'])
+    expect(seen.annotations.filter(n => n.text === 'mpg')).toEqual([])
+    expect([a.yTicks > 0, m.yTicks, c.yTicks], 'its axes still collect').toEqual([true, 0, 0])
+  }))
+
+  it('a mixed title rectangle (A A / A B): x titles merge down the first column, y titles across the first row', () => open(async page => {
+    const [aa, ab] = [titled(p1, 'A', 'A'), titled(p1, 'B', 'B')]
+    const seen = await look(page, compose(wrap([aa, aa, aa, ab], { ncol: 2, axes: 'collect' }), size))
+    expect(seen.plots.map(q => q.xTitle)).toEqual(['', 'A', 'A', 'B'])
+    expect(seen.plots.map(q => q.yTitle)).toEqual(['A', '', 'A', 'B'])
+    expect(seen.annotations.filter(n => n.text === 'A' || n.text === 'B'), 'an L-shaped region is not one title').toEqual([])
+  }))
+
+  it('a nested group is a barrier: the outer group collects nothing through it, the inner one collects its own', () => open(async page => {
+    const seen = await look(page, compose(wrap([p1, wrap([p1, p1], { ncol: 1, axes: 'collect' })], { nrow: 1, axes: 'collect' }), size))
+    const [outer, top, bottom] = seen.plots as [Plot, Plot, Plot]
+    expect(outer.l).toBeLessThan(top.l)
+    expect([outer.yTicks > 0, top.yTicks > 0, bottom.yTicks > 0], 'no y run crosses the barrier').toEqual([true, true, true])
+    expect([outer.xTicks > 0, top.xTicks, bottom.xTicks > 0], 'the inner column collects its x axes').toEqual([true, 0, true])
+  }))
+
+  it('overlapping design areas are barriers: they keep their axes', () => open(async page => {
+    const seen = await look(page, compose(wrap([p1, p1, p1, p1], { design: [area(1, 1), area(1, 1, 1, 2), area(2, 1), area(2, 2)], axes: 'collect' }), size))
+    const wide = seen.plots.reduce((w, q) => (q.r - q.l > w.r - w.l ? q : w))
+    const narrowTop = seen.plots.find(q => q !== wide && Math.abs(q.t - wide.t) < 1)!
+    const bottom = seen.plots.filter(q => q.t > wide.b).sort((p, q) => p.l - q.l) as [Plot, Plot]
+    expect([wide.xTicks > 0, wide.yTicks > 0, narrowTop.xTicks > 0, narrowTop.yTicks > 0]).toEqual([true, true, true, true])
+    expect([bottom[0].yTicks > 0, bottom[1].yTicks], 'the clear row still collects').toEqual([true, 0])
+  }))
+
+  it('a collected boundary beside a legend strip: the strip keeps its width and stays clear of the plots', () => open(async page => {
+    const legendary: Figure = withAxes({
+      data: [{ type: 'scatter', mode: 'markers', name: 'a', x: [1, 2], y: [1, 2] }, { type: 'scatter', mode: 'markers', name: 'b', x: [2, 3], y: [2, 3] }],
+      layout: { title: { text: 'Plot' } },
+    }, { type: 'linear', range: [0, 4], title: { text: 'x' } }, { type: 'linear', range: [0, 4], title: { text: 'y' } })
+    const [kept, collected] = [
+      await look(page, compose(wrap([legendary, legendary, legendary, legendary], { ncol: 2 }), size)),
+      await look(page, compose(wrap([legendary, legendary, legendary, legendary], { ncol: 2, axes: 'collect' }), size)),
+    ]
+    expect(collected.plots[1]!.yTicks, 'the right column gave up its y labels').toBe(0)
+    expect(collected.legends).toHaveLength(4)
+    const width = (b: Box) => b.r - b.l
+    collected.legends.forEach((legend, i) => expect(Math.abs(width(legend) - width(kept.legends[i]!)), `legend ${i} width`).toBeLessThan(1))
+    for (const legend of collected.legends) expect(collected.plots.filter(q => overlaps(legend, q)), 'a legend overlaps a plot').toEqual([])
+  }))
+
+  it('tags stay clear of every plot once the gaps shrink', () => open(async page => {
+    const seen = await look(page, compose(annotate(wrap([p1, p1, p1, p1], { ncol: 2, axes: 'collect' }), { tagLevels: 'A' }), size))
+    const tags = seen.annotations.filter(n => ['A', 'B', 'C', 'D'].includes(n.text))
+    expect(tags).toHaveLength(4)
+    for (const tag of tags) expect(seen.plots.filter(q => overlaps(tag.box, q)), `tag ${tag.text} overlaps a plot`).toEqual([])
+  }))
+
+  it('a bare compose() figure with a toggleable legend is not autorange-collected: a legend click moves one plot only', () => open(async page => {
+    const toggly: Figure = {
+      data: [{ type: 'scatter', mode: 'markers', name: 'near', x: [1, 2], y: [1, 2] }, { type: 'scatter', mode: 'markers', name: 'far', x: [1, 50], y: [1, 50] }],
+      layout: { xaxis: { title: { text: 'x' } }, yaxis: { title: { text: 'y' } } },
+    }
+    const out = compose(wrap([toggly, toggly], { ncol: 1, axes: 'collect' }), size)
+    expect((metaOf(out).collectedAxes ?? []).filter(r => r.kind === 'axes')).toEqual([])
+    const read = () => page.evaluate(() => {
+      const fl = (document.getElementById('chart') as any)._fullLayout
+      return { x: [...fl.xaxis.range] as number[], x2: [...fl.xaxis2.range] as number[] }
+    })
+    // The `far` entry of the first plot's own legend.
+    const at = await page.evaluate(async f => {
+      const gd = document.getElementById('chart') as any
+      await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+      const entry = Array.from(gd.querySelectorAll('.infolayer .legend .traces')).find((t: any) => t.textContent === 'far') as Element
+      const r = entry.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    }, out as any)
+    const before = await read()
+    await page.mouse.click(at.x, at.y)
+    await page.waitForTimeout(700) // Plotly waits out its double-click delay before a single click
+    const after = await read()
+    await page.evaluate(() => (window as any).Plotly.purge(document.getElementById('chart')))
+    const moved = (k: 'x' | 'x2') => Math.abs(before[k][1]! - after[k][1]!) > 1
+    expect([moved('x'), moved('x2')].filter(Boolean), 'exactly one plot rescaled').toHaveLength(1)
   }))
 })
