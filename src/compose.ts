@@ -966,11 +966,20 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     // Where the axes are drawn (review P2): each member's span along the run and its edge on the run's side, from its
     // remapped axis domains, so an inset domain moves the title with the plot.
     const kept = drawnAxis(e.kept.output, run.side)
-    // It clears the widest tick labels on the kept edge: every member drawn on that edge, with its labels as they will
-    // draw (M2 gate, both reviewers).
-    const rooms = e.members.flatMap(m => (Math.abs(drawnAxis(m.output, run.side).edge - kept.edge) <= 1e-9
-      ? [edgeRoom(placed[ids.indexOf(panelOfOutput(m.output))]!.node.figure, run.side, { labels: axisAt(m.output).showticklabels === false, title: true }, baseFont)]
-      : []))
+    // The members along the kept edge: those whose cells end where the kept member's does. One title stands on one
+    // drawn edge, so when their axes are drawn on different edges each keeps its own (review gate A4).
+    const cellEdge = (output: string) => {
+      const r = placed[ids.indexOf(panelOfOutput(output))]!.rect
+      return run.side === 'bottom' ? r.y0 : run.side === 'top' ? r.y1 : run.side === 'left' ? r.x0 : r.x1
+    }
+    const along = e.members.filter(m => Math.abs(cellEdge(m.output) - cellEdge(e.kept.output)) <= 1e-9)
+    if (along.some(m => Math.abs(drawnAxis(m.output, run.side).edge - kept.edge) > 1e-9)) return undefined
+    // It clears the widest tick labels on that edge, every member's as they will draw (M2 gate, both reviewers): a
+    // member collection hid draws neither labels nor ticks; one its source hid still draws its ticks (review gate A4).
+    const rooms = along.map(m => {
+      const out = axisAt(m.output)
+      return edgeRoom(placed[ids.indexOf(panelOfOutput(m.output))]!.node.figure, run.side, { labels: out.showticklabels === false && out.ticks === '', title: true }, baseFont)
+    })
     if (rooms.some(v => v === undefined)) return undefined
     const room = Math.max(0, ...(rooms as number[]))
     const font = { size: titleSize(baseFont), ...(isObj(own.font) ? own.font : {}) }

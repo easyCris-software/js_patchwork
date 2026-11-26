@@ -75,8 +75,41 @@ export function withDataCache<T>(fn: () => T): T {
   try { return fn() } finally { tables = undefined; interned = undefined }
 }
 
-/** A flat data value as JSON writes it: a non-finite number as null, -0 as 0. */
-const asJson = (v: unknown) => (typeof v === 'number' ? (Number.isFinite(v) ? v + 0 : null) : v)
+/**
+ * A flat data value as Plotly tells it apart: -0 as 0, and NaN and the infinities as values of their own, not the
+ * null JSON writes, since Plotly can draw NaN as a category named "NaN" (review gate A5).
+ */
+const asJson = (v: unknown) => (typeof v === 'number' ? (Number.isFinite(v) ? v + 0 : `\u0000${v}`) : v)
+/** The summary of an array of numbers alone. */
+const NUMBERS: Readonly<{ strings: string[]; nested: boolean; dated: boolean }> = Object.freeze({ strings: [], nested: false, dated: false })
+/** A date written the way Plotly autotypes as a date: a four-digit year, a dash and a month, at the start. */
+const DATE_LIKE = /^\s*-?\d{4}-\d{1,2}/
+/**
+ * What an array's values hold, read in one pass, once per array in a composition (review: no repeated scans): its
+ * distinct strings; whether any value is itself an array (multicategory data); and whether any is a date (a `Date`, or a string
+ * Plotly would read as one).
+ */
+export function valueSummary(values: ArrayLike<unknown>): { strings: string[]; nested: boolean; dated: boolean } {
+  return cachedFor('valueSummary', values as unknown as object, () => {
+    if (ArrayBuffer.isView(values)) return NUMBERS
+    // Most data is all numbers: one cheap pass settles it. The full pass below does more per value, and slows several
+    // times over once it has met arrays of other kinds, as any host's figures will feed it (review gate measurement).
+    let numbers = true
+    for (let i = 0; i < values.length; i++) if (typeof values[i] !== 'number') { numbers = false; break }
+    if (numbers) return NUMBERS
+    let found: Set<string> | undefined
+    let nested = false, dated = false
+    for (let i = 0; i < values.length; i++) {
+      const v = values[i]
+      if (typeof v === 'string') {
+        (found ??= new Set()).add(v)
+        if (!dated && DATE_LIKE.test(v)) dated = true
+      } else if (Array.isArray(v)) nested = true
+      else if (v instanceof Date) dated = true
+    }
+    return { strings: found === undefined ? [] : [...found], nested, dated }
+  })
+}
 const f64 = new Float64Array(1), words = new Uint32Array(f64.buffer)
 /** How many values of an array its hash reads: the first, the last and evenly spaced ones between. */
 const SAMPLES = 64
@@ -108,8 +141,7 @@ function sampleHash(values: ArrayLike<unknown>): string {
  * value get the same number, so traces compare by a short key instead of a serialisation of all their data on every
  * compose. An array object is resolved once: it is compared, exactly, only with the arrays of its length and sample
  * hash, so long series that share a history and differ at their last sample are not compared in full (maintainer
- * review). Two values are equal when they are the same value or JSON writes them alike (-0 and 0; NaN, the infinities
- * and null); an object is equal only to itself, so equal numbers never come from different contents. Undefined outside
+ * review). Two values are equal when they are the same value, or -0 and 0, or both NaN; an object is equal only to itself, so equal numbers never come from different contents. Undefined outside
  * a composition.
  */
 export function dataId(values: ArrayLike<unknown>): number | undefined {

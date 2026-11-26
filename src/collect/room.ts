@@ -1,5 +1,5 @@
 import { layoutKeyFor } from '../axes'
-import { cachedFor } from '../data'
+import { valueSummary } from '../data'
 import { CARTESIAN_TRACE_TYPES, discoverAxes } from '../remap'
 import { textWidth } from '../text'
 import type { Area, Figure, Trace } from '../types'
@@ -36,50 +36,65 @@ function widest(labels: Iterable<string>, size: number): number {
   return max
 }
 
-/** The distinct strings among an array's values, read once per array in a composition (review: no repeated scans). */
-const stringsIn = (values: unknown[]) => cachedFor('strings', values, () => {
-  let found: Set<string> | undefined
-  for (let i = 0; i < values.length; i++) {
-    const v = values[i]
-    if (typeof v === 'string') (found ??= new Set()).add(v)
-  }
-  return found === undefined ? [] : [...found]
+/** The summaries of a figure's cartesian traces' `x` or `y` data. */
+const dataSummaries = (figure: Figure, key: 'x' | 'y') => figure.data.flatMap(t => {
+  const values = (t as Trace)[key]
+  return CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter') && Array.isArray(values) ? [valueSummary(values as unknown[])] : []
 })
 /** The distinct strings among a figure's cartesian traces' `x` or `y` data. */
 function dataStrings(figure: Figure, key: 'x' | 'y'): string[] {
   const all = new Set<string>()
-  for (const t of figure.data) {
-    const values = (t as Trace)[key]
-    if (!CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter') || !Array.isArray(values)) continue
-    for (const s of stringsIn(values as unknown[])) all.add(s)
-  }
+  for (const summary of dataSummaries(figure, key)) for (const s of summary.strings) all.add(s)
   return [...all]
 }
 
-/** The widest y tick label, in px: `ticktext` when given, category strings, else four characters at 0.6 em. */
+/**
+ * Number formats that make labels longer than the four-character estimate can know (review gate): a `tickformat`, a
+ * prefix or suffix, thousands separators, or exponents drawn other than Plotly's default.
+ */
+const formatted = (axis: Obj) => axis.tickformat !== undefined || axis.tickprefix !== undefined || axis.ticksuffix !== undefined
+  || axis.separatethousands === true || (axis.exponentformat !== undefined && axis.exponentformat !== 'B')
+  || (axis.showexponent !== undefined && axis.showexponent !== 'all')
+
+/**
+ * The widest y tick label, in px: `ticktext` when given, category strings, else four characters at 0.6 em for plain
+ * numbers. Undefined for dates, multicategory axes and formatted numbers, whose width the estimate cannot know.
+ */
 function yLabelWidth(figure: Figure, axis: Obj, base: number): number | undefined {
   const size = fontSize(axis.tickfont, base)
   if (Array.isArray(axis.ticktext)) return widest(axis.ticktext.map(t => String(t)), size)
   if (axis.type === 'date' || axis.type === 'multicategory') return undefined
   const strings = dataStrings(figure, 'y')
   if (axis.type === 'category' || strings.length > 0) return widest(strings, size)
+  if (formatted(axis)) return undefined
   return 0.6 * size * 4
 }
 
+/** An explicit tick angle, read as Plotly reads it (a numeric string is a number, review gate A3). */
+const angleOf = (axis: Obj) => {
+  const a = axis.tickangle
+  return typeof a === 'string' && a.trim() !== '' && Number.isFinite(Number(a)) ? Number(a) : a
+}
 /** Labels Plotly draws rotated: an explicit angle off the horizontal. */
-const rotated = (axis: Obj) => typeof axis.tickangle === 'number' && axis.tickangle % 180 !== 0
-const autoAngle = (axis: Obj) => axis.tickangle === undefined || axis.tickangle === 'auto'
+const rotated = (axis: Obj) => { const a = angleOf(axis); return typeof a === 'number' && a % 180 !== 0 }
+const autoAngle = (axis: Obj) => { const a = angleOf(axis); return a === undefined || a === 'auto' }
 const BREAK = /<br\s*\/?>|\n/i
 
 /**
  * The height of x tick labels, in px, when it can be estimated: one line of 1.5 em. Undefined for labels that can draw
- * taller (review P2): several lines, strings Plotly may rotate to fit (`ticktext`, a category axis or string data at the
- * automatic angle), and date labels without a `tickformat`, which Plotly can draw on two lines.
+ * taller (review P2, review gate A3): several lines (a break in `ticktext`, the format, a prefix or suffix, or the
+ * data), multicategory data, strings Plotly may rotate to fit (`ticktext`, a category axis or string data at the
+ * automatic angle), and date labels, explicit or inferred from the data, without a non-empty `tickformat`, which Plotly
+ * can draw on two lines.
  */
 function xLabelHeight(figure: Figure, axis: Obj, base: number): number | undefined {
-  const lines = [...(Array.isArray(axis.ticktext) ? axis.ticktext : []), axis.tickformat]
+  const summaries = dataSummaries(figure, 'x')
+  const lines = [...(Array.isArray(axis.ticktext) ? axis.ticktext : []), axis.tickformat, axis.tickprefix, axis.ticksuffix, ...dataStrings(figure, 'x')]
   if (lines.some(t => typeof t === 'string' && BREAK.test(t))) return undefined
-  if (axis.type === 'date' && typeof axis.tickformat !== 'string') return undefined
+  if (axis.type === 'multicategory' || summaries.some(s => s.nested)) return undefined
+  const inferred = axis.type === undefined || axis.type === '-'
+  const date = axis.type === 'date' || (inferred && summaries.some(s => s.dated))
+  if (date && (typeof axis.tickformat !== 'string' || axis.tickformat === '')) return undefined
   if (autoAngle(axis)) {
     if (Array.isArray(axis.ticktext) || axis.type === 'category' || axis.type === 'multicategory') return undefined
     if (dataStrings(figure, 'x').length > 0) return undefined

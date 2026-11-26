@@ -40,6 +40,17 @@ it('the whole panel stays out when either letter has a second axis, an image tra
   expect(eligibleAxis({ data: [scatter], layout: { xaxis: { ticklabelposition: 'outside left' } } }, 'x')).toBe(true)
 })
 
+it('traces Plotly bins or groups across matched axes keep the axis out, whatever its range (review gate A1)', () => {
+  const fixed = { xaxis: { type: 'linear', range: [0, 60] } }
+  for (const trace of [
+    { type: 'histogram', x: [1, 2, 3] }, { type: 'histogram2d', x: [1, 2], y: [1, 2] }, { type: 'histogram2dcontour', x: [1, 2], y: [1, 2] },
+    { type: 'bar', x: [1, 2], y: [3, 4], offsetgroup: 'M' }, { type: 'box', x: [1, 2], alignmentgroup: 'True' },
+  ] as Trace[]) {
+    expect(eligibleAxis({ data: [trace], layout: fixed }, 'x'), trace.type as string).toBe(false)
+  }
+  expect(eligibleAxis({ data: [{ type: 'bar', x: [1, 2], y: [3, 4], offsetgroup: '' }], layout: fixed }, 'x')).toBe(true)
+})
+
 it('an incoming constraint is read as Plotly reads its reference: x1 is x (review P1)', () => {
   const scatter: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }
   for (const ref of ['x', 'x1']) expect(eligibleAxis({ data: [scatter], layout: { yaxis: { scaleanchor: ref } } }, 'x'), ref).toBe(false)
@@ -55,6 +66,11 @@ it('date range ends prove a scale only when they are dates the package can read 
   expect(dated(['2000', '2000-06']).kind).toBe('fixed')
   expect(dated(['2000-01-01T06:00', '2000-01-02']).kind).toBe('fixed')
   expect(dated([946684800000, 978307200000]).kind).toBe('fixed')
+  // Plotly reads string ends in the axis's calendar, so only the Gregorian one is read as the package reads it (review gate)
+  expect(rangeProof(panel({ xaxis: { type: 'date', range: ['2000-01-01', '2000-02-01'], calendar: 'ethiopian' } }), safe).kind).toBe('none')
+  expect(rangeProof(panel({ calendar: 'coptic', xaxis: { type: 'date', range: ['2000-01-01', '2000-02-01'] } }), safe).kind).toBe('none')
+  expect(rangeProof(panel({ xaxis: { type: 'date', range: ['2000-01-01', '2000-02-01'], calendar: 'gregorian' } }), safe).kind).toBe('fixed')
+  expect(rangeProof(panel({ xaxis: { type: 'date', range: [946684800000, 949363200000], calendar: 'ethiopian' } }), safe).kind).toBe('fixed')
   // between identical traces on an axis of unknown type, the same rule holds
   const zoomed = (range: unknown[]) => rangeProof(panel({ xaxis: { range } }), safe)
   expect(zoomed(['bad', 'worse']).kind).toBe('none')

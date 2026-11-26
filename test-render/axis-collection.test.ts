@@ -132,8 +132,12 @@ async function scaleChanges(page: import('playwright-core').Page, out: ComposeRe
 }
 const scatterOf = (x: Array<number | string>, y: number[], extra: Layout = {}): Figure =>
   ({ data: [{ type: 'scatter', mode: 'markers', x, y }], layout: { xaxis: { title: { text: 'x' } }, yaxis: { title: { text: 'y' } }, ...extra } })
-/** The review's reproductions (P1), each a figure collection must leave at its independent scale. */
-const SCALE_CASES: Array<[string, ComposeResult]> = (() => {
+/**
+ * The review's reproductions (P1, review gate A1), each a figure collection must leave at its independent scale, with
+ * the number of axis runs each must form: none for a plot kept out, at least one where the rule is exercised, so the
+ * oracle never passes because nothing was tied (review gate A2).
+ */
+const SCALE_CASES: Array<[string, ComposeResult, number]> = (() => {
   const stacked = (second: boolean): Figure => ({
     data: [{ type: 'scatter', showlegend: false, x: [1, 2, 3], y: [3, 6, 9], stackgroup: 'one' }, { type: 'scatter', showlegend: false, x: [1, 2, 3], y: [3, 6, 9], stackgroup: 'one', ...(second && { xaxis: 'x2' }) }],
     layout: second ? { xaxis2: { overlaying: 'x', side: 'top' } } : {},
@@ -143,13 +147,23 @@ const SCALE_CASES: Array<[string, ComposeResult]> = (() => {
   const ranged = { xaxis: { type: 'linear', range: [0, 10] }, yaxis: { type: 'linear', range: [0, 10] } }
   const inside = (key: 'xaxis' | 'yaxis') => withAxes(p1, key === 'xaxis' ? { ticklabelposition: 'inside' } : {}, key === 'yaxis' ? { ticklabelposition: 'inside' } : {})
   const badDates = (year: number): Figure => scatterOf([`${year}-03-01`, `${year}-09-01`], [1, 2], { xaxis: { type: 'date', range: ['not a date', 'also not'] } })
+  const fixed60 = { barmode: 'group', xaxis: { type: 'linear', range: [0, 60] } }
+  const histogram = (x: number[]): Figure => ({ data: [{ type: 'histogram', x, alignmentgroup: 'True', offsetgroup: 'M', showlegend: false }], layout: fixed60 })
+  const offsets = (groups: string[]): Figure => ({ data: groups.map((g, k) => ({ type: 'bar', x: [10, 30], y: [k + 1, k + 2], offsetgroup: g, showlegend: false })), layout: fixed60 })
+  const grouped = (heights: number[][]): Figure => ({ data: heights.map(y => ({ type: 'bar', x: [10, 30], y, showlegend: false })), layout: fixed60 })
+  const fixedScatter = (x: number[], y: number[]): Figure => scatterOf(x, y, { xaxis: { type: 'linear', range: [0, 40], title: { text: 'x' } } })
   return [
-    ['a second x axis in one panel, y collected', compose(wrap([stacked(false), stacked(true)], { nrow: 1, axes: 'collect' }), size)],
-    ['scaleanchor written as x1', compose(wrap([withAxes(tall, {}, { scaleanchor: 'x1' }), tall], { ncol: 1, axes: 'collect' }), size)],
-    ['an image trace beside a scatter, both fixed at [0, 10]', compose(wrap([{ data: [{ type: 'image', z: rgb }], layout: ranged }, { ...scatterOf([1, 9], [1, 9]), layout: ranged }], { ncol: 1, axes: 'collect' }), size)],
-    ['inside x tick labels', compose(wrap([inside('xaxis'), inside('xaxis')], { ncol: 1, axes: 'collect' }), size)],
-    ['inside y tick labels', compose(wrap([inside('yaxis'), inside('yaxis')], { nrow: 1, axes: 'collect' }), size)],
-    ['invalid date range ends over series in 2000 and 2020', compose(wrap([badDates(2000), badDates(2020)], { ncol: 1, axes: 'collect' }), size)],
+    ['a second x axis in one panel, y collected', compose(wrap([stacked(false), stacked(true)], { nrow: 1, axes: 'collect' }), size), 0],
+    ['scaleanchor written as x1', compose(wrap([withAxes(tall, {}, { scaleanchor: 'x1' }), tall], { ncol: 1, axes: 'collect' }), size), 0],
+    ['an image trace beside a scatter, both fixed at [0, 10]', compose(wrap([{ data: [{ type: 'image', z: rgb }], layout: ranged }, { ...scatterOf([1, 9], [1, 9]), layout: ranged }], { ncol: 1, axes: 'collect' }), size), 0],
+    ['inside x tick labels', compose(wrap([inside('xaxis'), inside('xaxis')], { ncol: 1, axes: 'collect' }), size), 0],
+    ['inside y tick labels', compose(wrap([inside('yaxis'), inside('yaxis')], { nrow: 1, axes: 'collect' }), size), 0],
+    ['invalid date range ends over series in 2000 and 2020', compose(wrap([badDates(2000), badDates(2020)], { ncol: 1, axes: 'collect' }), size), 0],
+    ['grouped histograms with different data, both fixed at [0, 60]', compose(wrap([histogram([1, 1, 1, 1.5, 2, 2, 2.5, 3]), histogram([0, 9, 18, 27, 36, 45, 54, 60])], { ncol: 1, axes: 'collect' }), size), 0],
+    ['bars in different offset groups, both fixed at [0, 60]', compose(wrap([offsets(['a']), offsets(['a', 'b'])], { ncol: 1, axes: 'collect' }), size), 0],
+    // Tied, with different data: only the proof keeps their scales equal.
+    ['fixed ranges over different data', compose(wrap([fixedScatter([1, 5], [1, 2]), fixedScatter([10, 30], [100, 900])], { ncol: 1, axes: 'collect' }), size), 1],
+    ['grouped bars without offset groups, different heights, fixed at [0, 60]', compose(wrap([grouped([[1, 2]]), grouped([[5, 9], [3, 4]])], { ncol: 1, axes: 'collect' }), size), 1],
   ]
 })()
 
@@ -211,9 +225,12 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
       ['the collected 2 × 2', compose(wrap([p1, p1, p1, p1], { ncol: 2, axes: 'collect' }), size)],
       ['a column of three', compose(wrap([p1, p1, p1], { ncol: 1, axes: 'collect' }), size)],
       ['the x = 100 shape', compose(wrap([p1, shaped(p1)], { ncol: 1, axes: 'collect' }), size)],
-      ...SCALE_CASES,
+      ...SCALE_CASES.map(([label, out]) => [label, out] as [string, ComposeResult]),
     ] as Array<[string, ComposeResult]>) changes.push(...await scaleChanges(page, out, label))
     expect(changes).toEqual([])
+    // Each case ties what it should: an exclusion forms no run; a tie-forming case does, so the rule was exercised.
+    const runs = SCALE_CASES.map(([label, out, want]) => [label, (metaOf(out).collectedAxes ?? []).filter(r => r.kind === 'axes').length >= 1 ? Math.max(1, want) : 0, want])
+    expect(runs.filter(([, got, want]) => (want === 0 ? got !== 0 : got === 0)), 'cases that tied what they should not, or nothing').toEqual([])
   }))
 
   it('independent-range oracle: without the collection ties, every member draws the same range at the same size', () => open(async page => {

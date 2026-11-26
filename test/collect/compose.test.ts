@@ -181,6 +181,43 @@ describe('collection in compose', () => {
     expect(edgeRoom(withXY(p1, {}, { tickangle: -30 }), 'left', { labels: false, title: true })).toBeUndefined()
   })
 
+  it('formatted y labels, and x string data with line breaks, cannot be estimated either (review gate)', () => {
+    for (const y of [{ tickformat: '$,.0f' }, { tickprefix: '$' }, { ticksuffix: ' kg' }, { exponentformat: 'e' }, { showexponent: 'none' }, { separatethousands: true }]) {
+      expect(edgeRoom(withXY(p1, {}, y), 'left', { labels: false, title: true }), JSON.stringify(y)).toBeUndefined()
+      const p = withXY(p1, {}, y)
+      const out = compose(wrap([p, p, p, p], { ncol: 2, axisTitles: 'collect' }), size)
+      expect(metaOf(out).collectedAxes!.filter(r => r.letter === 'y').map(r => r.title), JSON.stringify(y)).toEqual(['native', 'native'])
+    }
+    expect(edgeRoom(withXY(p1, {}, { exponentformat: 'B', showexponent: 'all', separatethousands: false }), 'left', { labels: false, title: true })).toBeDefined()
+    const broken: Figure = { ...p1, data: [{ type: 'scatter', x: ['one<br>two', 'three'], y: [1, 2] }], layout: { ...p1.layout, xaxis: { ...(p1.layout?.xaxis as Layout), tickangle: 0 } } }
+    expect(edgeRoom(broken, 'bottom', { labels: false, title: true })).toBeUndefined()
+  })
+
+  it('x labels Plotly can draw on two lines or rotate cannot be estimated (review gate A3)', () => {
+    const data = (x: unknown[], xaxis: Layout = {}): Figure => ({ data: [{ type: 'scatter', x: x as number[], y: [1, 2, 3] }], layout: { xaxis: { tickangle: 0, ...xaxis } } })
+    for (const [name, figure] of [
+      ['inferred multicategory', data([['2019', '2019', '2020'], ['Q1', 'Q2', 'Q1']])],
+      ['date strings, no type', data(['2020-01-01', '2020-02-01', '2020-03-01'])],
+      ['Date objects, no type', data([new Date(0), new Date(1e10), new Date(2e10)])],
+      ["a date axis with Plotly's empty tickformat", data([1, 2, 3], { type: 'date', tickformat: '' })],
+      ['a numeric-string angle', data([1, 2, 3], { tickangle: '45' })],
+      ['a break in the prefix', data([1, 2, 3], { tickprefix: 'a<br>' })],
+    ] as const) expect(edgeRoom(figure, 'bottom', { labels: false, title: true }), name).toBeUndefined()
+    expect(edgeRoom(data([1, 2, 3]), 'bottom', { labels: false, title: true })).toBeDefined()
+  })
+
+  it('members drawn on different edges keep native titles; ticks of a source-hidden member count (review gate A4)', () => {
+    const inset = withXY(p1, {}, { domain: [0.3, 1] })
+    const out = compose(wrap([inset, p1], { nrow: 1, axisTitles: 'collect' }), size)
+    expect(metaOf(out).annotations.filter(o => o.kind === 'axis-title')).toEqual([])
+    expect(metaOf(out).panels.map(p => ((out.layout[keyFromAxisId(p.axisMap.x!)] as Layout).title as Layout).text)).toEqual(['mpg', 'mpg'])
+    const ticked = withXY(p1, { showticklabels: false, ticks: 'outside', ticklen: 30 }, {})
+    const shared = compose(wrap([p1, ticked], { nrow: 1, axisTitles: 'collect' }), { ...size, margin: { b: 120 } })
+    const notes = shared.layout.annotations as Layout[]
+    const note = notes[metaOf(shared).annotations.findIndex((o, i) => o.kind === 'axis-title' && notes[i]!.text === 'mpg')]!
+    expect(-(note.yshift as number), 'clears the 30 px ticks').toBeGreaterThanOrEqual(30)
+  })
+
   it('a shared title that would leave the figure stays native: one plot per column keeps its own (Task 9, M4 gate)', () => {
     const tight = compose(wrap([p1, p1], { ncol: 2, axes: 'collect' }), { ...size, margin: { b: 4 } })
     expect(metaOf(tight).collectedAxes!.filter(r => r.kind === 'titles' && r.letter === 'x'), 'two single-plot columns form no run').toEqual([])
@@ -272,7 +309,14 @@ describe('data compared by content in compose (final review)', () => {
     expect(xRuns(compose(wrap([panel(xs, ys), panel(text, ys)], { ncol: 1, axes: 'collect' }), size))).toBe(0)
   })
 
-  it('the sample hash only picks what to compare: a difference between samples still counts; JSON-equal values match (maintainer review)', () => {
+  it('NaN and the infinities are their own values, not null: Plotly can draw NaN as a category (review gate A5)', () => {
+    const cats = (last: number | null): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x: ['a', 'b', 'c', last] as never, y: [1, 2, 3, 4] }], layout: {} })
+    expect(xRuns(compose(wrap([cats(NaN), cats(null)], { ncol: 1, axes: 'collect' }), size))).toBe(0)
+    expect(xRuns(compose(wrap([cats(Infinity), cats(null)], { ncol: 1, axes: 'collect' }), size))).toBe(0)
+    expect(xRuns(compose(wrap([cats(NaN), cats(NaN)], { ncol: 1, axes: 'collect' }), size))).toBe(1)
+  })
+
+  it('the sample hash only picks what to compare: a difference between samples still counts; -0 and 0 match (maintainer review)', () => {
     const long = Array.from({ length: 1000 }, (_, i) => i), y = Array.from({ length: 1000 }, (_, i) => Math.cos(i))
     const between = [...y]
     between[500] = 99 // between two sampled positions
@@ -284,6 +328,7 @@ describe('data compared by content in compose (final review)', () => {
     const nan = [...y] as Array<number | null>, nul = [...y] as Array<number | null>
     nan[3] = NaN
     nul[3] = null
-    expect(xRuns(compose(wrap([panel(long, nan as number[]), panel([...long], nul as number[])], { ncol: 1, axes: 'collect' }), size)), 'NaN and null write alike').toBe(1)
+    expect(xRuns(compose(wrap([panel(long, nan as number[]), panel([...long], nul as number[])], { ncol: 1, axes: 'collect' }), size)), 'NaN is not null (review gate A5)').toBe(0)
+    expect(xRuns(compose(wrap([panel(long, nan as number[]), panel([...long], [...nan] as number[])], { ncol: 1, axes: 'collect' }), size)), 'NaN equals NaN').toBe(1)
   })
 })

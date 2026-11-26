@@ -65,6 +65,11 @@ export function collectablePanel(figure: Figure): boolean {
   return ![...ids.x, ...ids.y].some(id => insideLabels(axisOf(figure, id)))
 }
 
+/** Trace types whose bins Plotly can share across matched axes. */
+const BINNED_ACROSS: ReadonlySet<string> = new Set(['histogram', 'histogram2d', 'histogram2dcontour'])
+/** An offset or alignment group Plotly lays out across matched axes: any non-empty name. */
+const grouped = (v: unknown) => (typeof v === 'string' || typeof v === 'number') && String(v) !== ''
+
 /** The axis a constraint names, read as Plotly reads it (`x1` is `x`); undefined for anything else. */
 const constraintOf = (ref: unknown) => {
   const parsed = parseAxisRef(ref)
@@ -88,6 +93,9 @@ export function eligibleAxis(figure: Figure, axis: string): boolean {
     const o = axisOf(figure, other)
     if ([o.matches, o.scaleanchor, o.overlaying].some(ref => constraintOf(ref) === axis)) return false
   }
+  // Plotly bins histograms and lays out offset or alignment groups across matched axes, so matching would change the
+  // other panels' counts and bars whatever the ranges (review gate A1).
+  if (figure.data.some(t => traceAxis(t, letter) === axis && (BINNED_ACROSS.has(traceType(t)) || grouped(t.offsetgroup) || grouped(t.alignmentgroup)))) return false
   if (a.anchor === 'free' || a.position !== undefined) return false
   if (a.visible === false || a.showticklabels === false || a.fixedrange === true) return false
   if (typeof a.mirror === 'string' && MIRRORED_TICKS.has(a.mirror)) return false
@@ -167,8 +175,14 @@ function readableDate(s: string): boolean {
   const t = new Date(Date.UTC(y, mo - 1, d, h, mi, se))
   return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d && t.getUTCHours() === h && t.getUTCMinutes() === mi && t.getUTCSeconds() === se
 }
-/** A finite number, or, on a date axis, a date string the package can read; anything else proves nothing. */
-const endpoint = (v: unknown, date: boolean) => (typeof v === 'number' && Number.isFinite(v)) || (date && typeof v === 'string' && readableDate(v))
+/**
+ * A finite number, or, on a date axis, a date string the package can read; anything else proves nothing. Plotly reads
+ * string ends in the axis's calendar (or the figure's), so a string proves a scale only in the Gregorian one (review
+ * gate).
+ */
+const endpoint = (v: unknown, date: boolean, gregorian: boolean) =>
+  (typeof v === 'number' && Number.isFinite(v)) || (date && gregorian && typeof v === 'string' && readableDate(v))
+const isGregorian = (calendar: unknown) => calendar === undefined || calendar === 'gregorian'
 
 /**
  * How this axis's scale can be proven equal to another's (spec §6.2, three admissible proofs).
@@ -198,7 +212,8 @@ export function rangeProof(input: AxisInput, options: { toggleSafe: boolean; poo
     // String ends are dates: on a date axis (explicit, or from the facts), or between identical traces (M3 gate), which
     // Plotly reads alike, as it saves a date zoom as strings.
     const date = type === 'date' || basis !== undefined
-    if (!endpoint(range[0], date) || !endpoint(range[1], date)) return { kind: 'none' }
+    const gregorian = isGregorian(a.calendar ?? (figure.layout ?? {}).calendar)
+    if (!endpoint(range[0], date, gregorian) || !endpoint(range[1], date, gregorian)) return { kind: 'none' }
     return { kind: 'fixed', range: [range[0] as number | string, range[1] as number | string], ...(basis !== undefined && { basis }) }
   }
   if (auto !== undefined && auto !== true && auto !== 'reversed') return { kind: 'none' }
@@ -221,17 +236,22 @@ function tracesKey(input: AxisInput, options: { toggleSafe: boolean; pooled?: bo
   if (indices.some(i => !['scatter', 'scattergl'].includes(traceType(figure.data[i]!)))) return undefined
   if (decorated(figure, axis)) return undefined
   if (!options.toggleSafe && toggleable(input, indices, options.pooled === true)) return undefined
-  const traces = indices.map(i => {
-    const { uid: _u, xaxis: _x, yaxis: _y, ...rest } = figure.data[i]!
-    return [rest, input.visible(i)]
-  })
   // In a composition a data array is written as its contents' number, so equal data gives equal keys without a
-  // serialisation of all of it on every compose (final review). A string with a NUL cannot be mistaken for data.
-  return stableJson([reversed(auto), traces], values => {
-    if (values.length < 16) return undefined
+  // serialisation of all of it on every compose (final review), and NaN is not taken for null, as JSON would take it
+  // (review gate A5). A string with a NUL cannot be mistaken for data. Each trace is written on its own, so the token
+  // sees the traces' own arrays and not the key's lists of traces.
+  const token = (values: ArrayLike<unknown>) => {
     const id = dataId(values)
     return id === undefined ? undefined : `\u0000data:${id}`
-  })
+  }
+  const traces: string[] = []
+  for (const i of indices) {
+    const { uid: _u, xaxis: _x, yaxis: _y, ...rest } = figure.data[i]!
+    const json = stableJson(rest, token)
+    if (json === undefined) return undefined
+    traces.push(`${json}\u0001${String(input.visible(i))}`)
+  }
+  return `${reversed(auto)}\u0002${traces.join('\u0002')}`
 }
 
 /** Whether two proofs show the same scale. */

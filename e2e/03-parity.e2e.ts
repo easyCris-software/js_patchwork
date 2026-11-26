@@ -217,10 +217,13 @@ async function gutterOf(page: Page, built: { recipe: api.Recipe; sources: api.So
  * The JS self-checks of axis collection (axis-collection spec §7.1): the drawn titles, counted and read per plot as the
  * R observer reads them, and the shortened-label control.
  */
-async function jsSelfChecks(page: Page, js: Record<string, Layout | { failed: string }>, plots: ReturnType<typeof makePlots>) {
+async function jsSelfChecks(page: Page, js: Record<string, Layout | { failed: string }>, plots: ReturnType<typeof makePlots>, r: Record<string, Layout>) {
   const layout = (id: string) => js[id] as Layout
   const each = (id: string, key: string) => layout(id).panels.map((_, k) => layout(id).observations[`p${k + 1}.${key}`])
   expect(each('long-axis-labels', 'xTitle')).toEqual(['', '', 'mpg', 'mpg'])
+  // Its partial verdict is declared for the y title count alone: every plot's ticks still agree with R's (review gate).
+  const rLong = r['long-axis-labels']!
+  for (const key of ['xTicks', 'yTicks']) expect(each('long-axis-labels', key), key).toEqual(rLong.panels.map((_, k) => rLong.observations[`p${k + 1}.${key}`]))
   // R stretches its y title beside the long labels, in a margin sized to them. The JS margin is fixed and the long labels
   // already overflow it, so a shared y title has no room; each row then keeps one title of its own (spec §6.4, M4 gate).
   expect(each('long-axis-labels', 'yTitle')).toEqual(['disp', '', 'disp', ''])
@@ -280,7 +283,7 @@ it('benchmark-parity: 41 cases against R patchwork, each verdict equal to its de
     await writeFile(resolve(OUT, 'js-parity.json'), JSON.stringify(js, null, 1))
 
     rSelfChecks(r)
-    await jsSelfChecks(page, js, plots)
+    await jsSelfChecks(page, js, plots, r)
     for (const c of CASES.filter(c => c.js && /\b(p3|pw)\b/.test(c.r))) {
       expect(rAll[c.id]?.upstreamGuide?.observations['guides.colorbars'], c.id).toBeGreaterThan(0)
       expect(rows.find(row => row.id === c.id)?.upstreamGuide, c.id).toBeDefined()
