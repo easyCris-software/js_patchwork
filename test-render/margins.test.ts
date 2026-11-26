@@ -127,6 +127,18 @@ describe.each(['plotly2', 'plotly4'])('automatic side margins drawn with %s', bu
     }
   }))
 
+  it('wide numbers written as text: converted, Plotly draws short numbers and the margin stays; strict, it draws the text and the margin grows (M3 gate)', () => open(async page => {
+    const wide = ['1000000000000', '2000000000000', '3000000000000']
+    const plot = (layout: Layout): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: wide }], layout: { ...layout, yaxis: { title: { text: 'v' } } } })
+    const converted = await look(page, compose(plot({}), size))
+    expect(converted.margin.l, 'numbers Plotly formats ask for nothing').toBe(60)
+    expect(converted.ticks.every(t => t.text.length < 13), 'drawn as formatted numbers, shorter than the text').toBe(true)
+    for (const t of converted.ticks) expect(inside(t.box, converted.svg), t.text).toBe(true)
+    const strict = await look(page, compose(plot({ autotypenumbers: 'strict' }), size))
+    expect(strict.ticks.map(t => t.text).sort(), 'drawn as written').toEqual(wide)
+    for (const t of strict.ticks) expect(inside(t.box, strict.svg), t.text).toBe(true)
+  }))
+
   it('the right side: a bare right axis grows to fit; beside its own legend strip it keeps 20 px', () => open(async page => {
     const right = withY(p5l, { side: 'right' })
     const bare = await look(page, compose(right, size))

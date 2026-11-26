@@ -181,8 +181,8 @@ function rSelfChecks(r: Record<string, Layout>) {
 /**
  * Renders a 2 × 2 composition and reads its interior gutter (the top row's second plot-area left less its first one's
  * right) and every drawn y tick label of an interior plot that lies outside its gutter, between the plot area to its
- * left and its own. The outer labels stand in the figure's fixed margin, which long labels can overflow (README,
- * Differences), so they are not read.
+ * left and its own. The outer labels stand in the figure's margin, which the margin tests check (README, Margins),
+ * so they are not read here. `margin` draws all three compositions at one margin, so only the gutter differs.
  */
 async function gutterOf(page: Page, built: { recipe: api.Recipe; sources: api.SourceMap }, margin?: { l: number; r: number }): Promise<{ gutter: number; outside: string[]; examined: number }> {
   const figure = api.composeRecipe(built.recipe, built.sources, { width: 960, height: 640, ...(margin && { margin }) })
