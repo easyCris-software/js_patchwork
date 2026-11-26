@@ -1,7 +1,8 @@
 // Axis collection drawn on both bundles (axis-collection plan, Tasks 8-9; spec §6.2, §6.5, §7). The geometry and the
 // ranges are measured from Plotly, never read from compose's metadata alone.
 import { describe, expect, it } from 'vitest'
-import { annotate, area, column, compose, spacer, wrap, type ComposeResult } from '../src/index'
+import { annotate, area, column, compose, composeRecipe, createRecipe, setAxisCollection, spacer, wrap, type ComposeResult } from '../src/index'
+import type { AxisCollection } from '../src/types'
 import type { ComposeMeta, Figure, Layout } from '../src/types'
 import { p1, shaped, size } from '../test/collect/fixtures'
 import { openPage } from './serve'
@@ -92,52 +93,73 @@ const withAxes = (figure: Figure, x: Layout, y: Layout): Figure => ({
 })
 const titled = (figure: Figure, x: string, y: string) => withAxes(figure, { title: { text: x } }, { title: { text: y } })
 
-type Scales = Record<string, { range: Array<number | string>; domain: number[] }>
-/** Every cartesian axis's drawn range and domain. */
+type Scale = { type: string; categories: string[]; range: Array<number | string>; domain: number[]; length: number; offset: number }
+/** Every cartesian axis as Plotly drew it: its type, categories, range and domain, and its length and offset in px. */
 const scalesOf = (page: import('playwright-core').Page, figure: ComposeResult) => page.evaluate(async f => {
   const gd = document.getElementById('chart') as any
   await (window as any).Plotly.newPlot(gd, f.data, f.layout)
-  const fl = gd._fullLayout, out: Record<string, { range: unknown[]; domain: number[] }> = {}
-  for (const key of Object.keys(fl).filter(k => /^[xy]axis\d*$/.test(k))) out[key] = { range: [...fl[key].range], domain: [...fl[key].domain] }
+  const fl = gd._fullLayout, out: Record<string, unknown> = {}
+  for (const key of Object.keys(fl).filter(k => /^[xy]axis\d*$/.test(k))) {
+    const a = fl[key]
+    out[key] = { type: a.type, categories: Array.isArray(a._categories) ? a._categories.map(String) : [], range: [...a.range], domain: [...a.domain], length: a._length, offset: a._offset }
+  }
   ;(window as any).Plotly.purge(gd)
   return out
-}, figure as any) as Promise<Scales>
+}, figure as any) as Promise<Record<string, Scale>>
+/** A figure composed with collection, or with every axis kept apart. */
+type Build = (axes: AxisCollection) => ComposeResult
 /**
- * The scale acceptance rule (review P1): drawn with collection, and again with independent axes at the same final
- * panel dimensions (the collection ties removed, each member's labels and ticks as its kept member draws them, which its
- * equal drawing key makes its own), every axis of both letters keeps its range and its domain, on both bundles.
+ * The scale acceptance rule (review P1, second maintainer review): the figure drawn with collection, and an independent
+ * control composed from the same inputs with `axes: 'keep'` and drawn at the collected panel dimensions (each axis at
+ * the collected figure's domain and position), draw every axis of both letters with the same type, categories, range
+ * and domain, on both bundles. The control shares nothing with the collected figure but its domains, so no range
+ * collection wrote is carried into it, and its data is the inputs' own (NaN and typed arrays survive). Each axis's
+ * length and offset are compared too, so the two are known to be drawn at the same size.
  */
-async function scaleChanges(page: import('playwright-core').Page, out: ComposeResult, label: string): Promise<string[]> {
-  const loose = JSON.parse(JSON.stringify(out)) as ComposeResult
-  for (const run of metaOf(out).collectedAxes ?? []) {
-    if (run.kind !== 'axes') continue
-    const kept = loose.layout[keyOf(run.kept.output)] as Layout
-    for (const m of run.members) {
-      const axis = loose.layout[keyOf(m.output)] as Layout
-      delete axis.matches
-      for (const key of ['showticklabels', 'ticks'] as const) { if (key in kept) axis[key] = kept[key]; else delete axis[key] }
-    }
+async function scaleChanges(page: import('playwright-core').Page, build: Build, label: string): Promise<string[]> {
+  const out = build('collect'), control = build('keep')
+  for (const [key, axis] of Object.entries(out.layout)) {
+    const own = control.layout[key]
+    if (!/^[xy]axis\d*$/.test(key) || !isObj(axis) || !isObj(own)) continue
+    control.layout[key] = { ...own, ...('domain' in axis && { domain: axis.domain }), ...('position' in axis && { position: axis.position }) }
   }
-  const [collected, apart] = [await scalesOf(page, out), await scalesOf(page, loose)]
-  const same = (a: number | string, b: number | string | undefined, tolerance: number) =>
+  // Console errors each drawing logs: collection may add none of its own to those Plotly logs for the input.
+  let logged = 0
+  const counted = (m: import('playwright-core').ConsoleMessage) => { if (m.type() === 'error') logged++ }
+  page.on('console', counted)
+  const collected = await scalesOf(page, out)
+  await page.waitForTimeout(20)
+  const collectedErrors = logged
+  const apart = await scalesOf(page, control)
+  await page.waitForTimeout(20)
+  page.off('console', counted)
+  const extra = collectedErrors > logged - collectedErrors ? [`${label}: ${collectedErrors} console errors collected, ${logged - collectedErrors} apart`] : []
+  const same = (a: unknown, b: unknown, tolerance: number) =>
     typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= tolerance : a === b
-  return Object.entries(collected).flatMap(([key, { range, domain }]) => {
+  const list = (a: unknown[], b: unknown[], tolerance: number) => a.length === b.length && a.every((v, i) => same(v, b[i], tolerance))
+  return [...extra, ...Object.entries(collected).flatMap(([key, c]) => {
     const other = apart[key]
     if (other === undefined) return [`${label}: ${key} only when collected`]
+    const differs = (what: string, ok: boolean, a: unknown, b: unknown) => (ok ? [] : [`${label}: ${key} ${what} ${JSON.stringify(a)} collected, ${JSON.stringify(b)} apart`])
     return [
-      ...(range.every((v, i) => same(v, other.range[i], 1e-9)) ? [] : [`${label}: ${key} range ${JSON.stringify(range)} collected, ${JSON.stringify(other.range)} apart`]),
-      ...(domain.every((v, i) => same(v, other.domain[i], 1e-12)) ? [] : [`${label}: ${key} domain ${JSON.stringify(domain)} collected, ${JSON.stringify(other.domain)} apart`]),
+      ...differs('type', c.type === other.type, c.type, other.type),
+      ...differs('categories', list(c.categories, other.categories, 0), c.categories, other.categories),
+      ...differs('range', list(c.range, other.range, 1e-9), c.range, other.range),
+      ...differs('domain', list(c.domain, other.domain, 1e-12), c.domain, other.domain),
+      ...differs('size', same(c.length, other.length, 1e-6) && same(c.offset, other.offset, 1e-6), [c.offset, c.length], [other.offset, other.length]),
     ]
-  })
+  })]
 }
+const isObj = (v: unknown): v is Layout => typeof v === 'object' && v !== null && !Array.isArray(v)
 const scatterOf = (x: Array<number | string>, y: number[], extra: Layout = {}): Figure =>
   ({ data: [{ type: 'scatter', mode: 'markers', x, y }], layout: { xaxis: { title: { text: 'x' } }, yaxis: { title: { text: 'y' } }, ...extra } })
 /**
- * The review's reproductions (P1, review gate A1), each a figure collection must leave at its independent scale, with
- * the number of axis runs each must form: none for a plot kept out, at least one where the rule is exercised, so the
- * oracle never passes because nothing was tied (review gate A2).
+ * The review's reproductions (P1, review gate A1, second maintainer review), each a figure collection must leave at its
+ * independent scale, with the number of axis runs each must form: none for a plot kept out, at least one where the rule
+ * is exercised, so the oracle never passes because nothing was tied (review gate A2). `noisy` cases are inputs Plotly
+ * itself logs console errors for, drawn collected or not; they run with those errors allowed (`PLOTLY_COMPLAINS`).
  */
-const SCALE_CASES: Array<[string, ComposeResult, number]> = (() => {
+const SCALE_CASES: Array<[string, Build, number, 'noisy'?]> = (() => {
   const stacked = (second: boolean): Figure => ({
     data: [{ type: 'scatter', showlegend: false, x: [1, 2, 3], y: [3, 6, 9], stackgroup: 'one' }, { type: 'scatter', showlegend: false, x: [1, 2, 3], y: [3, 6, 9], stackgroup: 'one', ...(second && { xaxis: 'x2' }) }],
     layout: second ? { xaxis2: { overlaying: 'x', side: 'top' } } : {},
@@ -146,30 +168,48 @@ const SCALE_CASES: Array<[string, ComposeResult, number]> = (() => {
   const rgb = Array.from({ length: 10 }, (_, r) => Array.from({ length: 10 }, (_, c) => [r * 25, c * 25, 128]))
   const ranged = { xaxis: { type: 'linear', range: [0, 10] }, yaxis: { type: 'linear', range: [0, 10] } }
   const inside = (key: 'xaxis' | 'yaxis') => withAxes(p1, key === 'xaxis' ? { ticklabelposition: 'inside' } : {}, key === 'yaxis' ? { ticklabelposition: 'inside' } : {})
-  const badDates = (year: number): Figure => scatterOf([`${year}-03-01`, `${year}-09-01`], [1, 2], { xaxis: { type: 'date', range: ['not a date', 'also not'] } })
+  const dated = (year: number, xaxis: Layout): Figure => scatterOf([`${year}-03-01`, `${year}-09-01`], [1, 2], { xaxis: { type: 'date', ...xaxis } })
   const fixed60 = { barmode: 'group', xaxis: { type: 'linear', range: [0, 60] } }
   const histogram = (x: number[]): Figure => ({ data: [{ type: 'histogram', x, alignmentgroup: 'True', offsetgroup: 'M', showlegend: false }], layout: fixed60 })
   const offsets = (groups: string[]): Figure => ({ data: groups.map((g, k) => ({ type: 'bar', x: [10, 30], y: [k + 1, k + 2], offsetgroup: g, showlegend: false })), layout: fixed60 })
   const grouped = (heights: number[][]): Figure => ({ data: heights.map(y => ({ type: 'bar', x: [10, 30], y, showlegend: false })), layout: fixed60 })
   const fixedScatter = (x: number[], y: number[]): Figure => scatterOf(x, y, { xaxis: { type: 'linear', range: [0, 40], title: { text: 'x' } } })
+  const cats = (last: unknown): Figure => scatterOf(['a', 'b', 'c', last] as never, [1, 2, 3, 4])
+  const stringX: Figure = { data: [{ type: 'scatter', mode: 'markers', x: '\u0000data:0' as never, y: [3, 4] }], layout: {} }
+  const column = (figures: Figure[]): Build => axes => compose(wrap(figures, { ncol: 1, axes }), size)
+  const row = (figures: Figure[]): Build => axes => compose(wrap(figures, { nrow: 1, axes }), size)
   return [
-    ['a second x axis in one panel, y collected', compose(wrap([stacked(false), stacked(true)], { nrow: 1, axes: 'collect' }), size), 0],
-    ['scaleanchor written as x1', compose(wrap([withAxes(tall, {}, { scaleanchor: 'x1' }), tall], { ncol: 1, axes: 'collect' }), size), 0],
-    ['an image trace beside a scatter, both fixed at [0, 10]', compose(wrap([{ data: [{ type: 'image', z: rgb }], layout: ranged }, { ...scatterOf([1, 9], [1, 9]), layout: ranged }], { ncol: 1, axes: 'collect' }), size), 0],
-    ['inside x tick labels', compose(wrap([inside('xaxis'), inside('xaxis')], { ncol: 1, axes: 'collect' }), size), 0],
-    ['inside y tick labels', compose(wrap([inside('yaxis'), inside('yaxis')], { nrow: 1, axes: 'collect' }), size), 0],
-    ['invalid date range ends over series in 2000 and 2020', compose(wrap([badDates(2000), badDates(2020)], { ncol: 1, axes: 'collect' }), size), 0],
-    ['grouped histograms with different data, both fixed at [0, 60]', compose(wrap([histogram([1, 1, 1, 1.5, 2, 2, 2.5, 3]), histogram([0, 9, 18, 27, 36, 45, 54, 60])], { ncol: 1, axes: 'collect' }), size), 0],
-    ['bars in different offset groups, both fixed at [0, 60]', compose(wrap([offsets(['a']), offsets(['a', 'b'])], { ncol: 1, axes: 'collect' }), size), 0],
+    ['a second x axis in one panel, y collected', row([stacked(false), stacked(true)]), 0],
+    ['scaleanchor written as x1', column([withAxes(tall, {}, { scaleanchor: 'x1' }), tall]), 0],
+    // Plotly honours the domain spelling: the y axis's range pools the x axis's (second maintainer review P1).
+    ['y matches written as x domain', column([withAxes(tall, {}, { matches: 'x domain' }), tall]), 0, 'noisy'],
+    ['an image trace beside a scatter, both fixed at [0, 10]', column([{ data: [{ type: 'image', z: rgb }], layout: ranged }, { ...scatterOf([1, 9], [1, 9]), layout: ranged }]), 0],
+    ['inside x tick labels', column([inside('xaxis'), inside('xaxis')]), 0],
+    ['inside y tick labels', row([inside('yaxis'), inside('yaxis')]), 0],
+    ['invalid date range ends over series in 2000 and 2020', column([dated(2000, { range: ['not a date', 'also not'] }), dated(2020, { range: ['not a date', 'also not'] })]), 0],
+    ['numeric date ends past what Plotly draws, over series in 2000 and 2020', column([dated(2000, { range: [1e19, 1e20] }), dated(2020, { range: [1e19, 1e20] })]), 0],
+    ['grouped histograms with different data, both fixed at [0, 60]', column([histogram([1, 1, 1, 1.5, 2, 2, 2.5, 3]), histogram([0, 9, 18, 27, 36, 45, 54, 60])]), 0],
+    ['bars in different offset groups, both fixed at [0, 60]', column([offsets(['a']), offsets(['a', 'b'])]), 0],
+    // A NaN in category data against the text the comparison once wrote for it, and a string against an array token.
+    ['category data ending in NaN against the text \u0000NaN', column([cats(NaN), cats('\u0000NaN')]), 0],
+    ['an x array against a string x reading as its token', column([scatterOf([1, 2], [3, 4]), stringX]), 0],
     // Tied, with different data: only the proof keeps their scales equal.
-    ['fixed ranges over different data', compose(wrap([fixedScatter([1, 5], [1, 2]), fixedScatter([10, 30], [100, 900])], { ncol: 1, axes: 'collect' }), size), 1],
-    ['grouped bars without offset groups, different heights, fixed at [0, 60]', compose(wrap([grouped([[1, 2]]), grouped([[5, 9], [3, 4]])], { ncol: 1, axes: 'collect' }), size), 1],
+    ['fixed ranges over different data', column([fixedScatter([1, 5], [1, 2]), fixedScatter([10, 30], [100, 900])]), 1],
+    ['grouped bars without offset groups, different heights, fixed at [0, 60]', column([grouped([[1, 2]]), grouped([[5, 9], [3, 4]])]), 1],
+    ['numeric date ends Plotly draws, over series in 2000 and 2020', column([dated(2000, { range: [946684800000, 1609459200000] }), dated(2020, { range: [946684800000, 1609459200000] })]), 1],
+    // Plotly refuses milliseconds on a world calendar and draws its default date range on both, tied or not.
+    ['numeric date ends on an Ethiopian calendar, over series in 2000 and 2020', column([dated(2000, { range: [946684800000, 1609459200000], calendar: 'ethiopian' }), dated(2020, { range: [946684800000, 1609459200000], calendar: 'ethiopian' })]), 1, 'noisy'],
+    // Tied over equal data: NaN equals NaN.
+    ['category data ending in NaN on both', column([cats(NaN), cats(NaN)]), 1],
   ]
 })()
 
+/** What Plotly logs for the noisy cases' inputs: a y axis matching `x domain`, and milliseconds on a world calendar. */
+const PLOTLY_COMPLAINS = /<rect> attribute x: Expected length, "NaN"|JS Dates and milliseconds are incompatible with world calendars/
+
 describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle => {
-  const open = (check: (page: import('playwright-core').Page) => Promise<void>) =>
-    openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, check)
+  const open = (check: (page: import('playwright-core').Page) => Promise<void>, options: { allow?: RegExp } = {}) =>
+    openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, check, options)
 
   it('the collected 2 × 2: plot areas follow the meta, headings clear every plot, frames stay, labels hide', () => open(async page => {
     const out = compose(wrap([p1, p1, p1, p1], { ncol: 2, axes: 'collect' }), size)
@@ -221,38 +261,23 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
 
   it('scale acceptance rule: collected and independent draw every axis with the same range and domain (review P1)', () => open(async page => {
     const changes: string[] = []
-    for (const [label, out] of [
-      ['the collected 2 × 2', compose(wrap([p1, p1, p1, p1], { ncol: 2, axes: 'collect' }), size)],
-      ['a column of three', compose(wrap([p1, p1, p1], { ncol: 1, axes: 'collect' }), size)],
-      ['the x = 100 shape', compose(wrap([p1, shaped(p1)], { ncol: 1, axes: 'collect' }), size)],
-      ...SCALE_CASES.map(([label, out]) => [label, out] as [string, ComposeResult]),
-    ] as Array<[string, ComposeResult]>) changes.push(...await scaleChanges(page, out, label))
+    for (const [label, build] of [
+      ['the collected 2 × 2', axes => compose(wrap([p1, p1, p1, p1], { ncol: 2, axes }), size)],
+      ['a column of three', axes => compose(wrap([p1, p1, p1], { ncol: 1, axes }), size)],
+      ['the x = 100 shape', axes => compose(wrap([p1, shaped(p1)], { ncol: 1, axes }), size)],
+      ...SCALE_CASES.filter(c => c[3] !== 'noisy').map(([label, build]) => [label, build] as [string, Build]),
+    ] as Array<[string, Build]>) changes.push(...await scaleChanges(page, build, label))
     expect(changes).toEqual([])
     // Each case ties what it should: an exclusion forms no run; a tie-forming case does, so the rule was exercised.
-    const runs = SCALE_CASES.map(([label, out, want]) => [label, (metaOf(out).collectedAxes ?? []).filter(r => r.kind === 'axes').length >= 1 ? Math.max(1, want) : 0, want])
+    const runs = SCALE_CASES.map(([label, build, want]) => [label, (metaOf(build('collect')).collectedAxes ?? []).filter(r => r.kind === 'axes').length >= 1 ? Math.max(1, want) : 0, want])
     expect(runs.filter(([, got, want]) => (want === 0 ? got !== 0 : got === 0)), 'cases that tied what they should not, or nothing').toEqual([])
   }))
 
-  it('independent-range oracle: without the collection ties, every member draws the same range at the same size', () => open(async page => {
-    for (const out of [
-      compose(wrap([p1, p1, p1, p1], { ncol: 2, axes: 'collect' }), size),
-      compose(wrap([p1, p1, p1], { ncol: 1, axes: 'collect' }), size),
-      // The measured counterexample: tied, the plain panel would widen to the shape's x = 100 (spec §6.2).
-      compose(wrap([p1, shaped(p1)], { ncol: 1, axes: 'collect' }), size),
-    ]) {
-      const collected = await draw(page, out)
-      const loose = JSON.parse(JSON.stringify(out)) as ComposeResult
-      for (const run of metaOf(out).collectedAxes!.filter(r => r.kind === 'axes'))
-        for (const m of run.members) delete (loose.layout[keyOf(m.output)] as Layout).matches
-      const apart = await draw(page, loose)
-      for (const run of metaOf(out).collectedAxes!.filter(r => r.kind === 'axes'))
-        for (const m of run.members) {
-          const [a, b] = [collected.ranges[keyOf(m.output)]!, apart.ranges[keyOf(m.output)]!]
-          expect(a[0]).toBeCloseTo(b[0]!, 9)
-          expect(a[1]).toBeCloseTo(b[1]!, 9)
-        }
-    }
-  }))
+  it('scale acceptance rule, for inputs Plotly itself logs errors for: collection changes no scale and adds no error', () => open(async page => {
+    const changes: string[] = []
+    for (const [label, build] of SCALE_CASES.filter(c => c[3] === 'noisy')) changes.push(...await scaleChanges(page, build, label))
+    expect(changes).toEqual([])
+  }, { allow: PLOTLY_COMPLAINS }))
 
   it('shared titles stand at the drawn axes, honour standoff, and never meet tick labels (review P2)', () => open(async page => {
     const measure = (out: ComposeResult) => page.evaluate(async f => {
@@ -396,13 +421,17 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
     for (const tag of tags) expect(seen.plots.filter(q => overlaps(tag.box, q)), `tag ${tag.text} overlaps a plot`).toEqual([])
   }))
 
-  it('a bare compose() figure with a toggleable legend is not autorange-collected: a legend click moves one plot only', () => open(async page => {
-    const toggly: Figure = {
-      data: [{ type: 'scatter', mode: 'markers', name: 'near', x: [1, 2], y: [1, 2] }, { type: 'scatter', mode: 'markers', name: 'far', x: [1, 50], y: [1, 50] }],
-      layout: { xaxis: { title: { text: 'x' } }, yaxis: { title: { text: 'y' } } },
-    }
-    const out = compose(wrap([toggly, toggly], { ncol: 1, axes: 'collect' }), size)
-    expect((metaOf(out).collectedAxes ?? []).filter(r => r.kind === 'axes')).toEqual([])
+  const toggly: Figure = {
+    data: [{ type: 'scatter', mode: 'markers', name: 'near', x: [1, 2], y: [1, 2] }, { type: 'scatter', mode: 'markers', name: 'far', x: [1, 50], y: [1, 50] }],
+    layout: { xaxis: { title: { text: 'x' } }, yaxis: { title: { text: 'y' } } },
+  }
+  // compose(), and composeRecipe() drawn in a plain Plotly host as the README's recipe example does (second maintainer review).
+  for (const [name, out] of [
+    ['a bare compose() figure', () => compose(wrap([toggly, toggly], { ncol: 1, axes: 'collect' }), size)],
+    ['composeRecipe() output', () => composeRecipe(setAxisCollection(createRecipe(['a', 'a'], { ncol: 1 }), 'g1', 'collect'), { a: toggly }, size)],
+  ] as const) it(`${name} with a toggleable legend is not autorange-collected: a legend click moves one plot only`, () => open(async page => {
+    const figure = out()
+    expect((metaOf(figure).collectedAxes ?? []).filter(r => r.kind === 'axes')).toEqual([])
     const read = () => page.evaluate(() => {
       const fl = (document.getElementById('chart') as any)._fullLayout
       return { x: [...fl.xaxis.range] as number[], x2: [...fl.xaxis2.range] as number[] }
@@ -414,7 +443,7 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
       const entry = Array.from(gd.querySelectorAll('.infolayer .legend .traces')).find((t: any) => t.textContent === 'far') as Element
       const r = entry.getBoundingClientRect()
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-    }, out as any)
+    }, figure as any)
     const before = await read()
     await page.mouse.click(at.x, at.y)
     await page.waitForTimeout(700) // Plotly waits out its double-click delay before a single click

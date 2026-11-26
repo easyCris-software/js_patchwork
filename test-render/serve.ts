@@ -69,12 +69,15 @@ export function useBrowser(): void {
   })
 }
 
-/** Opens `path`, waits for `ready`, runs `check`, and expects no page errors, console errors or failed requests. */
-export async function openPage(path: string, ready: () => unknown, check: (page: Page) => Promise<void>): Promise<void> {
+/**
+ * Opens `path`, waits for `ready`, runs `check`, and expects no page errors, console errors or failed requests.
+ * `allow` names console errors a check expects, such as those Plotly logs for an input it refuses.
+ */
+export async function openPage(path: string, ready: () => unknown, check: (page: Page) => Promise<void>, options: { allow?: RegExp } = {}): Promise<void> {
   const page = await served.browser!.newPage({ viewport: { width: 1000, height: 800 } })
   const errors: string[] = []
   page.on('pageerror', error => errors.push(`pageerror: ${error.message}`))
-  page.on('console', message => { if (message.type() === 'error') errors.push(`console: ${message.text()}`) })
+  page.on('console', message => { if (message.type() === 'error' && !options.allow?.test(message.text())) errors.push(`console: ${message.text()}`) })
   page.on('requestfailed', request => errors.push(`requestfailed: ${request.url()}`))
   page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()}: ${response.url()}`) })
   try {
