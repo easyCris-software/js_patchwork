@@ -27,6 +27,40 @@ it('fixed ranges prove a scale only when equal, finite, of a known type and not 
   expect(rangeProof({ ...panel({ xaxis: { type: 'category', range: [0, 2] } }), facts: { type: 'category', categories: ['a', 'b', 'c'] } }, safe).kind).toBe('fixed')
 })
 
+it('the whole panel stays out when either letter has a second axis, an image trace, or inside tick labels (review P1)', () => {
+  const scatter: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }
+  const secondX: Figure = { data: [scatter, { ...scatter, xaxis: 'x2' }], layout: { xaxis2: { overlaying: 'x', side: 'top' } } }
+  expect([eligibleAxis(secondX, 'y'), eligibleAxis(secondX, 'x')]).toEqual([false, false])
+  const image: Figure = { data: [{ type: 'image', z: [[[255, 0, 0], [0, 255, 0]]] }], layout: {} }
+  expect([eligibleAxis(image, 'x'), eligibleAxis(image, 'y')]).toEqual([false, false])
+  for (const key of ['xaxis', 'yaxis']) for (const position of ['inside', 'inside top', 'inside right']) {
+    const inside: Figure = { data: [scatter], layout: { [key]: { ticklabelposition: position } } }
+    expect([eligibleAxis(inside, 'x'), eligibleAxis(inside, 'y')], `${key} ${position}`).toEqual([false, false])
+  }
+  expect(eligibleAxis({ data: [scatter], layout: { xaxis: { ticklabelposition: 'outside left' } } }, 'x')).toBe(true)
+})
+
+it('an incoming constraint is read as Plotly reads its reference: x1 is x (review P1)', () => {
+  const scatter: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }
+  for (const ref of ['x', 'x1']) expect(eligibleAxis({ data: [scatter], layout: { yaxis: { scaleanchor: ref } } }, 'x'), ref).toBe(false)
+  expect(eligibleAxis({ data: [scatter], layout: { yaxis: { matches: 'y1' } } }, 'y')).toBe(false)
+})
+
+it('date range ends prove a scale only when they are dates the package can read (review P1)', () => {
+  const dated = (range: unknown[]) => rangeProof(panel({ xaxis: { type: 'date', range } }), safe)
+  expect(dated(['not a date', 'also not']).kind).toBe('none')
+  expect(dated(['2000-01-01', '2000-02-30']).kind).toBe('none')
+  expect(dated(['2000-13-01', '2001']).kind).toBe('none')
+  expect(dated(['2000-01-01', '2000-12-31 23:59:59.5']).kind).toBe('fixed')
+  expect(dated(['2000', '2000-06']).kind).toBe('fixed')
+  expect(dated(['2000-01-01T06:00', '2000-01-02']).kind).toBe('fixed')
+  expect(dated([946684800000, 978307200000]).kind).toBe('fixed')
+  // between identical traces on an axis of unknown type, the same rule holds
+  const zoomed = (range: unknown[]) => rangeProof(panel({ xaxis: { range } }), safe)
+  expect(zoomed(['bad', 'worse']).kind).toBe('none')
+  expect(zoomed(['2000-01-01', '2000-02-01']).kind).toBe('fixed')
+})
+
 it('a zoom saved as date strings keeps identical bare date axes provable (M3 gate)', () => {
   const dates = { type: 'scatter', mode: 'markers', x: ['2020-01-01', '2020-01-03'], y: [3, 4] }
   const zoomed = (range: unknown, extra: Partial<AxisInput> = {}) => rangeProof({ ...panel({ xaxis: { range } }, dates), ...extra }, safe)
@@ -79,7 +113,7 @@ it('ineligible axes break runs and keep their settings', () => {
     expect(drawingKey(panel({ xaxis }))).toBeNull()
   const twin: Figure = { data: [{ type: 'scatter', x: [1], y: [1] }, { type: 'scatter', x: [1], y: [1], yaxis: 'y2' }], layout: { yaxis2: { overlaying: 'y' } } }
   expect(eligibleAxis(twin, 'y')).toBe(false)
-  expect(eligibleAxis(twin, 'x')).toBe(true)
+  expect(eligibleAxis(twin, 'x')).toBe(false) // the whole panel stays out (review P1)
   expect(eligibleAxis({ data: [{ type: 'scatter', x: [1], y: [1] }], layout: { yaxis: { scaleanchor: 'x' } } }, 'x')).toBe(false) // a source target
   expect(eligibleAxis({ data: [{ type: 'pie', values: [1] }] }, 'x')).toBe(false) // no axis drawn
   const input = panel({ xaxis: { showticklabels: false } })

@@ -92,6 +92,67 @@ const withAxes = (figure: Figure, x: Layout, y: Layout): Figure => ({
 })
 const titled = (figure: Figure, x: string, y: string) => withAxes(figure, { title: { text: x } }, { title: { text: y } })
 
+type Scales = Record<string, { range: Array<number | string>; domain: number[] }>
+/** Every cartesian axis's drawn range and domain. */
+const scalesOf = (page: import('playwright-core').Page, figure: ComposeResult) => page.evaluate(async f => {
+  const gd = document.getElementById('chart') as any
+  await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+  const fl = gd._fullLayout, out: Record<string, { range: unknown[]; domain: number[] }> = {}
+  for (const key of Object.keys(fl).filter(k => /^[xy]axis\d*$/.test(k))) out[key] = { range: [...fl[key].range], domain: [...fl[key].domain] }
+  ;(window as any).Plotly.purge(gd)
+  return out
+}, figure as any) as Promise<Scales>
+/**
+ * The scale acceptance rule (review P1): drawn with collection, and again with independent axes at the same final
+ * panel dimensions (the collection ties removed, each member's labels and ticks as its kept member draws them, which its
+ * equal drawing key makes its own), every axis of both letters keeps its range and its domain, on both bundles.
+ */
+async function scaleChanges(page: import('playwright-core').Page, out: ComposeResult, label: string): Promise<string[]> {
+  const loose = JSON.parse(JSON.stringify(out)) as ComposeResult
+  for (const run of metaOf(out).collectedAxes ?? []) {
+    if (run.kind !== 'axes') continue
+    const kept = loose.layout[keyOf(run.kept.output)] as Layout
+    for (const m of run.members) {
+      const axis = loose.layout[keyOf(m.output)] as Layout
+      delete axis.matches
+      for (const key of ['showticklabels', 'ticks'] as const) { if (key in kept) axis[key] = kept[key]; else delete axis[key] }
+    }
+  }
+  const [collected, apart] = [await scalesOf(page, out), await scalesOf(page, loose)]
+  const same = (a: number | string, b: number | string | undefined, tolerance: number) =>
+    typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= tolerance : a === b
+  return Object.entries(collected).flatMap(([key, { range, domain }]) => {
+    const other = apart[key]
+    if (other === undefined) return [`${label}: ${key} only when collected`]
+    return [
+      ...(range.every((v, i) => same(v, other.range[i], 1e-9)) ? [] : [`${label}: ${key} range ${JSON.stringify(range)} collected, ${JSON.stringify(other.range)} apart`]),
+      ...(domain.every((v, i) => same(v, other.domain[i], 1e-12)) ? [] : [`${label}: ${key} domain ${JSON.stringify(domain)} collected, ${JSON.stringify(other.domain)} apart`]),
+    ]
+  })
+}
+const scatterOf = (x: Array<number | string>, y: number[], extra: Layout = {}): Figure =>
+  ({ data: [{ type: 'scatter', mode: 'markers', x, y }], layout: { xaxis: { title: { text: 'x' } }, yaxis: { title: { text: 'y' } }, ...extra } })
+/** The review's reproductions (P1), each a figure collection must leave at its independent scale. */
+const SCALE_CASES: Array<[string, ComposeResult]> = (() => {
+  const stacked = (second: boolean): Figure => ({
+    data: [{ type: 'scatter', showlegend: false, x: [1, 2, 3], y: [3, 6, 9], stackgroup: 'one' }, { type: 'scatter', showlegend: false, x: [1, 2, 3], y: [3, 6, 9], stackgroup: 'one', ...(second && { xaxis: 'x2' }) }],
+    layout: second ? { xaxis2: { overlaying: 'x', side: 'top' } } : {},
+  })
+  const tall = scatterOf([0, 5, 10], [0, 150, 300])
+  const rgb = Array.from({ length: 10 }, (_, r) => Array.from({ length: 10 }, (_, c) => [r * 25, c * 25, 128]))
+  const ranged = { xaxis: { type: 'linear', range: [0, 10] }, yaxis: { type: 'linear', range: [0, 10] } }
+  const inside = (key: 'xaxis' | 'yaxis') => withAxes(p1, key === 'xaxis' ? { ticklabelposition: 'inside' } : {}, key === 'yaxis' ? { ticklabelposition: 'inside' } : {})
+  const badDates = (year: number): Figure => scatterOf([`${year}-03-01`, `${year}-09-01`], [1, 2], { xaxis: { type: 'date', range: ['not a date', 'also not'] } })
+  return [
+    ['a second x axis in one panel, y collected', compose(wrap([stacked(false), stacked(true)], { nrow: 1, axes: 'collect' }), size)],
+    ['scaleanchor written as x1', compose(wrap([withAxes(tall, {}, { scaleanchor: 'x1' }), tall], { ncol: 1, axes: 'collect' }), size)],
+    ['an image trace beside a scatter, both fixed at [0, 10]', compose(wrap([{ data: [{ type: 'image', z: rgb }], layout: ranged }, { ...scatterOf([1, 9], [1, 9]), layout: ranged }], { ncol: 1, axes: 'collect' }), size)],
+    ['inside x tick labels', compose(wrap([inside('xaxis'), inside('xaxis')], { ncol: 1, axes: 'collect' }), size)],
+    ['inside y tick labels', compose(wrap([inside('yaxis'), inside('yaxis')], { nrow: 1, axes: 'collect' }), size)],
+    ['invalid date range ends over series in 2000 and 2020', compose(wrap([badDates(2000), badDates(2020)], { ncol: 1, axes: 'collect' }), size)],
+  ]
+})()
+
 describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle => {
   const open = (check: (page: import('playwright-core').Page) => Promise<void>) =>
     openPage(`examples/browser/index.html?plotly=${bundle}`, () => (window as any).__composeReady || (window as any).__composeError, check)
@@ -142,6 +203,17 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
       const hit = measured.ticks.filter(t => s.box.l < t.r && s.box.r > t.l && s.box.t < t.b && s.box.b > t.t)
       expect(hit, `${s.text} clears every tick label`).toEqual([])
     }
+  }))
+
+  it('scale acceptance rule: collected and independent draw every axis with the same range and domain (review P1)', () => open(async page => {
+    const changes: string[] = []
+    for (const [label, out] of [
+      ['the collected 2 × 2', compose(wrap([p1, p1, p1, p1], { ncol: 2, axes: 'collect' }), size)],
+      ['a column of three', compose(wrap([p1, p1, p1], { ncol: 1, axes: 'collect' }), size)],
+      ['the x = 100 shape', compose(wrap([p1, shaped(p1)], { ncol: 1, axes: 'collect' }), size)],
+      ...SCALE_CASES,
+    ] as Array<[string, ComposeResult]>) changes.push(...await scaleChanges(page, out, label))
+    expect(changes).toEqual([])
   }))
 
   it('independent-range oracle: without the collection ties, every member draws the same range at the same size', () => open(async page => {

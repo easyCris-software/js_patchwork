@@ -202,6 +202,17 @@ describe('collection in compose', () => {
   })
 })
 
+describe('scale safety in compose (review P1)', () => {
+  it('a panel with a second x axis keeps its y axis and its titles out of every run', () => {
+    const stacked = (second: boolean): Figure => ({
+      data: [{ type: 'scatter', showlegend: false, x: [1, 2, 3], y: [3, 6, 9], stackgroup: 'one' }, { type: 'scatter', showlegend: false, x: [1, 2, 3], y: [3, 6, 9], stackgroup: 'one', ...(second && { xaxis: 'x2' }) }],
+      layout: { xaxis: { title: { text: 'x' } }, yaxis: { title: { text: 'y' } }, ...(second && { xaxis2: { overlaying: 'x', side: 'top' } }) },
+    })
+    expect(metaOf(compose(wrap([stacked(false), stacked(true)], { nrow: 1, axes: 'collect' }), size)).collectedAxes).toEqual([])
+    expect(axisRunsOf(compose(wrap([stacked(false), stacked(false)], { nrow: 1, axes: 'collect' }), size)).map(r => r.letter), 'the same panels without the second axis collect y').toEqual(['y'])
+  })
+})
+
 describe('data compared by content in compose (final review)', () => {
   const panel = (x: ArrayLike<number | string>, y: ArrayLike<number>): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x, y }], layout: {} })
   const xs = Array.from({ length: 200 }, (_, i) => i), ys = Array.from({ length: 200 }, (_, i) => Math.sin(i))

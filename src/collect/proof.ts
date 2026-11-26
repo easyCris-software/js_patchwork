@@ -49,22 +49,44 @@ const MIRRORED_TICKS = new Set(['ticks', 'all', 'allticks'])
 /** Keys an axis drawing is compared without: its place, its range, its title, and render-only or link keys. */
 const NOT_DRAWING = new Set(['domain', 'anchor', 'position', 'side', 'overlaying', 'range', 'autorange', 'title', 'uirevision', 'matches', 'scaleanchor'])
 
+/** Tick labels drawn inside the plot (`ticklabelposition` 'inside', 'inside top', …). */
+const insideLabels = (a: Obj) => typeof a.ticklabelposition === 'string' && a.ticklabelposition.startsWith('inside')
+
 /**
- * Whether `axis` can take part in collection at all (spec §6.1). It cannot when the panel has another axis of that
- * letter (secondary or overlaying axes); when the source constrains it or targets it with `matches` or
- * `scaleanchor`; when it is free or explicitly positioned; when it is hidden, already has no tick labels, or is
- * locked (`fixedrange`); or when hiding its ticks would change mirrored or minor ticks.
+ * Whether a panel can take part in collection at all, axes and titles alike (review P1): exactly one axis of each
+ * letter, so no trace or constraint reaches another subplot of the panel; no image trace, which constrains its axes'
+ * aspect ratio without saying so; and no tick labels drawn inside the plot, whose padding Plotly works out
+ * differently once axes are matched, changing the other axis's range too.
+ */
+export function collectablePanel(figure: Figure): boolean {
+  const ids = discoverAxes(figure)
+  if (ids.x.length !== 1 || ids.y.length !== 1) return false
+  if (figure.data.some(t => t.type === 'image')) return false
+  return ![...ids.x, ...ids.y].some(id => insideLabels(axisOf(figure, id)))
+}
+
+/** The axis a constraint names, read as Plotly reads it (`x1` is `x`); undefined for anything else. */
+const constraintOf = (ref: unknown) => {
+  const parsed = parseAxisRef(ref)
+  return parsed !== null && !parsed.domain ? parsed.axis : undefined
+}
+
+/**
+ * Whether `axis` can take part in collection at all (spec §6.1). It cannot when its panel cannot (`collectablePanel`:
+ * secondary or overlaying axes of either letter, an image trace, inside tick labels); when the source constrains it
+ * or targets it with `matches` or `scaleanchor`; when it is free or explicitly positioned; when it is hidden, already
+ * has no tick labels, or is locked (`fixedrange`); or when hiding its ticks would change mirrored or minor ticks.
  */
 export function eligibleAxis(figure: Figure, axis: string): boolean {
   const letter = axis[0] as 'x' | 'y'
   const ids = discoverAxes(figure)
-  if (ids[letter].length !== 1 || ids[letter][0] !== axis) return false
+  if (!collectablePanel(figure) || ids[letter][0] !== axis) return false
   const a = axisOf(figure, axis)
   if (a.overlaying !== undefined || a.matches !== undefined || a.scaleanchor !== undefined) return false
   for (const other of [...ids.x, ...ids.y]) {
     if (other === axis) continue
     const o = axisOf(figure, other)
-    if (o.matches === axis || o.scaleanchor === axis || o.overlaying === axis) return false
+    if ([o.matches, o.scaleanchor, o.overlaying].some(ref => constraintOf(ref) === axis)) return false
   }
   if (a.anchor === 'free' || a.position !== undefined) return false
   if (a.visible === false || a.showticklabels === false || a.fixedrange === true) return false
@@ -135,8 +157,18 @@ function decorated(figure: Figure, axis: string) {
   return false
 }
 
-/** A finite number, or a string (for an explicit date axis). */
-const endpoint = (v: unknown, date: boolean) => (typeof v === 'number' && Number.isFinite(v)) || (date && typeof v === 'string' && v !== '')
+/** A date string read the same way by both Plotly versions: yyyy[-mm[-dd[ hh[:mm[:ss[.s]]]]]], with ' ' or 'T'. */
+const DATE = /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:[ T](\d{2})(?::(\d{2})(?::(\d{2})(?:\.\d+)?)?)?)?)?)?$/
+/** Whether a string is such a date with real calendar values (review P1: Plotly ignores an invalid range end). */
+function readableDate(s: string): boolean {
+  const m = DATE.exec(s)
+  if (m === null) return false
+  const [y, mo, d, h, mi, se] = [m[1], m[2] ?? '01', m[3] ?? '01', m[4] ?? '00', m[5] ?? '00', m[6] ?? '00'].map(Number) as [number, number, number, number, number, number]
+  const t = new Date(Date.UTC(y, mo - 1, d, h, mi, se))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d && t.getUTCHours() === h && t.getUTCMinutes() === mi && t.getUTCSeconds() === se
+}
+/** A finite number, or, on a date axis, a date string the package can read; anything else proves nothing. */
+const endpoint = (v: unknown, date: boolean) => (typeof v === 'number' && Number.isFinite(v)) || (date && typeof v === 'string' && readableDate(v))
 
 /**
  * How this axis's scale can be proven equal to another's (spec §6.2, three admissible proofs).

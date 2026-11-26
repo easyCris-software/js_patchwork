@@ -21,7 +21,7 @@ import type {
 import type { AxisFacts } from './recipe/types'
 import { effectiveCollection } from './collect/options'
 import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
-import type { AxisInput } from './collect/proof'
+import { collectablePanel, type AxisInput } from './collect/proof'
 import type { RunCell } from './collect/runs'
 import { collectedGaps, edgeRoom, titleSize, type RoomCell } from './collect/room'
 
@@ -422,11 +422,15 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   let collectionSet = false as boolean
   const linkOf = new Map<string, string>()
   for (const link of internal.links ?? []) for (const m of link.members) linkOf.set(`${m.panel}|${m.axis}`, link.id)
-  /** A panel's primary axes as the proofs see them: one per letter, only when it has a single axis of that letter. */
+  /**
+   * A panel's axes as the proofs see them: one per letter, and none at all, axes and titles alike, for a panel that
+   * cannot collect (secondary axes of either letter, an image trace, inside tick labels; review P1).
+   */
   const axisInputsOf = (node: PanelNode): AxisInput[] => {
     const ids = discoverAxes(node.figure)
+    const collectable = collectablePanel(node.figure)
     return (['x', 'y'] as const).flatMap(letter => {
-      if (ids[letter].length !== 1) return []
+      if (!collectable || ids[letter].length !== 1) return []
       const axis = ids[letter][0]!
       const facts = node.id === undefined ? undefined : internal.axisFacts?.get(node.id)?.[axis]
       const link = node.id === undefined ? undefined : linkOf.get(`${node.id}|${axis}`)
