@@ -1,10 +1,19 @@
 # js-patchwork
 
-Compose existing [Plotly](https://plotly.com/javascript/) figures into **one** figure, with the layout rules of the R package [patchwork](https://patchwork.data-imaginist.com): grids, nesting, relative sizes, design strings, A/B/C tags and collected legends.
+Compose existing [Plotly](https://plotly.com/javascript/) figures into **one** figure, with the layout rules of the R package [patchwork](https://patchwork.data-imaginist.com).
 
-- **Input and output are plain Plotly figure JSON** (`{ data, layout }`). You render or export the result with your own Plotly.
-- **Zero runtime dependencies.** The core runs in Node. The optional browser editor uses the DOM and the Plotly instance supplied by its host.
-- **Your figures are never mutated**: data arrays are shared, not copied, so composing large figures is cheap.
+![Three plots composed into one figure: two stacked line plots beside a bar chart, tagged A, B and C, with a title and a caption](docs/images/example.png)
+
+## Features
+
+- **Layouts.** Grids (`ncol`, `nrow`, `byrow`), nesting with `row`, `column` and `wrap`, relative `widths` and `heights`, design strings such as `"AAB\nCCB"` or `area()`s, and spacers.
+- **Annotation.** A figure title, subtitle and caption, and A/B/C tags (or a/b/c, 1/2/3, roman numerals, your own labels) across nested levels.
+- **Legends and colour bars.** Each plot keeps its own, with room set aside beside it. `guides: 'collect'` pools a group's legends into one, merging identical entries, and shows identical colour bars and shared colour scales once.
+- **Axes and axis titles.** `axes: 'collect'` draws an axis and its title once for a row or column of plots, wherever it can prove the plots share a scale.
+- **Recipes.** A small JSON document describes a composition and its edits: titles, axis labels, zooms, notes, linked axes, legend clicks. It rebuilds the same figure in the browser or in Node.
+- **Editor.** In the browser, drag panels, legends and colour bars, edit text in place, add notes, match appearance, even out sizes, copy and link ranges, collect axes, undo, save, reopen and export an image.
+- **Plain Plotly in and out.** Input and output are Plotly figure JSON (`{ data, layout }`), drawn by your own Plotly; plotly.js 2.35 and 4.3 are tested. Zero runtime dependencies: the core runs in Node. Your figures are never mutated, and data arrays are shared, not copied, so composing large figures is cheap.
+- **Checked against R.** 41 layout cases from patchwork's own tests are drawn by both and compared: 20 match, 1 partly matches, and 20 use features not supported yet ([report](docs/benchmarks/v0.2-r-vs-js-patchwork.md)).
 
 ## Install
 
@@ -17,13 +26,15 @@ npm i js-patchwork
 ```js
 import { annotate, column, compose, row } from 'js-patchwork'
 
-const growth = { data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: [2, 4, 3] }], layout: { title: { text: 'Growth' } } }
-const decline = { data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: [5, 3, 2] }], layout: { title: { text: 'Decline' } } }
-const counts = { data: [{ type: 'bar', x: ['p', 'q', 'r'], y: [3, 5, 4] }], layout: { title: { text: 'Counts' } } }
+const line = (y, color) => ({ type: 'scatter', mode: 'lines+markers', x: [1, 2, 3, 4], y, marker: { color, size: 9 }, line: { color } })
+const growth = { data: [line([2, 4, 3, 5], '#d95f02')], layout: { title: { text: 'Growth' } } }
+const decline = { data: [line([5, 3, 4, 2], '#7570b3')], layout: { title: { text: 'Decline' } } }
+const counts = { data: [{ type: 'bar', x: ['p', 'q', 'r'], y: [3, 5, 4], marker: { color: '#1b9e77' } }], layout: { title: { text: 'Counts' } } }
 
-// Two stacked panels beside one tall panel, tagged A, B, C.
+// Two stacked panels beside one tall panel, tagged A, B, C: the figure at the top of this page.
 const { data, layout, warnings } = compose(
-  annotate(row(column(growth, decline), counts), { tagLevels: 'A', title: 'Example' }),
+  annotate(row(column(growth, decline), counts), { tagLevels: 'A', title: 'Example', caption: 'Source: example data' }),
+  { width: 960, height: 540 },
 )
 Plotly.newPlot('chart', data, layout)
 ```
@@ -74,6 +85,14 @@ Try the [composition example](examples/browser/index.html) or the [interactive e
 
 ## Legends and colour bars
 
+```js
+compose(annotate(wrap([power, weight, lighter, heavier], { ncol: 2, guides: 'collect' }), { title: 'Collected legend and colour bar' }))
+```
+
+![Two scatter plots of mtcars coloured by cylinder count share one legend, and two heatmaps of car counts by cylinders and gears share one colour bar](docs/images/guides.png)
+
+The two scatter plots list the same three entries, so the collected legend lists them once; the two heatmaps use the same colour scale with the same fixed range (`coloraxis` with `cmin` and `cmax`), so they share one bar.
+
 - **Legends.** A plot shows a legend exactly when Plotly would show one for it drawn alone, so a single-trace plot shows none. Each legend is its own Plotly legend, beside its plot. `guides: 'collect'` pools a group's legends into one beside the group, merging identical entries: same name, type and explicit colour and style. Entries merge whether their traces are drawn or hidden in the legend (`'legendonly'`), so a legend click never splits a merged entry; a trace with `visible: false` never merges. When one merged entry stands for traces some of which are drawn and some hidden, compose warns (`legends-merged`), since a click then shows or hides them together. To list identical entries apart, set `mergeLegends: false` on the group that starts the collect scope (`setMergeLegends` in a recipe). With `groupclick: 'toggleitem'` each plot keeps its own entry. Each legend is capped at its strip's height (`legend.maxheight`): on plotly.js 3.1 and later a taller legend scrolls in the browser, and a static image export (`toImage`) clips it; plotly.js 2 ignores the cap. A pie's slice labels stay in its own legend; a slice click is figure-wide.
 - **Which traces draw a colour bar.** js-patchwork reserves room for exactly the bars Plotly draws (`visibleColourBars`, checked against both Plotly versions):
   - heatmaps, contours and 2-D histograms draw one unless `showscale: false`, or a contour's `contours.coloring` is `'none'`;
@@ -93,6 +112,10 @@ When plots in a group share an axis, the group can draw it once, as `plot_layout
 ```js
 compose(wrap([a, b, c, d], { ncol: 2, axes: 'collect' }))   // titles follow: axisTitles defaults to the axes setting
 ```
+
+![Four mtcars scatter plots, tagged A to D, on the same fixed horsepower and miles-per-gallon ranges: tick labels only on the outer edges, one x title, one y title and one collected legend](docs/images/axes.png)
+
+These four plots fix the same ranges (horsepower 30–350, miles per gallon 8–36), so collection can prove they share a scale even with a legend that can hide traces; with `guides: 'collect'` too, they draw one legend.
 
 - **Options.** `axes` and `axisTitles` each take `'keep'` (the default), `'collect'`, `'collect_x'` or `'collect_y'`. A missing `axisTitles` follows `axes`, so `axisTitles` alone collects titles and nothing else. They apply to the group's own placed plots; a nested group has its own settings and breaks its parent's runs.
 - **Runs.** As in patchwork, x axes run down a column and the bottom one (or the top one, for a top axis) is kept; y axes run along a row and the left one (or right one) is kept. Members need the same span and aligned edges. A track with no plot on that side does not break a run; a hole in a track that has plots does.
@@ -151,7 +174,9 @@ const reopened = parseRecipe(JSON.parse(saved))
 
 ## Editor
 
-`js-patchwork/editor` turns a recipe into an editable figure in the browser: drag plot cards to rearrange them, click axis titles and figure text to edit them, add notes anywhere, run consistency commands, undo, save and export. It is compatible with plotly.js 2.x–4.x and framework-neutral; you pass in your own Plotly.
+`js-patchwork/editor` turns a recipe into an editable figure in the browser: drag plot cards to rearrange them, click axis titles and figure text to edit them, add notes anywhere, run consistency commands, undo, save and export. It works with plotly.js 2.x to 4.x (tested on 2.35.2 and 4.3.0) and with any framework; you pass in your own Plotly.
+
+![The editor demo: a toolbar of commands above three panels, with faint placeholders where an axis or plot title can be typed](docs/images/editor.png)
 
 ```js
 import { createEditor } from 'js-patchwork/editor'
@@ -221,7 +246,7 @@ function FigureEditor({ recipe, sources, onSave }) {
 - **Plotly domains instead of ggplot alignment.** Panels are placed by axis domains. Gaps are fixed fractions of the figure rather than measured from label text, so very long axis labels can need a larger `gap`.
 - **Guide sizes are estimated.** patchwork measures each guide; js-patchwork estimates a legend's box from its labels, using per-character widths measured in Chromium (the wider of Verdana and Arial, Plotly's fallback fonts). Markup is measured as Plotly draws it (tags and entities as their text, the widest line of a `<br>`); wide East Asian characters take 1 em, combining marks none, and any other character 0.7 em. A legend drawn bold or in another font can still be wider than its strip; the editor measures such a legend and corrects its room once (see [Legends and colour bars](#legends-and-colour-bars)).
 - A horizontal legend wider than its plot's cell can overlap its neighbour; compose warns `guides-crowded` naming the plot (a plot alone in the figure never warns). For a publication export, check the figure at its final dimensions. A wider canvas, shorter legend labels, or moving a guide can free space. Dragging a colour bar out of a shared strip can also lengthen it as its plot reclaims the strip.
-- The [guide-layout research and decisions](docs/benchmarks/v0.2-guide-decisions.md) record which cases were checked against both supported Plotly versions, the remaining export and sizing limits, and the next R parity milestone.
+- The [guide-layout research and decisions](docs/benchmarks/v0.2-guide-decisions.md) record which guide cases were checked against both supported Plotly versions, and the export and sizing limits that remain.
 - **A plot the design has no area for takes no guide room.** patchwork collects guides before it drops such plots, so their guides can still be drawn; js-patchwork collects only from the plots it places, and warns `dropped-panels`.
 - **Conflicting chart modes are refused.** A stacked-bar panel next to a grouped-bar panel throws `mode-conflict` instead of silently changing one of them. Pass `onModeConflict: 'first'` to keep the first and get a warning.
 - Histogram bin groups and pie, funnel-area and violin scaling groups are kept within each source panel. Trace and shape legend groups preserve their relationships within that panel.
@@ -242,14 +267,8 @@ function FigureEditor({ recipe, sources, onSave }) {
 - `npm run test:render` builds the package and runs the browser tests headless in Chromium, on plotly.js 2 and 4.
 - `npm run mutate` runs StrykerJS mutation testing on the Node suite (about an hour on 12 workers; [v0.3 report](docs/benchmarks/v0.3-mutation-report.md)).
 - `npm run e2e` builds and runs the end-to-end suite in a visible Chromium window (100 ms slow motion), recording a video and a final screenshot of every feature walkthrough under `e2e/artifacts/`. Set `E2E_HEADLESS=1` to run the same suite headless.
-- The suite ends with a head-to-head against R patchwork: 41 layout cases from patchwork's own tests and a timing comparison. It needs R with ggplot2, patchwork, ragg, svglite and jsonlite. It runs `Rscript` from your `PATH`; set `RSCRIPT` to its full path otherwise. The report is written to [`docs/benchmarks/v0.2-r-vs-js-patchwork.md`](docs/benchmarks/v0.2-r-vs-js-patchwork.md).
-
-On the v0.2 editor benchmark, swapping two panels in a figure with nine 100,000-point scattergl panels
-took 46.0 ms on Plotly 2 and 98.9 ms on Plotly 4 from drop to redraw. These are individual observations
-from the Task 18 run, separate from the five-trial SVG export benchmark above.
-
-The R report scores both the layout fixtures and the same cases with upstream's original colour bar.
-The latter is the closer comparison for a figure you intend to publish.
+- The suite ends with a head-to-head against R patchwork: 41 layout cases from patchwork's own tests and a timing comparison. It needs R with ggplot2, patchwork, ragg, svglite and jsonlite. It runs `Rscript` from your `PATH`; set `RSCRIPT` to its full path otherwise. The report is written to [`docs/benchmarks/v0.2-r-vs-js-patchwork.md`](docs/benchmarks/v0.2-r-vs-js-patchwork.md). It scores the layout fixtures and, separately, the same cases with upstream's original colour bar, the closer comparison for a figure you intend to publish.
+- `node --experimental-strip-types scripts/readme-images.ts`, after `npm run build`, redraws this README's images in `docs/images/`.
 
 ## Roadmap
 
