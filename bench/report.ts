@@ -53,6 +53,7 @@ export function renderReport(input: { parity: ParityRow[]; rPerf: PerfFile; jsPe
     '')
 
   out.push('## Parity by case', '',
+    'The layout and upstream-guide verdicts below passed separately on Plotly.js 2.35.2 and 4.3.0 against the same R measurements. The timing comparison uses Plotly.js 2.35.2.', '',
     'Each case re-creates one of patchwork\'s snapshot tests (tests/testthat at 6b1d88c). `required` lists the observations compared beyond geometry and titles; `p*.` means every panel.', '',
     table(['group', 'id', 'reference', 'required', 'expected layout', 'measured layout', 'upstream guide', 'reasons'], parity.map(p => [
       p.group, p.id, p.mirrors, p.required.length > 0 ? p.required.join(', ') : '—', p.expected,

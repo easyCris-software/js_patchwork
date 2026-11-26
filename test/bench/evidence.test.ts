@@ -6,10 +6,10 @@ import { missingWalkthroughs, publishReport } from '../../e2e/evidence'
 import { FEATURES } from '../../e2e/features'
 
 it('requires both bundles for every editor and the producing benchmark lanes', () => {
-  const covered = FEATURES.flatMap(({ id, area }) => (area === 'benchmark' ? ['plotly2'] : ['plotly2','plotly4']).map(bundle => ({ id, bundle })))
+  const covered = FEATURES.flatMap(({ id, area }) => (area === 'benchmark' && id !== 'benchmark-parity' ? ['plotly2'] : ['plotly2','plotly4']).map(bundle => ({ id, bundle })))
   expect(missingWalkthroughs(covered)).toEqual([])
   const missing = covered.filter(c => c.id !== 'benchmark-parity' && !(c.id === 'editor-export' && c.bundle === 'plotly4'))
-  expect(missingWalkthroughs(missing)).toEqual(['editor-export on plotly4', 'benchmark-parity on plotly2'])
+  expect(missingWalkthroughs(missing)).toEqual(['editor-export on plotly4', 'benchmark-parity on plotly2', 'benchmark-parity on plotly4'])
 })
 
 it('only promotes a successful current run candidate, preserving the previous report on failure', async () => {

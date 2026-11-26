@@ -16,7 +16,11 @@ it('benchmark-report: writes the R vs js-patchwork report from this run', () =>
     expect(missingWalkthroughs(JSON.parse(await readFile(COVERED, 'utf8')), false)).toEqual([])
     const read = async <T>(file: string) => JSON.parse(await readFile(resolve(OUT, file), 'utf8')) as T
     const parity = await read<ParityRow[]>('parity.json')
+    const parity4 = await read<ParityRow[]>('plotly4/parity.json')
+    const verdicts = (rows: ParityRow[]) => rows.map(row => [row.id, row.verdict, row.upstreamGuide?.verdict])
     expect(checkExpectations(parity)).toEqual([])
+    expect(checkExpectations(parity4)).toEqual([])
+    expect(verdicts(parity4)).toEqual(verdicts(parity))
     const rPerf = await read<PerfFile>('r-perf.json'), jsPerf = await read<PerfFile>('js-perf.json')
     expect([...perfProblems(rPerf), ...perfProblems(jsPerf)]).toEqual([])
     const environment = {

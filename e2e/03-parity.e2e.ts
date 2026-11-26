@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { Page } from 'playwright-core'
-import { expect, it } from 'vitest'
+import { beforeAll, expect, it } from 'vitest'
 import { CASES, type Case } from '../bench/cases'
 import { checkExpectations, guideContainers, compareLayouts, readingOrder, type Layout, type ParityRow, type Rect } from '../bench/compare'
 import { makePlots, type Mtcars } from '../bench/plots'
@@ -240,6 +240,13 @@ async function jsSelfChecks(page: Page, js: Record<string, Layout | { failed: st
   const yaxis = plots.p5l.layout!.yaxis as { tickvals: number[] }
   const short = { ...plots.p5l, layout: { ...plots.p5l.layout, yaxis: { ...yaxis, ticktext: yaxis.tickvals.map(v => `a ${v}`) } } }
   const built = c.js!(plots, api)
+  // The default-margin comparison above stays unchanged. Verify the documented fallback is reversible:
+  // giving these same long labels and their title enough outer room produces one drawn y title.
+  const roomy = api.composeRecipe(built.recipe, built.sources, { width: 960, height: 640, margin: { l: 260 } })
+  const withRoom = await measureJs(page, roomy)
+  expect(withRoom.observations['axisTitles.y']).toBe(1)
+  expect(withRoom.panels.map((_, k) => withRoom.observations[`p${k + 1}.yTitle`])).toEqual(['disp', '', 'disp', ''])
+
   const long = await gutterOf(page, built), control = await gutterOf(page, c.js!({ ...plots, p5l: short }, api))
   const apart = await gutterOf(page, { ...built, recipe: api.setAxisCollection(built.recipe, built.recipe.root.id, undefined, undefined) })
   expect(Math.abs(long.gutter - control.gutter), `gutter ${long.gutter.toFixed(1)} px with long labels, ${control.gutter.toFixed(1)} px shortened`).toBeLessThan(1)
@@ -248,12 +255,17 @@ async function jsSelfChecks(page: Page, js: Record<string, Layout | { failed: st
   expect(Math.min(long.examined, control.examined), 'interior labels read').toBeGreaterThan(0)
 }
 
-it('benchmark-parity: 41 cases against R patchwork, each verdict equal to its declaration', () =>
-  feature('benchmark-parity', 'plotly2', 'compose', async page => {
-    await mkdir(resolve(OUT, 'js'), { recursive: true })
-    runR('bench/r/common.R', OUT)
-    await writeFile(resolve(OUT, 'cases.json'), JSON.stringify(CASES.map(c => ({ id: c.id, r: c.r, measure: c.expected !== 'unsupported' }))))
-    runR('bench/r/parity.R', OUT)
+beforeAll(async () => {
+  runR('bench/r/common.R', OUT)
+  await writeFile(resolve(OUT, 'cases.json'), JSON.stringify(CASES.map(c => ({ id: c.id, r: c.r, measure: c.expected !== 'unsupported' }))))
+  runR('bench/r/parity.R', OUT)
+}, 600_000)
+
+it.each(['plotly2', 'plotly4'] as const)('benchmark-parity: 41 cases against R patchwork on %s', bundle =>
+  feature('benchmark-parity', bundle, 'compose', async page => {
+    const dir = bundle === 'plotly2' ? OUT : resolve(OUT, bundle)
+    const screenshots = resolve(dir, 'js')
+    await mkdir(screenshots, { recursive: true })
     const rAll = JSON.parse(await readFile(resolve(OUT, 'r-parity.json'), 'utf8')) as Record<string, Layout & { error?: string; upstreamGuide?: Layout }>
     const plots = makePlots(JSON.parse(await readFile(resolve(OUT, 'mtcars.json'), 'utf8')) as Mtcars)
 
@@ -268,19 +280,19 @@ it('benchmark-parity: 41 cases against R patchwork, each verdict equal to its de
       if (!measured || measured.error || !measured.panels) throw new Error(`R did not measure ${c.id}: ${measured?.error ?? 'no entry'}`)
       r[c.id] = measured
       const { recipe, sources } = c.js(plots, api)
-      js[c.id] = await measureCase(page, recipe, sources, resolve(OUT, 'js', `${c.id}.png`))
+      js[c.id] = await measureCase(page, recipe, sources, resolve(screenshots, `${c.id}.png`))
       const { verdict, notes } = compared(r[c.id]!, js[c.id]!, c.required)
       // Upstream's guide: the same recipe with p3 drawing its bar (pw is built from the p3 key, so it follows).
       let upstreamGuide: ParityRow['upstreamGuide']
       if (measured.upstreamGuide) {
         const variant = c.js({ ...plots, p3: plots.p3_bar }, api)
-        js[`${c.id}:upstream`] = await measureCase(page, variant.recipe, variant.sources, resolve(OUT, 'js', `${c.id}-upstream-guide.png`))
+        js[`${c.id}:upstream`] = await measureCase(page, variant.recipe, variant.sources, resolve(screenshots, `${c.id}-upstream-guide.png`))
         upstreamGuide = compared(measured.upstreamGuide, js[`${c.id}:upstream`]!, [...new Set([...c.required, 'guides.colorbars'])])
       }
       rows.push({ ...base, verdict, notes, ...(upstreamGuide && { upstreamGuide }) })
     }
-    await writeFile(resolve(OUT, 'parity.json'), JSON.stringify(rows, null, 1))
-    await writeFile(resolve(OUT, 'js-parity.json'), JSON.stringify(js, null, 1))
+    await writeFile(resolve(dir, 'parity.json'), JSON.stringify(rows, null, 1))
+    await writeFile(resolve(dir, 'js-parity.json'), JSON.stringify(js, null, 1))
 
     rSelfChecks(r)
     await jsSelfChecks(page, js, plots, r)
