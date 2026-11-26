@@ -63,6 +63,12 @@ describe('valid colour scales and identity keys (T16, K10)', () => {
     expect(id('NotAScale')).toBe(id(undefined, { autocolorscale: true }))
     expect(id('Viridis', { autocolorscale: true }), 'an automatic scale ignores the one given').toBe(id(undefined, { autocolorscale: true }))
     expect(id('NotAScale', { autocolorscale: false })).toBe(id())
+    // When automatic selection is off, Plotly can read a stop array or a scale name from JSON text.
+    const fixed = { autocolorscale: false }
+    const red = ' [[0,"red"],[1,"white"]]', blue = ' [[0,"blue"],[1,"white"]]'
+    expect(id(red, fixed)).not.toBe(id(blue, fixed))
+    expect(id(red, fixed)).not.toBe(id())
+    expect(id('"Viridis"', fixed)).not.toBe(id('"Greys"', fixed))
     // Markers draw an automatic scale by default, so an invalid scale changes nothing there.
     const marker = (colorscale?: string) => barIdentity({ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color: [1, 2], colorbar: {}, ...(colorscale === undefined ? {} : { colorscale }) } }, 'marker')
     expect(marker('NotAScale')).toBe(marker())
@@ -75,7 +81,7 @@ describe('valid colour scales and identity keys (T16, K10)', () => {
     const auto = heatId({ autocolorscale: true })
     expect(heatId({ colorscale: '' }), "'' is a given scale").toBe(auto)
     expect(heatId({ colorscale: null }), 'null is a given scale').toBe(auto)
-    expect(heatId({ colorscale: '[[0,"red"],[1,"blue"]]' }), 'JSON text is no scale').toBe(auto)
+    expect(heatId({ colorscale: '[[0,"red"],[1,"blue"]]' }), 'JSON text defaults to automatic selection').toBe(auto)
     expect(heatId({}), 'omitted draws RdBu').not.toBe(auto)
     // histogram2dcontour's own scale is automatic by default; heatmap, contour and histogram2d's are not.
     const binned = (type: string, extra: Partial<Trace>) => barIdentity({ type, x: [1, 2], y: [1, 2], zmin: 0, zmax: 2, ...extra }, '')

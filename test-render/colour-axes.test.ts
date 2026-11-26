@@ -69,6 +69,27 @@ describe.each(['plotly2', 'plotly4'])('shared colour axes with %s', bundle => {
     expect(await fills(compose(wrap([plot(loose(20)), plot(loose(40))], { guides: 'collect' }), { width: 600, height: 400 }) as any)).toEqual(own)
   }))
 
+  it('preserves point colours and both guides for different fixed JSON-text scales', () => open(async page => {
+    const panel = (colour: string): Figure => ({
+      data: [{ type: 'scatter', mode: 'markers', x: [0, 1], y: [0, 1], marker: { color: [0, 1], coloraxis: 'coloraxis' } }],
+      layout: { coloraxis: { cmin: 0, cmax: 1, autocolorscale: false, colorscale: JSON.stringify([[0, colour], [1, 'white']]) } },
+    })
+    const draw = (figure: Figure) => page.evaluate(async f => {
+      const gd = document.getElementById('chart')!
+      await window.Plotly.newPlot(gd, f.data, { width: 800, height: 450, ...f.layout })
+      const fills = Array.from(gd.querySelectorAll<SVGElement>('.scatterlayer .points path'), p => p.style.fill)
+      const bars = gd.querySelectorAll('.infolayer g.colorbar').length
+      window.Plotly.purge(gd)
+      return { fills, bars }
+    }, figure)
+    const red = panel('red'), blue = panel('blue')
+    const redAlone = await draw(red), blueAlone = await draw(blue)
+    expect(redAlone.fills).toEqual(['rgb(255, 0, 0)', 'rgb(255, 255, 255)'])
+    expect(blueAlone.fills).toEqual(['rgb(0, 0, 255)', 'rgb(255, 255, 255)'])
+    const collected = compose(wrap([red, blue], { guides: 'collect' }), { width: 800, height: 450 })
+    expect(await draw(collected)).toEqual({ fills: [...redAlone.fills, ...blueAlone.fills], bars: 2 })
+  }))
+
   it('keeps the colour of a visible point when its guides are collected (review P1)', () => open(async page => {
     const marks = (color: number[], extra: Record<string, unknown> = {}): Trace => ({ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2], marker: { color, coloraxis: 'coloraxis', size: 14 }, ...extra })
     const fig = (data: Trace[]): Figure => ({ data, layout: { coloraxis: { colorscale: 'Viridis' } } })

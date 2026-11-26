@@ -203,8 +203,8 @@ const SCALE_CASES: Array<[string, Build, number, 'noisy'?]> = (() => {
     ['fixed ranges over different data', column([fixedScatter([1, 5], [1, 2]), fixedScatter([10, 30], [100, 900])]), 1],
     ['grouped bars without offset groups, different heights, fixed at [0, 60]', column([grouped([[1, 2]]), grouped([[5, 9], [3, 4]])]), 1],
     ['numeric date ends Plotly draws, over series in 2000 and 2020', column([dated(2000, { range: [946684800000, 1609459200000] }), dated(2020, { range: [946684800000, 1609459200000] })]), 1],
-    // Plotly refuses milliseconds on a world calendar and draws its default date range on both, tied or not.
-    ['numeric date ends on an Ethiopian calendar, over series in 2000 and 2020', column([dated(2000, { range: [946684800000, 1609459200000], calendar: 'ethiopian' }), dated(2020, { range: [946684800000, 1609459200000], calendar: 'ethiopian' })]), 1, 'noisy'],
+    // Plotly rejects this date input. Each panel keeps its own fallback behaviour.
+    ['numeric date ends on an Ethiopian calendar, over series in 2000 and 2020', column([dated(2000, { range: [946684800000, 1609459200000], calendar: 'ethiopian' }), dated(2020, { range: [946684800000, 1609459200000], calendar: 'ethiopian' })]), 0, 'noisy'],
     // Tied over equal data: NaN equals NaN.
     ['category data ending in NaN on both', column([cats(NaN), cats(NaN)]), 1],
   ]
@@ -286,20 +286,19 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
   }, { allow: PLOTLY_COMPLAINS }))
 
   it('shared titles stand at the drawn axes, honour standoff, and never meet tick labels (review P2)', () => open(async page => {
-    const measure = (out: ComposeResult, text = 'mpg') => page.evaluate(async ([f, text]) => {
+    const measure = (out: ComposeResult, text = 'mpg', axis: 'x' | 'y' = 'x') => page.evaluate(async ([f, text, axis]) => {
       const gd = document.getElementById('chart') as any
       await (window as any).Plotly.newPlot(gd, f.data, f.layout)
       const g = gd.getBoundingClientRect(), fl = gd._fullLayout
       const box = (el: Element) => { const r = el.getBoundingClientRect(); return { l: r.left - g.left, t: r.top - g.top, r: r.right - g.left, b: r.bottom - g.top } }
       const titles = Array.from(gd.querySelectorAll('.infolayer .annotation')).filter((el: any) => el.textContent === text).map(el => box(el as Element))
-      // Every x axis's native title: Plotly names their groups g-xtitle, g-x2title, … (second review gate: `xtitle` alone
-      // matched the first axis only).
-      const natives = Array.from(gd.querySelectorAll('.infolayer g')).filter((el: any) => /^g-x\d*title$/.test(el.getAttribute('class') ?? '') && el.textContent === text).map(el => box(el as Element))
-      const labels = Array.from(gd.querySelectorAll('.xaxislayer-above [class*="tick"] text')).filter((t: any) => t.textContent !== '').map(t => box(t as Element))
+      const titleClass = new RegExp(`^g-${axis}\\d*title$`)
+      const natives = Array.from(gd.querySelectorAll('.infolayer g')).filter((el: any) => titleClass.test(el.getAttribute('class') ?? '') && el.textContent === text).map(el => box(el as Element))
+      const labels = Array.from(gd.querySelectorAll(`.${axis}axislayer-above [class*="tick"] text`)).filter((t: any) => t.textContent !== '').map(t => box(t as Element))
       const plots = Object.values(fl._plots as Record<string, any>).map(p => ({ l: p.xaxis._offset, r: p.xaxis._offset + p.xaxis._length, b: p.yaxis._offset + p.yaxis._length }))
       ;(window as any).Plotly.purge(gd)
       return { titles, natives, labels, plots, height: g.height }
-    }, [out, text] as [any, string])
+    }, [out, text, axis] as [any, string, string])
     // Inset domains: centred on the drawn span, just past the drawn edge's labels (3 px), not the cell's.
     const inset = withAxes(p1, { domain: [0.3, 0.9] }, { domain: [0.25, 1] })
     const a = await measure(compose(wrap([inset, inset, inset, inset], { ncol: 2, axisTitles: 'collect' }), size))
@@ -331,6 +330,19 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
         expect(d.labels.filter(l => overlaps(t, l)), `${text}: a title meets a tick label`).toEqual([])
         expect(t.b, `${text}: inside the figure`).toBeLessThanOrEqual(d.height)
       }
+    }
+    const text = 'Response across sites and observations'
+    for (const [y, axis] of [
+      [[123456789012345, 'q', 987654321012345], { type: 'category' }],
+      [[1, 2, 3], { ticktext: ['a'], tickformat: '.20f' }],
+      [[1, 2, 3], { tickmode: 'array', tickvals: [1, 2, 3], ticktext: ['a'], tickprefix: 'very very very very long ' }],
+    ] as const) {
+      const p: Figure = { data: [{ x: [1, 2, 3], y }], layout: { yaxis: { ...axis, title: { text } } } }
+      const d = await measure(compose(wrap([p, p], { ncol: 1, axisTitles: 'collect_y' }), { width: 800, height: 420, margin: { l: 200 } }), text, 'y')
+      expect(d.titles, JSON.stringify(axis)).toEqual([])
+      expect(d.natives).toHaveLength(2)
+      expect(d.labels.length).toBeGreaterThan(0)
+      for (const t of d.natives) expect(d.labels.filter(l => overlaps(t, l))).toEqual([])
     }
   }))
 
@@ -445,31 +457,36 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
     data: [{ type: 'scatter', mode: 'markers', name: 'near', x: [1, 2], y: [1, 2] }, { type: 'scatter', mode: 'markers', name: 'far', x: [1, 50], y: [1, 50] }],
     layout: { xaxis: { title: { text: 'x' } }, yaxis: { title: { text: 'y' } } },
   }
+  const shapeLegend: Figure = {
+    data: [{ x: [1, 2], y: [1, 2], showlegend: false }, { x: [100, 200], y: [1, 2], showlegend: false, legendgroup: 'unlisted' }],
+    layout: { shapes: ['band A', 'band B'].map((name, i) => ({ name, showlegend: true, type: 'line', xref: 'paper', yref: 'paper', x0: 0, x1: 1, y0: i, y1: i })) },
+  }
   // compose(), and composeRecipe() drawn in a plain Plotly host as the README's recipe example does (second maintainer review).
-  for (const [name, out] of [
-    ['a bare compose() figure', () => compose(wrap([toggly, toggly], { ncol: 1, axes: 'collect' }), size)],
-    ['composeRecipe() output', () => composeRecipe(setAxisCollection(createRecipe(['a', 'a'], { ncol: 1 }), 'g1', 'collect'), { a: toggly }, size)],
+  for (const [name, entryText, isolate, out] of [
+    ['a bare compose() figure', 'far', false, () => compose(wrap([toggly, toggly], { ncol: 1, axes: 'collect' }), size)],
+    ['composeRecipe() output', 'far', false, () => composeRecipe(setAxisCollection(createRecipe(['a', 'a'], { ncol: 1 }), 'g1', 'collect'), { a: toggly }, size)],
+    ['isolating a listed shape beside an unlisted trace group', 'band A', true, () => compose(wrap([shapeLegend, shapeLegend], { ncol: 1, axes: 'collect' }), size)],
   ] as const) it(`${name} with a toggleable legend is not autorange-collected: a legend click moves one plot only`, () => open(async page => {
     const figure = out()
-    expect((metaOf(figure).collectedAxes ?? []).filter(r => r.kind === 'axes')).toEqual([])
     const read = () => page.evaluate(() => {
       const fl = (document.getElementById('chart') as any)._fullLayout
       return { x: [...fl.xaxis.range] as number[], x2: [...fl.xaxis2.range] as number[] }
     })
-    // The `far` entry of the first plot's own legend.
-    const at = await page.evaluate(async f => {
+    const at = await page.evaluate(async ([f, text]) => {
       const gd = document.getElementById('chart') as any
       await (window as any).Plotly.newPlot(gd, f.data, f.layout)
-      const entry = Array.from(gd.querySelectorAll('.infolayer .legend .traces')).find((t: any) => t.textContent === 'far') as Element
+      const entry = Array.from(gd.querySelectorAll('.infolayer .legend .traces')).find((t: any) => t.textContent === text) as Element
       const r = entry.getBoundingClientRect()
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-    }, figure as any)
+    }, [figure, entryText] as [any, string])
     const before = await read()
-    await page.mouse.click(at.x, at.y)
+    if (isolate) await page.mouse.dblclick(at.x, at.y, { delay: 60 })
+    else await page.mouse.click(at.x, at.y)
     await page.waitForTimeout(700) // Plotly waits out its double-click delay before a single click
     const after = await read()
     await page.evaluate(() => (window as any).Plotly.purge(document.getElementById('chart')))
     const moved = (k: 'x' | 'x2') => Math.abs(before[k][1]! - after[k][1]!) > 1
     expect([moved('x'), moved('x2')].filter(Boolean), 'exactly one plot rescaled').toHaveLength(1)
+    expect((metaOf(figure).collectedAxes ?? []).filter(r => r.kind === 'axes')).toEqual([])
   }))
 })

@@ -30,6 +30,11 @@ it('edgeRoom measures ticks, labels and title, and nothing once all are hidden',
   expect(edgeRoom({ data: [{ type: 'scatter', x: [1], y: ['2026-01-01'] }], layout: { yaxis: { type: 'date' } } }, 'left', { labels: false, title: false })).toBeUndefined()
 })
 
+it('measures only the tick labels that have tick positions', () => {
+  const room = (ticktext: unknown[]) => edgeRoom({ data: [], layout: { yaxis: { tickvals: [0], ticktext } } }, 'left', { labels: false, title: true })
+  expect(room(['one', 123, 'unused trailing label'])).toBe(room(['one']))
+})
+
 it('headingRoom: a panel title and a tag above the plot, the tag also to its left', () => {
   expect(headingRoom(p1)).toEqual({ up: 12 * 1.2, left: 0 })
   expect(headingRoom(p1, 'B')).toEqual({ up: 14 * 1.2, left: textWidth('B', 14) + 4 })

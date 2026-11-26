@@ -168,7 +168,7 @@ export async function editorCollectCommand(page: Page) {
   expect(await afterRender(page, () => page.evaluate(() => __editor.collectAxes('collect')))).toEqual({ ok: true, warnings: [] })
   // Task 15: with the gaps shrunk, each card covers its drawn plot area (the sources draw no guides, so a card is
   // its plot) to within 1 px. A resize recomputes the gaps: the figure is compose's at the new size, the cards follow,
-  // and with the collection ties removed every member draws the same range there (the independent-range oracle).
+  // and an independent composition from the same sources draws the same ranges at that geometry.
   await expectCardsOnPlots(page)
   const rects = () => page.evaluate(() => JSON.stringify(__editor.figure.layout.meta.compose.panels.map((p: any) => p.rect)))
   const wide = await rects()
@@ -185,8 +185,12 @@ export async function editorCollectCommand(page: Page) {
     const gd = document.querySelector('#editor .jsp-plot') as any, figure = __editor.figure
     const key = (id: string) => `${id[0]}axis${id.slice(1)}`
     const members = figure.layout.meta.compose.collectedAxes.filter((r: any) => r.kind === 'axes').flatMap((r: any) => r.members.map((m: any) => key(m.output)))
-    const loose = JSON.parse(JSON.stringify(figure))
-    for (const k of members) delete loose.layout[k].matches
+    const keep = __api.setAxisCollection(__editor.recipe, __editor.recipe.root.id, 'keep', 'keep')
+    // Plotly 2 writes to nested trace objects. Give the control its own copy of the independent inputs.
+    const loose = structuredClone(__api.composeRecipe(keep, (window as any).__sources, { width: gd.clientWidth, height: gd.clientHeight }))
+    for (const k of Object.keys(loose.layout).filter(k => /^[xy]axis\d*$/.test(k))) {
+      loose.layout[k] = { ...loose.layout[k], domain: figure.layout[k].domain }
+    }
     const scratch = document.createElement('div')
     Object.assign(scratch.style, { position: 'absolute', left: '0', top: '0', width: `${gd.clientWidth}px`, height: `${gd.clientHeight}px` })
     document.body.append(scratch)

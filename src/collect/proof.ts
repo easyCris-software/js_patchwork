@@ -130,22 +130,16 @@ export function drawingKey(input: AxisInput): string | null {
 
 /**
  * Whether a legend click could show or hide a trace on this axis (M1 gate): the trace is listed at its final
- * visibility (a trace the recipe reveals is listed too), or shares a legend group with a listed trace or a listed
- * shape of the figure, whose click toggles the group (second review gate); and its legend is drawn, either because
+ * visibility, or isolating another entry could hide its group or reveal a legend-only trace. Its legend is drawn because
  * Plotly shows the panel's own legend (`showsLegend`) or because a collect scope pools it (`pooled`). Whatever draws
  * the figure, the editor or a bare Plotly host, such a click changes this plot's traces alone (second maintainer
  * review).
  */
 function toggleable(input: AxisInput, indices: readonly number[], pooled: boolean) {
   const { figure } = input
-  const listed = (k: number) => listsEntry({ ...figure.data[k]!, visible: input.visible(k) })
-  const shapes = Array.isArray(figure.layout?.shapes) ? (figure.layout!.shapes as unknown[]) : []
-  const groupListed = (group: string) => figure.data.some((t, k) => groupId(t.legendgroup) === group && listed(k))
-    || shapes.some(s => isObj(s) && s.showlegend === true && s.visible !== false && groupId(s.legendgroup) === group)
   const reached = (i: number) => {
-    if (listed(i)) return true
-    const group = groupId(figure.data[i]!.legendgroup)
-    return group !== undefined && groupListed(group)
+    const trace = figure.data[i]!, visible = input.visible(i)
+    return visible !== false && (visible === 'legendonly' || groupId(trace.legendgroup) !== undefined || listsEntry({ ...trace, visible }))
   }
   if (!indices.some(reached)) return false
   return pooled || showsLegend(figure, i => input.visible(i))
@@ -200,11 +194,10 @@ const FIRST_MS = Date.UTC(-9999, 0, 1) + DAY, LAST_MS = Date.UTC(9999, 11, 31, 2
  * A finite number, or, where the axis may be a date axis (`date`: an explicit or known date type, or identical traces
  * of unknown type), a date string the package can read; anything else proves nothing. There a number must be a date
  * Plotly draws (second maintainer review P1). Plotly reads string ends in the axis's calendar, else the composed
- * figure's, so a string proves a scale only in the Gregorian one (review gate); it refuses milliseconds on any other
- * and draws its default date range on every such axis alike (measured on both bundles).
+ * figure's. Only Gregorian strings and millisecond endpoints establish an independent fixed date range here.
  */
 const endpoint = (v: unknown, date: boolean, gregorian: boolean) => {
-  if (typeof v === 'number') return Number.isFinite(v) && (!date || (v >= FIRST_MS && v <= LAST_MS))
+  if (typeof v === 'number') return Number.isFinite(v) && (!date || (gregorian && v >= FIRST_MS && v <= LAST_MS))
   return date && gregorian && typeof v === 'string' && readableDate(v)
 }
 const isGregorian = (calendar: unknown) => calendar === undefined || calendar === 'gregorian'

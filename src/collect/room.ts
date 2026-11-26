@@ -1,5 +1,5 @@
 import { layoutKeyFor } from '../axes'
-import { valueSummary } from '../data'
+import { cachedFor, valueSummary } from '../data'
 import { CARTESIAN_TRACE_TYPES, discoverAxes } from '../remap'
 import { textWidth } from '../text'
 import type { Area, Figure, Trace } from '../types'
@@ -73,16 +73,28 @@ const aliases = (axis: Obj): unknown[] => (isObj(axis.labelalias) ? Object.value
 function yLabelWidth(figure: Figure, axis: Obj, base: number): number | undefined {
   const size = fontSize(axis.tickfont, base)
   if (aliases(axis).length > 0) return undefined
-  if (Array.isArray(axis.ticktext)) return widest(axis.ticktext.map(t => String(t)), size)
+  if (Array.isArray(axis.ticktext)) {
+    // Plotly uses its own formatter for automatic ticks and for array ticks without a corresponding label.
+    if ((axis.tickmode !== undefined && axis.tickmode !== 'array') || !Array.isArray(axis.tickvals)) return undefined
+    for (let i = 0; i < axis.tickvals.length; i++) if (typeof axis.ticktext[i] !== 'string' || axis.ticktext[i] === '') return undefined
+    return widest(axis.ticktext.length > axis.tickvals.length ? axis.ticktext.slice(0, axis.tickvals.length) : axis.ticktext, size)
+  }
   if (axis.type === 'date' || axis.type === 'multicategory') return undefined
   // Plotly writes a prefix and suffix on every label but `ticktext`, category text included (second review gate).
   if (axis.tickprefix !== undefined || axis.ticksuffix !== undefined) return undefined
   // Dates inferred from the data are drawn as Plotly formats them, not as written (as on x, `xLabelHeight`).
   if ((axis.type === undefined || axis.type === '-') && dataSummaries(figure, 'y').some(s => s.dated)) return undefined
   const strings = dataStrings(figure, 'y')
-  // Numbers on a category axis are drawn as category text, which the strings alone do not measure.
-  if (axis.type === 'category' && strings.length === 0) return undefined
-  if (axis.type === 'category' || strings.length > 0) return widest(strings, size)
+  if (axis.type === 'category' || strings.length > 0) {
+    // Mixed categories can draw long numeric labels alongside short strings, including across different traces.
+    if (strings.length === 0) return undefined
+    for (const trace of figure.data) {
+      if (!CARTESIAN_TRACE_TYPES.includes(typeof trace.type === 'string' ? trace.type : 'scatter')) continue
+      const values = trace.y
+      if (!Array.isArray(values) || !cachedFor('stringCategories', values, () => values.every(v => typeof v === 'string'))) return undefined
+    }
+    return widest(strings, size)
+  }
   if (formatted(axis)) return undefined
   return 0.6 * size * 4
 }

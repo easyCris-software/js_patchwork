@@ -93,15 +93,19 @@ const hasColourScale = (container: unknown, colours = 'color') => isObj(containe
  * `autocolorscale` when set, else on when a scale is given but invalid, else the type's default (`autoByDefault`:
  * off for a heatmap or contour's own scale and a line's, on for markers and colour axes). An automatic scale is drawn
  * from the data's sign, which the range part of the identity holds, so it is `'auto'`; otherwise the container's own
- * valid scale, or `fallback` (Plotly's default scale).
+ * scale, or `fallback` (Plotly's default scale).
  */
 const scaleOf = (container: Obj, fallback: string, autoDefault: boolean) => {
   const given = container.colorscale
-  // Any scale given that Plotly does not accept ('' , null and JSON text included) turns the automatic scale on
-  // (agent B, measured on both bundles).
+  // Plotly selects the automatic default before it decodes a scale supplied as JSON text.
+  const valid = isValidScale(given)
   const auto = typeof container.autocolorscale === 'boolean' ? container.autocolorscale
-    : given !== undefined ? !isValidScale(given) : autoDefault
-  return auto ? 'auto' : isValidScale(given) ? given : fallback
+    : given !== undefined ? !valid : autoDefault
+  if (auto) return 'auto'
+  // With automatic selection off, Plotly can decode a stop array or a quoted scale name.
+  // Keep the exact text in the key so only identical encodings can share a guide.
+  if (typeof given === 'string' && /^\s*(?:\[|")/.test(given)) return given
+  return valid ? given : fallback
 }
 /**
  * Whether Plotly draws an automatic scale when none is set (measured on both bundles): a heatmap, contour or

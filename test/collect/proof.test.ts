@@ -76,8 +76,8 @@ it('date range ends prove a scale only when they are dates the package can read 
   expect(rangeProof(panel({ xaxis: { type: 'date', range: ['2000-01-01', '2000-02-01'], calendar: 'ethiopian' } }), safe).kind).toBe('none')
   expect(rangeProof(panel({ calendar: 'coptic', xaxis: { type: 'date', range: ['2000-01-01', '2000-02-01'] } }), safe).kind).toBe('none')
   expect(rangeProof(panel({ xaxis: { type: 'date', range: ['2000-01-01', '2000-02-01'], calendar: 'gregorian' } }), safe).kind).toBe('fixed')
-  // Plotly refuses milliseconds on a world calendar and draws its default date range on every such axis alike
-  expect(rangeProof(panel({ xaxis: { type: 'date', range: [946684800000, 949363200000], calendar: 'ethiopian' } }), safe).kind).toBe('fixed')
+  // Plotly refuses milliseconds on a world calendar, so those endpoints cannot prove a fixed range.
+  expect(rangeProof(panel({ xaxis: { type: 'date', range: [946684800000, 949363200000], calendar: 'ethiopian' } }), safe).kind).toBe('none')
   // between identical traces on an axis of unknown type, the same rule holds
   const zoomed = (range: unknown[]) => rangeProof(panel({ xaxis: { range } }), safe)
   expect(zoomed(['bad', 'worse']).kind).toBe('none')
@@ -197,9 +197,12 @@ it('a click reaches a trace the recipe revealed, or one a listed shape shares a 
   const shape = { type: 'rect', xref: 'paper', yref: 'paper', x0: 0, x1: 0.1, y0: 0, y1: 0.1, showlegend: true, legendgroup: 'g', name: 'band' }
   const grouped: AxisInput = { panel: 'p', figure: { data: [on({ showlegend: false, legendgroup: 'g' })], layout: { showlegend: true, shapes: [shape] } }, axis: 'x', visible: () => true }
   expect(rangeProof(grouped).kind).toBe('none')
-  // An unlisted shape, or one in another group, reaches nothing.
+  // Isolating an entry can change a trace in a different group, or reveal an unlisted legend-only trace.
   const apart: AxisInput = { ...grouped, figure: { ...grouped.figure, layout: { showlegend: true, shapes: [{ ...shape, legendgroup: 'other' }] } } }
-  expect(rangeProof(apart).kind).toBe('auto')
+  expect(rangeProof(apart).kind).toBe('none')
+  const ungrouped: AxisInput = { ...apart, figure: { ...apart.figure, data: [on({ showlegend: false })] } }
+  expect(rangeProof({ ...ungrouped, visible: () => 'legendonly' }).kind).toBe('none')
+  expect(rangeProof(ungrouped).kind).toBe('auto')
 })
 
 it('the drawing key tells NaN and the infinities from null, as Plotly draws a NaN category (second review gate)', () => {
