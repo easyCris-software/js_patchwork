@@ -201,3 +201,21 @@ describe('collection in compose', () => {
     expect(axisRunsOf(end).filter(r => r.letter === 'x').map(r => [r.kept.panel, r.members.map(m => m.panel)])).toEqual([['panel-2', ['panel-1', 'panel-2']]])
   })
 })
+
+describe('data compared by content in compose (final review)', () => {
+  const panel = (x: ArrayLike<number | string>, y: ArrayLike<number>): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x, y }], layout: {} })
+  const xs = Array.from({ length: 200 }, (_, i) => i), ys = Array.from({ length: 200 }, (_, i) => Math.sin(i))
+  const xRuns = (out: ComposeResult) => axisRunsOf(out).filter(r => r.letter === 'x').length
+
+  it('separate arrays with equal values collect; a typed array equals a plain one', () => {
+    expect(xRuns(compose(wrap([panel([...xs], [...ys]), panel([...xs], Float64Array.from(ys))], { ncol: 1, axes: 'collect' }), size))).toBe(1)
+  })
+
+  it('one differing last value, or a number against its string, keeps the labels', () => {
+    const changed = [...ys]
+    changed[199] = 5
+    expect(xRuns(compose(wrap([panel(xs, ys), panel(xs, changed)], { ncol: 1, axes: 'collect' }), size))).toBe(0)
+    const text = xs.map((v, i) => (i === 7 ? String(v) : v))
+    expect(xRuns(compose(wrap([panel(xs, ys), panel(text, ys)], { ncol: 1, axes: 'collect' }), size))).toBe(0)
+  })
+})

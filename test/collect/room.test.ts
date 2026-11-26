@@ -68,3 +68,14 @@ it('nothing collected, nothing moves', () => {
   const keep = compose(wrap([p1, p6], { ncol: 2 }), size), on = compose(wrap([p1, p6], { ncol: 2, axes: 'collect', axisTitles: 'keep' }), size)
   expect(panelsOf(on).map(p => p.rect)).toEqual(panelsOf(keep).map(p => p.rect))
 })
+
+it('long string y data is measured by its distinct labels, without a stack overflow (final review)', () => {
+  const levels = ['short', 'a much longer category label', 'mid label']
+  const y = Array.from({ length: 200_000 }, (_, i) => levels[i % 3]!)
+  const strip = { data: [{ type: 'box', orientation: 'h', x: y.map((_, i) => i % 97), y }], layout: { yaxis: { title: { text: 'kind' } } } }
+  const widest = Math.max(...levels.map(s => textWidth(s, 12)))
+  expect(edgeRoom(strip, 'left', { labels: false, title: true })).toBeCloseTo(widest + 6, 6)
+  const ticked = { data: [], layout: { yaxis: { ticktext: y, tickvals: y.map((_, i) => i) } } }
+  expect(edgeRoom(ticked, 'left', { labels: false, title: true })).toBeCloseTo(widest + 6, 6)
+  expect(() => compose(wrap([strip, strip], { ncol: 2, axes: 'collect' }), size)).not.toThrow()
+})

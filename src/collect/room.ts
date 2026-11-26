@@ -25,14 +25,27 @@ function axesOn(figure: Figure, side: Side): Obj[] {
 /** Plotly's axis title size for a figure font of `base` px: round(1.2 × base), 14 for the default 12 (M2 gate). */
 export const titleSize = (base: number) => Math.round(1.2 * base)
 
+/**
+ * The widest of some labels, in px, each distinct label measured once, in a loop: long data can hold more labels than
+ * a spread call takes arguments (final review).
+ */
+function widest(labels: Iterable<string>, size: number): number {
+  let max = 0
+  for (const label of new Set(labels)) max = Math.max(max, textWidth(label, size))
+  return max
+}
+
 /** The widest y tick label, in px: `ticktext` when given, category strings, else four characters at 0.6 em. */
 function yLabelWidth(figure: Figure, axis: Obj, base: number): number | undefined {
   const size = fontSize(axis.tickfont, base)
-  if (Array.isArray(axis.ticktext)) return Math.max(0, ...axis.ticktext.map(t => textWidth(String(t), size)))
+  if (Array.isArray(axis.ticktext)) return widest(axis.ticktext.map(t => String(t)), size)
   if (axis.type === 'date' || axis.type === 'multicategory') return undefined
-  const strings = figure.data.filter(t => CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter'))
-    .flatMap((t: Trace) => (Array.isArray(t.y) ? t.y.filter((v): v is string => typeof v === 'string') : []))
-  if (axis.type === 'category' || strings.length > 0) return Math.max(0, ...strings.map(s => textWidth(s, size)))
+  const strings = new Set<string>()
+  for (const t of figure.data) {
+    if (!CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter') || !Array.isArray((t as Trace).y)) continue
+    for (const v of (t as Trace).y as unknown[]) if (typeof v === 'string') strings.add(v)
+  }
+  if (axis.type === 'category' || strings.size > 0) return widest(strings, size)
   return 0.6 * size * 4
 }
 

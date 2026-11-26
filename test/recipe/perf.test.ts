@@ -22,6 +22,18 @@ it('composes nine panels of 100k points in at most 2 ms (fastest of 30 runs)', (
   expect(Math.min(...times)).toBeLessThanOrEqual(2)
   // That compose never copies the data is checked in no-copy.test.ts, which mutation runs include.
 })
+// The same nine panels collecting their axes (final review): the autorange proofs compare the panels' traces, which
+// must not cost a serialisation of all their data on every compose (the editor re-composes on every gesture).
+it('composes the same nine panels collecting axes in at most 10 ms (fastest of 30 runs)', () => {
+  const sources: SourceMap = Object.fromEntries(Array.from({ length: 9 }, (_, panel) => {
+    const x = Array.from({ length: 100_000 }, (_, i) => i + panel)
+    return [`s${panel}`, { data: [{ type: 'scattergl', x, y: Float64Array.from(x, Math.sin) }] }]
+  }))
+  const recipe = createRecipe(Object.keys(sources), { axes: 'collect' })
+  for (let i = 0; i < 3; i++) composeRecipe(recipe, sources)
+  const times = Array.from({ length: 30 }, () => { const t = performance.now(); composeRecipe(recipe, sources); return performance.now() - t })
+  expect(Math.min(...times)).toBeLessThanOrEqual(10)
+})
 it('exports every operation, the meta types and the constants', async () => {
   const api = await import('../../src/index')
   for (const name of ['toRecipe', 'addPanel', 'removePanel', 'replaceSource', 'setTrackSizes', 'setPanelTitle', 'setAxisTitle', 'addNote', 'updateNote', 'removeNote',

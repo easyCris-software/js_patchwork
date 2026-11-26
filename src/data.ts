@@ -65,11 +65,48 @@ function specShape(spec: { dtype: string; bdata: string | ArrayBuffer; shape?: s
  * compose never mutates; outside a composition nothing is kept.
  */
 let tables: Map<string, WeakMap<object, unknown>> | undefined
+/** The data arrays given a `dataId` in this composition, by length. */
+let interned: Map<number, Array<{ values: ArrayLike<unknown>; id: number }>> | undefined
 /** Runs `fn` as one composition: data computed inside it is computed once. */
 export function withDataCache<T>(fn: () => T): T {
   if (tables !== undefined) return fn()
   tables = new Map()
-  try { return fn() } finally { tables = undefined }
+  interned = new Map()
+  try { return fn() } finally { tables = undefined; interned = undefined }
+}
+
+/** A flat data value as JSON writes it: a non-finite number as null, -0 as 0. */
+const asJson = (v: unknown) => (typeof v === 'number' ? (Number.isFinite(v) ? v + 0 : null) : v)
+const flatValues = (values: ArrayLike<unknown>) => {
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]
+    if (typeof v !== 'number' && typeof v !== 'string' && v !== null) return false
+  }
+  return true
+}
+/**
+ * A number standing for a data array's contents within one composition (final review): arrays whose values JSON would
+ * write alike, in order, get the same number, so traces compare by a short key instead of a serialisation of all their
+ * data on every compose. An array object is resolved once; it is compared only with arrays of its length, value by
+ * value. Undefined outside a composition, and for an array holding anything but numbers, strings and nulls.
+ */
+export function dataId(values: ArrayLike<unknown>): number | undefined {
+  const table = interned
+  if (table === undefined) return undefined
+  return cachedFor('dataId', values as unknown as object, () => {
+    if (!flatValues(values)) return undefined
+    const same = table.get(values.length) ?? []
+    const equal = (other: ArrayLike<unknown>) => {
+      for (let i = 0; i < values.length; i++) if (asJson(values[i]) !== asJson(other[i])) return false
+      return true
+    }
+    const found = same.find(entry => equal(entry.values))
+    if (found !== undefined) return found.id
+    const id = [...table.values()].reduce((n, list) => n + list.length, 0)
+    same.push({ values, id })
+    table.set(values.length, same)
+    return id
+  })
 }
 /** `compute()` for `key`, once per composition under `table`. */
 export function cachedFor<V>(table: string, key: object, compute: () => V): V {

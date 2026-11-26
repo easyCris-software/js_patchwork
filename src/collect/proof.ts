@@ -1,4 +1,5 @@
 import { layoutKeyFor, parseAxisRef } from '../axes'
+import { dataId } from '../data'
 import { listsEntry, showsLegend, stableJson } from '../guides'
 import type { AxisFacts } from '../recipe/types'
 import { CARTESIAN_TRACE_TYPES, discoverAxes } from '../remap'
@@ -192,7 +193,13 @@ function tracesKey(input: AxisInput, options: { toggleSafe: boolean; pooled?: bo
     const { uid: _u, xaxis: _x, yaxis: _y, ...rest } = figure.data[i]!
     return [rest, input.visible(i)]
   })
-  return stableJson([reversed(auto), traces])
+  // In a composition a data array is written as its contents' number, so equal data gives equal keys without a
+  // serialisation of all of it on every compose (final review). A string with a NUL cannot be mistaken for data.
+  return stableJson([reversed(auto), traces], values => {
+    if (values.length < 16) return undefined
+    const id = dataId(values)
+    return id === undefined ? undefined : `\u0000data:${id}`
+  })
 }
 
 /** Whether two proofs show the same scale. */
