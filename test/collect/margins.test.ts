@@ -190,6 +190,24 @@ describe('which plots face a side (Task 4)', () => {
     expect(marginOf(out)).toMatchObject({ l: 60, r: 20 })
     expect(titled(out, 'disp')).toHaveLength(0)
   })
+  it("another plot's guide strip in the column is room, not a blocker (M2 gate, reviewer A 1)", () => {
+    // The column's strip is as wide as its widest guide (the legend of the plot above); beside the long-label plot it is empty.
+    const named: Figure = { data: ['a', 'b'].map(name => ({ ...p1.data[0]!, name, showlegend: true })), layout: { ...p1.layout, showlegend: true } }
+    const right = withY(p5l, { side: 'right' })
+    const out = compose(column(named, right), figureSize)
+    const legend = Object.entries(out.layout).find(([k]) => /^legend\d*$/.test(k))![1] as Layout
+    expect(legend.x as number).toBeGreaterThanOrEqual(domainOf(out, 'xaxis2')[1]! - 1e-9) // the strip is there
+    const m = marginOf(out), inset = 1 - domainOf(out, 'xaxis2')[1]!
+    const need = (edgeNeed(right, 'right', { labels: false, title: false }) as { room: number }).room
+    expect(m.r + inset * (figureSize.width - m.l - m.r)).toBeGreaterThanOrEqual(need - 1e-6)
+  })
+  it("each shared title is judged by its own run: a group's title beside another group stays interior (M2 gate, reviewers A 6 and B 3)", () => {
+    const longer = withY(p5l, { ticktext: [100, 200, 300, 400].map(v => `a much, much longer axis label signifying ${v}`) })
+    const left = wrap([p5l, p5l], { ncol: 1, axisTitles: 'collect_y' }), right = wrap([longer, longer], { ncol: 1, axisTitles: 'collect_y' })
+    // The left group narrow, so the right group's title edge has little inset room to hide a wrong exposure.
+    const out = compose(wrap([left, right], { ncol: 2, widths: [1, 20] }), figureSize)
+    expect(marginOf(out).l).toBe(marginOf(compose(wrap([left, spacer()], { ncol: 2, widths: [1, 20] }), figureSize)).l)
+  })
   it('both sides grow together (Review Focus 1)', () => {
     const out = compose(row(p5l, withY(p5l, { side: 'right' })), figureSize)
     expect(marginOf(out).l).toBeGreaterThan(60)
@@ -225,6 +243,38 @@ describe('limits on automatic growth (Task 4)', () => {
     const long = withY(p1, { tickvals: [100], ticktext: ['x'.repeat(40)] })
     const out = at(undefined, long)
     expect(marginOf(out).l).toBe(60)
-    expect(out.warnings.filter(w => w.code === 'margin-capped')).toHaveLength(1)
+    const capped = out.warnings.filter(w => w.code === 'margin-capped')
+    expect(capped).toHaveLength(1)
+    // It names the room the labels need, not the capped margin growth stopped at (M2 gate, reviewers A 4 and B 5).
+    const need = Math.ceil((edgeNeed(long, 'left', { labels: false, title: false }) as { room: number }).room)
+    expect(need).toBeGreaterThan(Math.floor(700 / 3))
+    expect(capped[0]!.message).toContain(`need ${need} px`)
+    expect(capped[0]!.panels).toEqual(['panel-1'])
+  })
+  it('an inset edge the second pass moves short gets one conservative correction, and then fits (M2 gate, reviewers A 1 and B 2)', () => {
+    // Most of the room is the empty column's (a third of the width), the labels need more, and a wide legend strip
+    // sized in pixels narrows that column when the margin grows: the second pass leaves the request a few px short.
+    const named: Figure = {
+      data: ['a long legend entry name', 'another long legend entry'].map(name => ({ ...p5l.data[0]!, name, showlegend: true })),
+      layout: { ...p5l.layout, showlegend: true, yaxis: { ...(p5l.layout!.yaxis as Layout), tickvals: [100], ticktext: ['x'.repeat(59)] } },
+    }
+    const out = compose(wrap([named], { design: '#A', widths: [1, 2] }), figureSize)
+    const m = marginOf(out), inset = domainOf(out, 'xaxis')[0]!
+    const need = (edgeNeed(named, 'left', { labels: false, title: false }) as { room: number }).room
+    // More than the empty column gives alone, and less than the cap plus that column: a fit is possible.
+    expect(need).toBeGreaterThan(inset * (figureSize.width - 60 - 20))
+    expect(need).toBeLessThan(320 + inset * (figureSize.width - 320 - 20))
+    expect(m.l).toBeGreaterThan(60)
+    expect(m.l + inset * (figureSize.width - m.l - m.r)).toBeGreaterThanOrEqual(need - 1e-6)
+    expect(out.warnings.map(w => w.code)).not.toContain('margin-capped')
+  })
+  it('an inset edge the second pass moves is checked at the final geometry and still fits (M2 gate, reviewer B 1)', () => {
+    // The plot's own legend strip is sized in pixels, so a wider margin changes the empty column's paper width.
+    const named: Figure = { data: ['a', 'b'].map(name => ({ ...p5l.data[0]!, name, showlegend: true })), layout: { ...p5l.layout, showlegend: true } }
+    const out = compose(wrap([named], { design: '#A', widths: [1, 20] }), figureSize)
+    const m = marginOf(out), inset = domainOf(out, 'xaxis')[0]!
+    expect(m.l).toBeGreaterThan(60)
+    expect(m.l + inset * (figureSize.width - m.l - m.r)).toBeGreaterThanOrEqual(p5lNeed() - 1e-6)
+    expect(out.warnings.map(w => w.code)).not.toContain('margin-capped')
   })
 })

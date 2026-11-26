@@ -127,40 +127,65 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     const differs = (sized: SizedMargins, pass: Pass) => sized.l !== at(pass).l || sized.r !== at(pass).r
     const again = (sized: SizedMargins) => composeTreeOnce(top, options, allowEmptyRoot, { ...internal, sizedMargins: { l: sized.l, r: sized.r } })
     const first = composeTreeOnce(top, options, allowEmptyRoot, internal)
-    let sized = solve(first.requests)
-    if (!differs(sized, first)) return withCaps(first.result, sized.capped)
+    const sized = solve(first.requests)
+    if (!differs(sized, first)) return withCaps(first.result, shortCaps(first, width, set, new Set()))
     let pass: Pass
     try {
       pass = again(sized)
     } catch (error) {
       // A valid layout stays usable: growth that leaves the tracks no room keeps the first one (design §5).
       if (!exhausted(error)) throw error
-      return withCaps(first.result, exhaustion(first, sized))
+      return withCaps(first.result, shortCaps(first, width, set, grown(sized, first)))
     }
     // Checked against the final geometry: strips and gaps sized in pixels can move an inset edge. One conservative
     // correction gives the requests left short no inset credit; either they fit then or the limits say why not.
-    const short = pass.requests.filter(q => (q.side === 'left' ? at(pass).l : at(pass).r) + q.inset * (width - at(pass).l - at(pass).r) < q.need - 1e-9)
+    const short = shortOf(pass, width)
     if (short.length > 0) {
       const next = solve(pass.requests.map(q => (short.includes(q) ? { ...q, inset: 0 } : q)))
       if (differs(next, pass)) {
-        try { pass = again(next); sized = next } catch (error) { if (!exhausted(error)) throw error }
-      } else sized = next
+        try {
+          pass = again(next)
+        } catch (error) {
+          if (!exhausted(error)) throw error
+          return withCaps(pass.result, shortCaps(pass, width, set, grown(next, pass)))
+        }
+      }
     }
-    return withCaps(pass.result, sized.capped)
+    // Every automatic side still short at the returned geometry warns once, with what its plots need.
+    return withCaps(pass.result, shortCaps(pass, width, set, new Set()))
   })
 }
 
+const NOTHING_HIDDEN = { labels: false, title: false } as const
 /** One composition pass: its figure and what its plots ask of the automatic side margins. */
 interface Pass { result: ComposeResult; requests: MarginRequest[] }
 /** Growth ran out of room for the tracks: the layout refused it (`invalid-size` from the track spans). */
 const exhausted = (error: unknown) => error instanceof ComposeError && error.code === 'invalid-size'
-/** The warnings when growth would leave the tracks no room: each side that wanted to grow keeps its first margin. */
-function exhaustion(first: Pass, sized: SizedMargins): MarginCap[] {
-  const kept = first.result.layout.margin as { l: number; r: number }
+/** The requests a pass's own margins leave short at its own geometry. */
+function shortOf(pass: Pass, width: number): MarginRequest[] {
+  const m = pass.result.layout.margin as { l: number; r: number }
+  return pass.requests.filter(q => (q.side === 'left' ? m.l : m.r) + q.inset * (width - m.l - m.r) < q.need - 1e-9)
+}
+/** The sides a solve wanted wider than `pass` drew them: growth that the layout then refused. */
+const grown = (sized: SizedMargins, pass: Pass) => {
+  const m = pass.result.layout.margin as { l: number; r: number }
+  return new Set<'left' | 'right'>([...(sized.l > m.l ? ['left' as const] : []), ...(sized.r > m.r ? ['right' as const] : [])])
+}
+/**
+ * One warning per automatic side the returned figure leaves short (M2 gate, reviewers A 4 and B 5): the margin it has,
+ * the margin its short plots need (each request's own bound with the other side as drawn), and those plots. `refused`
+ * names the sides whose growth the layout refused for lack of room for the tracks.
+ */
+function shortCaps(pass: Pass, width: number, set: { l?: number; r?: number }, refused: ReadonlySet<'left' | 'right'>): Array<MarginCap & { tracks?: boolean }> {
+  const m = pass.result.layout.margin as { l: number; r: number }
+  const short = shortOf(pass, width)
   return (['left', 'right'] as const).flatMap(side => {
-    const wanted = side === 'left' ? sized.l : sized.r, applied = side === 'left' ? kept.l : kept.r
-    if (wanted === applied) return []
-    return [{ side, applied, requested: wanted, panels: [...new Set(first.requests.filter(q => q.side === side).map(q => q.id))], tracks: true }]
+    if ((side === 'left' ? set.l : set.r) !== undefined) return []
+    const mine = short.filter(q => q.side === side)
+    if (mine.length === 0) return []
+    const other = side === 'left' ? m.r : m.l
+    const requested = Math.ceil(Math.max(...mine.map(q => (q.need - q.inset * (width - other)) / (1 - q.inset))) - 1e-9)
+    return [{ side, applied: side === 'left' ? m.l : m.r, requested, panels: [...new Set(mine.map(q => q.id))], ...(refused.has(side) && { tracks: true }) }]
   })
 }
 /** The figure with one `margin-capped` warning per automatic side growth could not satisfy. */
@@ -1041,7 +1066,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   const axisAt = (output: string) => (isObj(layout[keyFromAxisId(output)]) ? (layout[keyFromAxisId(output)] as Layout) : {})
   const plotW = Math.max(1, pageWidth - margin.l - margin.r), plotH = Math.max(1, pageHeight - margin.t - margin.b)
   /** Shared side titles the automatic margins are sized for, by the kept member's placed index (Task 4). */
-  const titleNeeds: Array<{ placed: number; side: 'left' | 'right'; need: number; edge: number; span: [number, number] }> = []
+  const titleNeeds: Array<{ placed: number; side: 'left' | 'right'; need: number; edge: number; span: [number, number]; members: number[] }> = []
   /** `${placed index}|${side}` of every member a shared side title stands for. */
   const sharedSides = new Set<string>()
   /**
@@ -1091,7 +1116,11 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       return edgeNeed(node.figure, side, { labels: out.showticklabels === false && out.ticks === '', title: true }, baseFont, contextOf(node)).kind === 'measured'
     })
     if (measured && (run.side === 'left' || run.side === 'right')) {
-      titleNeeds.push({ placed: ids.indexOf(panelOfOutput(e.kept.output)), side: run.side, need, edge, span: [Math.min(...spans.map(s => s[0])), Math.max(...spans.map(s => s[1]))] })
+      titleNeeds.push({
+        placed: ids.indexOf(panelOfOutput(e.kept.output)), side: run.side, need, edge,
+        span: [Math.min(...spans.map(s => s[0])), Math.max(...spans.map(s => s[1]))],
+        members: along.map(m => ids.indexOf(panelOfOutput(m.output))),
+      })
       for (const m of e.members) sharedSides.add(`${ids.indexOf(panelOfOutput(m.output))}|${run.side}`)
     }
     const base = { text: own.text, xref: 'paper', yref: 'paper', showarrow: false, font }
@@ -1193,45 +1222,59 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   function outerRequests(): MarginRequest[] {
     const sides = (['left', 'right'] as const).filter(side => options.margin?.[side === 'left' ? 'l' : 'r'] === undefined)
     if (sides.length === 0) return []
-    const spacers = slots.filter(s => s.kind === 'spacer').map(s => s.rect)
     const EPS = 1e-9
+    // Everything that can stand between an axis and the figure's edge, once per pass: plot cells (strips included),
+    // spacers and collect-scope strips.
+    const cells = placed.map(p => p.cell)
+    const fixed: Rect[] = [...slots.filter(s => s.kind === 'spacer').map(s => s.rect), ...scopeStrips]
+    /**
+     * A plot's own right strip blocks only when it fills it with its own legend or bars; a strip its column keeps for
+     * another plot's guides is empty beside it (M2 gate, reviewer A 1).
+     */
+    const fillsStrip = (at: number) => placed[at]!.mode !== 'collect' && stripOf(placed[at]!.node).r > 0
+    const blocks = (b: Rect, side: 'left' | 'right', edge: number, span: readonly [number, number]) =>
+      b.y0 < span[1] - EPS && b.y1 > span[0] + EPS && (side === 'left' ? b.x0 < edge - EPS : b.x1 > edge + EPS)
     const faces = (at: number, side: 'left' | 'right', edge: number, span: readonly [number, number], members: ReadonlySet<number>) => {
+      for (let j = 0; j < cells.length; j++) if (!members.has(j) && blocks(cells[j]!, side, edge, span)) return false
+      for (const b of fixed) if (blocks(b, side, edge, span)) return false
       const own = placed[at]!
-      const blockers = [...placed.filter((_, j) => !members.has(j)).map(p => p.cell), ...spacers, ...scopeStrips]
-      if (side === 'right' && own.cell.x1 - own.rect.x1 > EPS) blockers.push({ x0: own.rect.x1, x1: own.cell.x1, y0: own.rect.y0, y1: own.rect.y1 })
-      return !blockers.some(b => b.y0 < span[1] - EPS && b.y1 > span[0] + EPS && (side === 'left' ? b.x0 < edge - EPS : b.x1 > edge + EPS))
+      if (side === 'right' && own.cell.x1 - own.rect.x1 > EPS && fillsStrip(at)
+        && blocks({ x0: own.rect.x1, x1: own.cell.x1, y0: own.rect.y0, y1: own.rect.y1 }, side, edge, span)) return false
+      return true
     }
-    const out: MarginRequest[] = []
-    const others = (i: number) => [...placed.filter((_, j) => j !== i).map(q => q.cell), ...spacers, ...scopeStrips]
     /**
      * The common grid case, without estimating anything: something covering the plot's whole height beside it on that
      * side blocks any axis it draws there (an inset domain only moves the axis further in).
      */
+    const covers = (b: Rect, r: Rect, side: 'left' | 'right') => b.y0 <= r.y0 + EPS && b.y1 >= r.y1 - EPS && (side === 'left' ? b.x0 < r.x0 - EPS : b.x1 > r.x1 + EPS)
     const interior = (i: number, side: 'left' | 'right') => {
       const r = placed[i]!.rect
-      return others(i).some(b => b.y0 <= r.y0 + EPS && b.y1 >= r.y1 - EPS && (side === 'left' ? b.x0 < r.x0 - EPS : b.x1 > r.x1 + EPS))
+      for (let j = 0; j < cells.length; j++) if (j !== i && covers(cells[j]!, r, side)) return true
+      for (const b of fixed) if (covers(b, r, side)) return true
+      return false
     }
+    const out: MarginRequest[] = []
     placed.forEach((p, i) => {
       for (const side of sides) {
         if (interior(i, side)) continue
-        const probe = edgeNeed(p.node.figure, side, { labels: false, title: false }, baseFont, contextOf(p.node))
+        const probe = edgeNeed(p.node.figure, side, NOTHING_HIDDEN, baseFont, contextOf(p.node))
         if (probe.kind !== 'measured' && probe.kind !== 'guess') continue
         const outY = remapped[i]!.axisMap[probe.axis], outX = remapped[i]!.axisMap[probe.anchor]
         if (outY === undefined || outX === undefined) continue
         const drawn = axisAt(outY), title = drawn.title
         const blanked = (isObj(title) ? title.text : title) === ''
         const hidden = { labels: drawn.showticklabels === false && drawn.ticks === '', title: blanked || sharedSides.has(`${i}|${side}`) }
-        const need = edgeNeed(p.node.figure, side, hidden, baseFont, contextOf(p.node))
+        const need = hidden.labels || hidden.title ? edgeNeed(p.node.figure, side, hidden, baseFont, contextOf(p.node)) : probe
         if (need.kind !== 'measured') continue
         const x = domainOf(outX), edge = side === 'left' ? x[0] : x[1]
         if (!faces(i, side, edge, domainOf(outY), new Set([i]))) continue
         out.push({ id: ids[i]!, side, need: need.room, inset: side === 'left' ? edge : 1 - edge })
       }
     })
+    // A shared title stands past its own run's plots along the kept edge; any other plot in its way blocks it
+    // (M2 gate, reviewers A 6 and B 3).
     for (const t of titleNeeds) {
-      if (!sides.includes(t.side)) continue
-      const members = new Set([...sharedSides].filter(k => k.endsWith(`|${t.side}`)).map(k => Number(k.split('|')[0])))
-      if (!faces(t.placed, t.side, t.edge, t.span, members)) continue
+      if (!sides.includes(t.side) || !faces(t.placed, t.side, t.edge, t.span, new Set(t.members))) continue
       out.push({ id: ids[t.placed]!, side: t.side, need: t.need, inset: t.side === 'left' ? t.edge : 1 - t.edge })
     }
     return out
