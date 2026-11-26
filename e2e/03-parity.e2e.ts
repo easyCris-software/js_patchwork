@@ -184,8 +184,8 @@ function rSelfChecks(r: Record<string, Layout>) {
  * left and its own. The outer labels stand in the figure's fixed margin, which long labels can overflow (README,
  * Differences), so they are not read.
  */
-async function gutterOf(page: Page, built: { recipe: api.Recipe; sources: api.SourceMap }): Promise<{ gutter: number; outside: string[]; examined: number }> {
-  const figure = api.composeRecipe(built.recipe, built.sources, { width: 960, height: 640 })
+async function gutterOf(page: Page, built: { recipe: api.Recipe; sources: api.SourceMap }, margin?: { l: number; r: number }): Promise<{ gutter: number; outside: string[]; examined: number }> {
+  const figure = api.composeRecipe(built.recipe, built.sources, { width: 960, height: 640, ...(margin && { margin }) })
   return await page.evaluate(async figure => {
     const gd = document.getElementById('chart') as any
     gd.style.width = '960px'; gd.style.height = '640px'
@@ -221,15 +221,15 @@ async function jsSelfChecks(page: Page, js: Record<string, Layout | { failed: st
   const layout = (id: string) => js[id] as Layout
   const each = (id: string, key: string) => layout(id).panels.map((_, k) => layout(id).observations[`p${k + 1}.${key}`])
   expect(each('long-axis-labels', 'xTitle')).toEqual(['', '', 'mpg', 'mpg'])
-  // Its partial verdict is declared for the y title count alone: every plot's ticks still agree with R's (review gate).
+  // Every plot's ticks agree with R's (review gate).
   const rLong = r['long-axis-labels']!
   for (const key of ['xTicks', 'yTicks']) expect(each('long-axis-labels', key), key).toEqual(rLong.panels.map((_, k) => rLong.observations[`p${k + 1}.${key}`]))
-  // R stretches its y title beside the long labels, in a margin sized to them. The JS margin is fixed and the long labels
-  // already overflow it, so a shared y title has no room; each row then keeps one title of its own (spec §6.4, M4 gate).
+  // R stretches its y title beside the long labels, in a margin sized to them. The automatic left margin is sized to the
+  // same labels and one title, so one shared y title stands across both rows at the default margin, as in R
+  // (auto-margins plan, Task 7).
   expect(each('long-axis-labels', 'yTitle')).toEqual(['disp', '', 'disp', ''])
-  // The titles each collecting case draws in all, native and generated together: one per letter, and one y title per
-  // row where the shared one has no room.
-  const drawnTitles = { 'multi-cell-collect': [1, 1], 'long-axis-labels': [1, 2], 'empty-areas-collect': [1, 1] }
+  // The titles each collecting case draws in all, native and generated together: one per letter.
+  const drawnTitles = { 'multi-cell-collect': [1, 1], 'long-axis-labels': [1, 1], 'empty-areas-collect': [1, 1] }
   for (const [id, counts] of Object.entries(drawnTitles)) {
     expect([layout(id).observations['axisTitles.x'], layout(id).observations['axisTitles.y']], `${id} drawn axis titles`).toEqual(counts)
   }
@@ -240,15 +240,21 @@ async function jsSelfChecks(page: Page, js: Record<string, Layout | { failed: st
   const yaxis = plots.p5l.layout!.yaxis as { tickvals: number[] }
   const short = { ...plots.p5l, layout: { ...plots.p5l.layout, yaxis: { ...yaxis, ticktext: yaxis.tickvals.map(v => `a ${v}`) } } }
   const built = c.js!(plots, api)
-  // The default-margin comparison above stays unchanged. Verify the documented fallback is reversible:
-  // giving these same long labels and their title enough outer room produces one drawn y title.
+  // The explicit-margin controls: a caller's margin is kept, so 260 px still draws one y title, and 60 px falls back to
+  // one per row because the long labels overflow it.
   const roomy = api.composeRecipe(built.recipe, built.sources, { width: 960, height: 640, margin: { l: 260 } })
   const withRoom = await measureJs(page, roomy)
   expect(withRoom.observations['axisTitles.y']).toBe(1)
   expect(withRoom.panels.map((_, k) => withRoom.observations[`p${k + 1}.yTitle`])).toEqual(['disp', '', 'disp', ''])
+  const tight = await measureJs(page, api.composeRecipe(built.recipe, built.sources, { width: 960, height: 640, margin: { l: 60 } }))
+  expect(tight.observations['axisTitles.y']).toBe(2)
 
-  const long = await gutterOf(page, built), control = await gutterOf(page, c.js!({ ...plots, p5l: short }, api))
-  const apart = await gutterOf(page, { ...built, recipe: api.setAxisCollection(built.recipe, built.recipe.root.id, undefined, undefined) })
+  // The gutter experiment isolates the gutter: the long, shortened and uncollected compositions are drawn at the long
+  // one's own sized margins, so only their labels differ (never the scored case, which keeps its automatic margins).
+  const sized = api.composeRecipe(built.recipe, built.sources, { width: 960, height: 640 }).layout.margin as { l: number; r: number }
+  const at = { l: sized.l, r: sized.r }
+  const long = await gutterOf(page, built, at), control = await gutterOf(page, c.js!({ ...plots, p5l: short }, api), at)
+  const apart = await gutterOf(page, { ...built, recipe: api.setAxisCollection(built.recipe, built.recipe.root.id, undefined, undefined) }, at)
   expect(Math.abs(long.gutter - control.gutter), `gutter ${long.gutter.toFixed(1)} px with long labels, ${control.gutter.toFixed(1)} px shortened`).toBeLessThan(1)
   expect(long.gutter, `the gutter gives back room: ${long.gutter.toFixed(1)} px collected, ${apart.gutter.toFixed(1)} px not`).toBeLessThan(apart.gutter - 1)
   expect([long.outside, control.outside]).toEqual([[], []])
