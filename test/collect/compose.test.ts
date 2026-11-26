@@ -271,4 +271,19 @@ describe('data compared by content in compose (final review)', () => {
     const text = xs.map((v, i) => (i === 7 ? String(v) : v))
     expect(xRuns(compose(wrap([panel(xs, ys), panel(text, ys)], { ncol: 1, axes: 'collect' }), size))).toBe(0)
   })
+
+  it('the sample hash only picks what to compare: a difference between samples still counts; JSON-equal values match (maintainer review)', () => {
+    const long = Array.from({ length: 1000 }, (_, i) => i), y = Array.from({ length: 1000 }, (_, i) => Math.cos(i))
+    const between = [...y]
+    between[500] = 99 // between two sampled positions
+    expect(xRuns(compose(wrap([panel(long, y), panel(long, between)], { ncol: 1, axes: 'collect' }), size))).toBe(0)
+    const zero = [...y], negative = [...y]
+    zero[500] = 0
+    negative[500] = -0
+    expect(xRuns(compose(wrap([panel(long, zero), panel([...long], negative)], { ncol: 1, axes: 'collect' }), size)), '-0 and 0 write alike').toBe(1)
+    const nan = [...y] as Array<number | null>, nul = [...y] as Array<number | null>
+    nan[3] = NaN
+    nul[3] = null
+    expect(xRuns(compose(wrap([panel(long, nan as number[]), panel([...long], nul as number[])], { ncol: 1, axes: 'collect' }), size)), 'NaN and null write alike').toBe(1)
+  })
 })

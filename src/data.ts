@@ -65,46 +65,71 @@ function specShape(spec: { dtype: string; bdata: string | ArrayBuffer; shape?: s
  * compose never mutates; outside a composition nothing is kept.
  */
 let tables: Map<string, WeakMap<object, unknown>> | undefined
-/** The data arrays given a `dataId` in this composition, by length. */
-let interned: Map<number, Array<{ values: ArrayLike<unknown>; id: number }>> | undefined
+/** The data arrays given a `dataId` in this composition, by their length and content hash. */
+let interned: { buckets: Map<string, Array<{ values: ArrayLike<unknown>; id: number }>>; next: number } | undefined
 /** Runs `fn` as one composition: data computed inside it is computed once. */
 export function withDataCache<T>(fn: () => T): T {
   if (tables !== undefined) return fn()
   tables = new Map()
-  interned = new Map()
+  interned = { buckets: new Map(), next: 0 }
   try { return fn() } finally { tables = undefined; interned = undefined }
 }
 
 /** A flat data value as JSON writes it: a non-finite number as null, -0 as 0. */
 const asJson = (v: unknown) => (typeof v === 'number' ? (Number.isFinite(v) ? v + 0 : null) : v)
-const flatValues = (values: ArrayLike<unknown>) => {
-  for (let i = 0; i < values.length; i++) {
-    const v = values[i]
-    if (typeof v !== 'number' && typeof v !== 'string' && v !== null) return false
+const f64 = new Float64Array(1), words = new Uint32Array(f64.buffer)
+/** How many values of an array its hash reads: the first, the last and evenly spaced ones between. */
+const SAMPLES = 64
+/**
+ * A hash of an array's length and a fixed sample of its values, as JSON writes them: equal contents hash alike, and
+ * arrays that differ at a sampled value (a series with a shared history and its own last sample, say) almost never do.
+ * It decides only which arrays are compared; equality is always an exact comparison, so a collision costs time, not
+ * truth. Reading every value cost more than the comparisons it saved (maintainer review: 17 and 27 ms on the two
+ * nine-panel fixtures).
+ */
+function sampleHash(values: ArrayLike<unknown>): string {
+  const n = values.length, count = Math.min(n, SAMPLES)
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9
+  for (let s = 0; s < count; s++) {
+    const v = asJson(values[count === n ? s : Math.round((s * (n - 1)) / (count - 1))])
+    let a: number, b: number
+    if (typeof v === 'number') { f64[0] = v; a = words[0]!; b = words[1]! } else if (typeof v === 'string') {
+      a = 0x73747220
+      for (let k = 0; k < v.length; k++) a = Math.imul(a ^ v.charCodeAt(k), 0x01000193)
+      b = v.length + 2
+    } else { a = 0x6e756c6c; b = 1 }
+    h1 = Math.imul(Math.imul(h1 ^ a, 0x01000193) ^ b, 0x01000193)
+    h2 = (Math.imul(h2 ^ b, 0x5bd1e995) + a) | 0
   }
-  return true
+  return `${n}:${h1 >>> 0}:${h2 >>> 0}`
 }
 /**
- * A number standing for a data array's contents within one composition (final review): arrays whose values JSON would
- * write alike, in order, get the same number, so traces compare by a short key instead of a serialisation of all their
- * data on every compose. An array object is resolved once; it is compared only with arrays of its length, value by
- * value. Undefined outside a composition, and for an array holding anything but numbers, strings and nulls.
+ * A number standing for a data array's contents within one composition (final review): arrays that are equal value by
+ * value get the same number, so traces compare by a short key instead of a serialisation of all their data on every
+ * compose. An array object is resolved once: it is compared, exactly, only with the arrays of its length and sample
+ * hash, so long series that share a history and differ at their last sample are not compared in full (maintainer
+ * review). Two values are equal when they are the same value or JSON writes them alike (-0 and 0; NaN, the infinities
+ * and null); an object is equal only to itself, so equal numbers never come from different contents. Undefined outside
+ * a composition.
  */
 export function dataId(values: ArrayLike<unknown>): number | undefined {
   const table = interned
   if (table === undefined) return undefined
   return cachedFor('dataId', values as unknown as object, () => {
-    if (!flatValues(values)) return undefined
-    const same = table.get(values.length) ?? []
+    const hash = sampleHash(values)
+    const bucket = table.buckets.get(hash) ?? []
     const equal = (other: ArrayLike<unknown>) => {
-      for (let i = 0; i < values.length; i++) if (asJson(values[i]) !== asJson(other[i])) return false
+      for (let i = 0; i < values.length; i++) {
+        const v = values[i], w = other[i]
+        if (v !== w && ((v !== null && typeof v === 'object') || (w !== null && typeof w === 'object') || asJson(v) !== asJson(w))) return false
+      }
       return true
     }
-    const found = same.find(entry => equal(entry.values))
+    const found = bucket.find(entry => equal(entry.values))
     if (found !== undefined) return found.id
-    const id = [...table.values()].reduce((n, list) => n + list.length, 0)
-    same.push({ values, id })
-    table.set(values.length, same)
+    const id = table.next++
+    bucket.push({ values, id })
+    table.buckets.set(hash, bucket)
     return id
   })
 }

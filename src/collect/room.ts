@@ -38,9 +38,12 @@ function widest(labels: Iterable<string>, size: number): number {
 
 /** The distinct strings among an array's values, read once per array in a composition (review: no repeated scans). */
 const stringsIn = (values: unknown[]) => cachedFor('strings', values, () => {
-  const found = new Set<string>()
-  for (const v of values) if (typeof v === 'string') found.add(v)
-  return [...found]
+  let found: Set<string> | undefined
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]
+    if (typeof v === 'string') (found ??= new Set()).add(v)
+  }
+  return found === undefined ? [] : [...found]
 })
 /** The distinct strings among a figure's cartesian traces' `x` or `y` data. */
 function dataStrings(figure: Figure, key: 'x' | 'y'): string[] {
