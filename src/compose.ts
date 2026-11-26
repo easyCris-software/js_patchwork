@@ -1012,11 +1012,15 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         const axis = axisAt(m.output), title = axis.title
         layout[keyFromAxisId(m.output)] = { ...axis, title: isObj(title) ? { ...title, text: '' } : { text: '' } }
       }
-      // A run wider (x) or taller (y) than one track draws its title once, centred across its members (Task 9).
+      // A run wider (x) or taller (y) than one track draws its title once, centred across its members (Task 9). With
+      // no room for that, each of its tracks keeps one native title, so no track loses its title (M4 gate).
       const shared = run.tracks.first === run.tracks.last ? undefined : sharedTitle(run, e, g.placedOf.get(run.kept)!)
       if (shared === undefined) {
-        for (const m of e.members) if (m !== e.kept) blank(m)
-        collected.push({ ...e, title: 'native' })
+        for (const native of run.tracks.first === run.tracks.last ? [run] : run.fallback ?? []) {
+          const n = entry('titles', native)
+          for (const m of n.members) if (m !== n.kept) blank(m)
+          collected.push({ ...n, title: 'native' })
+        }
         continue
       }
       for (const m of e.members) blank(m)

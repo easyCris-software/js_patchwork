@@ -1,7 +1,7 @@
 // Axis and title runs over the compact per-side grid (axis-collection plan, Tasks 2-3; spec §4, §6.1, §6.4).
 // The fixtures are patchwork 1.3.2's results for the R comparison's three partial cases and the reference cases.
 import { describe, expect, it } from 'vitest'
-import { axisRuns, titleRuns, type AxisRun, type RunCell } from '../../src/collect/runs'
+import { axisRuns, titleRuns, trackRuns, type AxisRun, type RunCell } from '../../src/collect/runs'
 
 const cell = (id: string, t: number, l: number, b = t, r = l): RunCell => ({ id, area: { t, l, b, r }, kind: 'panel' })
 const hidden = (runs: AxisRun[]) => runs.flatMap(r => r.members.filter(m => m !== r.kept)).sort()
@@ -51,6 +51,31 @@ describe('axisRuns', () => {
   it('a spanning panel counts once, and a run needs two distinct members (axes)', () => {
     expect(axisRuns([cell('w', 1, 1, 1, 2), cell('v', 2, 1, 2, 2)], 'bottom', () => 'A')).toEqual([{ side: 'bottom', kept: 'v', members: ['w', 'v'] }])
     expect(axisRuns([cell('solo', 1, 1, 2, 2)], 'left', () => 'A')).toEqual([])
+  })
+})
+
+describe('trackRuns (M4 gate)', () => {
+  it('cuts a stretched title run back to one run per track, each keeping its own title', () => {
+    const grid = [cell('p1', 1, 1), cell('p2', 1, 2), cell('p3', 2, 1), cell('p4', 2, 2)]
+    expect(trackRuns(grid, titleRuns(grid, 'left', () => 'disp')[0]!)).toEqual([
+      { side: 'left', kept: 'p1', members: ['p1', 'p2'], tracks: { first: 1, last: 1 } },
+      { side: 'left', kept: 'p3', members: ['p3', 'p4'], tracks: { first: 2, last: 2 } }])
+    expect(trackRuns(grid, titleRuns(grid, 'bottom', () => 'mpg')[0]!)).toEqual([
+      { side: 'bottom', kept: 'p3', members: ['p1', 'p3'], tracks: { first: 1, last: 1 } },
+      { side: 'bottom', kept: 'p4', members: ['p2', 'p4'], tracks: { first: 2, last: 2 } }])
+    expect(trackRuns(grid, titleRuns(grid, 'right', () => 'disp')[0]!).map(r => r.kept)).toEqual(['p2', 'p4'])
+    expect(trackRuns(grid, titleRuns(grid, 'top', () => 'mpg')[0]!).map(r => r.kept)).toEqual(['p1', 'p2'])
+  })
+
+  it('a panel across tracks and a track with one member keep their own titles; empty cells do not split a track', () => {
+    // multi-cell-collect: p2 and p3 span both rows, so the y tracks hold p1 p4 p5 (row 1) and p6 p7 p8 (row 2).
+    expect(trackRuns(multi, titleRuns(multi, 'left', () => 'disp')[0]!)).toEqual([
+      { side: 'left', kept: 'p1', members: ['p1', 'p4', 'p5'], tracks: { first: 1, last: 1 } },
+      { side: 'left', kept: 'p6', members: ['p6', 'p7', 'p8'], tracks: { first: 2, last: 2 } }])
+    // empty-areas-collect, "#AB\nC#D\nEF#": column 3 holds B and D across the empty bottom cell; columns 1 and 2 too.
+    const empty = [cell('A', 1, 2), cell('B', 1, 3), cell('C', 2, 1), cell('D', 2, 3), cell('E', 3, 1), cell('F', 3, 2)]
+    expect(trackRuns(empty, titleRuns(empty, 'bottom', () => 'mpg')[0]!).map(r => [r.kept, r.members])).toEqual([['E', ['C', 'E']], ['F', ['A', 'F']], ['D', ['B', 'D']]])
+    expect(trackRuns([cell('a', 1, 1), cell('b', 1, 2)], titleRuns([cell('a', 1, 1), cell('b', 1, 2)], 'bottom', () => 'mpg')[0]!)).toEqual([])
   })
 })
 

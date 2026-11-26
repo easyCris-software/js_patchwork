@@ -2,11 +2,16 @@ import { layoutKeyFor } from '../axes'
 import type { AxisCollection } from '../types'
 import { collects } from './options'
 import { drawingKey, rangeProof, titleKey, type AxisInput, type RangeProof } from './proof'
-import { axisRuns, titleRuns, type AxisRun, type RunCell, type Side, type TitleRun } from './runs'
+import { axisRuns, titleRuns, trackRuns, type AxisRun, type RunCell, type Side, type TitleRun } from './runs'
 
 /** A run with its letter, and each member's source axis id (by cell id). */
 export interface PlannedAxisRun extends AxisRun { letter: 'x' | 'y'; axes: Readonly<Record<string, string>> }
-export interface PlannedTitleRun extends TitleRun { letter: 'x' | 'y'; axes: Readonly<Record<string, string>> }
+export interface PlannedTitleRun extends TitleRun {
+  letter: 'x' | 'y'
+  axes: Readonly<Record<string, string>>
+  /** A stretched run's single-track runs, drawn natively when its shared title has no room (M4 gate). */
+  fallback?: PlannedTitleRun[]
+}
 
 /** What one group collects (axis-collection spec §6.1-§6.4), by cell id. `kept` lists the cells `axes-kept` names. */
 export interface GroupPlan { axes: PlannedAxisRun[]; titles: PlannedTitleRun[]; kept: string[] }
@@ -83,7 +88,10 @@ export function planGroup(
           const a = axisObject(input)
           return a.visible === false || a.anchor === 'free' || a.position !== undefined ? null : titleKey(a)
         }
-        for (const run of titleRuns(cells, side, titled)) plan.titles.push({ ...run, letter, axes: axesOf(run.members) })
+        for (const run of titleRuns(cells, side, titled)) {
+          const fallback = run.tracks.first === run.tracks.last ? undefined : trackRuns(cells, run).map(r => ({ ...r, letter, axes: axesOf(r.members) }))
+          plan.titles.push({ ...run, letter, axes: axesOf(run.members), ...(fallback && { fallback }) })
+        }
       }
     }
   }

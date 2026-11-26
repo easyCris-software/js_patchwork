@@ -50,7 +50,7 @@ it('declares every reference case, with a reason unless it is expected to match'
     expect(Boolean(c.reason?.trim())).toBe(c.expected !== 'match')
   }
   const tally = (e: Expected) => CASES.filter(c => c.expected === e).length
-  expect([tally('match'), tally('partial'), tally('unsupported')]).toEqual([20, 1, 20]) // axis-collection plan Task 14: two axis-collection cases match; long-axis-labels has no room for its shared y title
+  expect([tally('match'), tally('partial'), tally('unsupported')]).toEqual([21, 0, 20]) // axis-collection plan Task 14 and M4 gate: the three axis-collection cases match
 })
 it('M6 gate fix: reports a partial case whose notes go beyond its declared observations', () => {
   const row = (id: string, required: readonly string[], notes: string[]): ParityRow => ({ id, group: 'collect', mirrors: id, required, expected: 'partial', verdict: 'partial', notes })

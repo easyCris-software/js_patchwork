@@ -156,6 +156,30 @@ export function titleRuns(cells: readonly RunCell[], side: Side, identity: (id: 
     .sort((p, q) => p.order[0] - q.order[0] || p.order[1] - q.order[1]).map(({ order: _, ...run }) => run)
 }
 
+/**
+ * A stretched title run cut back to its tracks, for when its one centred title cannot be drawn (spec §6.4, M4 gate):
+ * the members on each single column (x) or row (y) form a single-track run, kept as titleRuns keeps one, so every
+ * track still shows one title. A member across tracks, and a track with one member, keep their own titles.
+ */
+export function trackRuns(cells: readonly RunCell[], run: TitleRun): TitleRun[] {
+  const x = isX(run.side)
+  const byId = new Map(cells.map(c => [c.id, c]))
+  const tracks = new Map<number, RunCell[]>()
+  for (const id of run.members) {
+    const { area: a } = byId.get(id)!
+    if (x ? a.l !== a.r : a.t !== a.b) continue
+    const track = x ? a.l : a.t
+    tracks.set(track, [...(tracks.get(track) ?? []), byId.get(id)!])
+  }
+  const keptOf = (along: RunCell[]) => along.reduce((k, c) => {
+    const [ka, ca] = [k.area, c.area]
+    return (run.side === 'bottom' ? ca.b > ka.b : run.side === 'top' ? ca.t < ka.t : run.side === 'left' ? ca.l < ka.l : ca.r > ka.r) ? c : k
+  })
+  return [...tracks.entries()].sort(([p], [q]) => p - q).flatMap(([track, along]) => along.length < 2 ? [] : [{
+    side: run.side, kept: keptOf(along).id, members: readingOrder(along.map(c => c.id), byId), tracks: { first: track, last: track },
+  }])
+}
+
 /** Ids by their cell's top, then left track. */
 function readingOrder(ids: string[], byId: ReadonlyMap<string, RunCell>) {
   return ids.sort((p, q) => byId.get(p)!.area.t - byId.get(q)!.area.t || byId.get(p)!.area.l - byId.get(q)!.area.l)

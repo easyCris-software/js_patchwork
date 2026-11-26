@@ -80,8 +80,7 @@ export const CASES: ReadonlyArray<Case> = [
   {
     id: 'long-axis-labels', group: 'collect', mirrors: 'corrected spacing for long axis labels',
     r: 'p5l + p5l + p5l + p6 + plot_layout(2, 2, axes = "collect", axis_titles = "collect")',
-    js: js(group(['p5l', 'p5l', 'p5l', 'p6'], { ncol: 2, nrow: 2, ...COLLECT })), required: AXES, expected: 'partial',
-    reason: 'JS margins are fixed and the long labels overflow the left one, so the shared y title has no room there and the top plot keeps its own',
+    js: js(group(['p5l', 'p5l', 'p5l', 'p6'], { ncol: 2, nrow: 2, ...COLLECT })), required: AXES, expected: 'match',
   },
   {
     id: 'empty-areas-collect', group: 'collect', mirrors: 'Empty areas doesn\'t interfere with title collection',

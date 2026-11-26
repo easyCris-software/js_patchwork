@@ -139,12 +139,22 @@ describe('collection in compose', () => {
     expect(shared.map(s => (s.owner as { run: string }).run).sort()).toEqual(titleRuns.map(r => r.id).sort())
   })
 
-  it('a shared title that would leave the figure stays native (Task 9)', () => {
+  it('a shared title that would leave the figure stays native: one plot per column keeps its own (Task 9, M4 gate)', () => {
     const tight = compose(wrap([p1, p1], { ncol: 2, axes: 'collect' }), { ...size, margin: { b: 4 } })
-    const x = metaOf(tight).collectedAxes!.find(r => r.kind === 'titles' && r.letter === 'x')!
-    expect(x.title).toBe('native')
-    expect((tight.layout[keyFromAxisId(x.kept.output)] as Layout).title).toEqual({ text: 'mpg' })
-    expect(metaOf(tight).annotations.some(o => o.kind === 'axis-title' && o.run === x.id)).toBe(false)
+    expect(metaOf(tight).collectedAxes!.filter(r => r.kind === 'titles' && r.letter === 'x'), 'two single-plot columns form no run').toEqual([])
+    expect(metaOf(tight).panels.map(p => (tight.layout[keyFromAxisId(p.axisMap.x!)] as Layout).title)).toEqual([{ text: 'mpg' }, { text: 'mpg' }])
+    expect(metaOf(tight).annotations.some(o => o.kind === 'axis-title')).toBe(false)
+  })
+
+  it('a stretched title with no room falls back to one native title per track (long-axis-labels, M4 gate)', () => {
+    const out = compose(wrap([p5l, p5l, p5l, p6], { ncol: 2, nrow: 2, axes: 'collect' }), size)
+    const yTitles = metaOf(out).panels.map(p => (out.layout[keyFromAxisId(p.axisMap.y!)] as Layout).title)
+    expect(yTitles.map(t => (isObj(t) ? t.text : t))).toEqual(['disp', '', 'disp', ''])
+    const runs = metaOf(out).collectedAxes!.filter(r => r.kind === 'titles' && r.letter === 'y')
+    const ids = metaOf(out).panels.map(p => p.id)
+    expect(runs.map(r => [r.title, r.kept.panel, r.members.map(m => m.panel)])).toEqual([
+      ['native', ids[0], [ids[0], ids[1]]], ['native', ids[2], [ids[2], ids[3]]]])
+    expect(metaOf(out).annotations.filter(o => o.kind === 'axis-title').map(o => (o as { run: string }).run).some(r => r.includes('|left|'))).toBe(false)
   })
 
   it('an invisible axis never keeps a title run (M2 gate)', () => {
@@ -161,8 +171,10 @@ describe('collection in compose', () => {
     expect(run.title).toBe('annotation')
     const note = (out.layout.annotations as Layout[])[metaOf(out).annotations.findIndex(o => o.kind === 'axis-title' && o.run === run.id)]!
     expect(-(note.xshift as number)).toBeGreaterThanOrEqual(edgeRoom(p5l, 'left', { labels: false, title: true })! - 3)
-    // with the default 60 px margin the same title cannot clear p5l's labels, so it stays native
-    expect(metaOf(compose(wrap([p1, p5l], { ncol: 1, axisTitles: 'collect' }), size)).collectedAxes!.find(r => r.kind === 'titles' && r.letter === 'y')!.title).toBe('native')
+    // with the default 60 px margin the same title cannot clear p5l's labels, so each row keeps its own (M4 gate)
+    const tight = compose(wrap([p1, p5l], { ncol: 1, axisTitles: 'collect' }), size)
+    expect(metaOf(tight).collectedAxes!.find(r => r.kind === 'titles' && r.letter === 'y')).toBeUndefined()
+    expect(metaOf(tight).panels.map(p => ((tight.layout[keyFromAxisId(p.axisMap.y!)] as Layout).title as Layout).text)).toEqual(['disp', 'disp'])
   })
 
   it('room and shared titles follow the figure font (M2 gate)', () => {

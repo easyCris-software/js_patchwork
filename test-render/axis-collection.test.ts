@@ -172,10 +172,13 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
     const [tl, tr, bl, br] = seen.plots as [Plot, Plot, Plot, Plot]
     expect([tl.xTicks > 0, tr.xTicks > 0, bl.xTicks, br.xTicks]).toEqual([true, true, 0, 0])
     expect([tl.yTicks, tr.yTicks > 0, bl.yTicks, br.yTicks > 0]).toEqual([0, true, 0, true])
-    const [mpg, disp] = [drawnTitles(seen, 'mpg'), drawnTitles(seen, 'disp')]
-    expect([mpg.length, disp.length], 'one title per letter').toEqual([1, 1])
-    expect(mpg[0]!.b, 'the x title stands above the top row').toBeLessThanOrEqual(tl.t + 1)
-    expect(disp[0]!.l, 'the y title stands right of the right column').toBeGreaterThanOrEqual(tr.r - 1)
+    // The default top and right margins (40 and 20 px) leave no room for a shared title, so each column keeps one x title
+    // above it and each row one y title beside it, natively (M4 gate).
+    expect(seen.annotations.filter(n => n.text === 'mpg' || n.text === 'disp')).toEqual([])
+    expect([tl.xTitle, tr.xTitle, bl.xTitle, br.xTitle]).toEqual(['mpg', 'mpg', '', ''])
+    expect([tl.yTitle, tr.yTitle, bl.yTitle, br.yTitle]).toEqual(['', 'disp', '', 'disp'])
+    for (const q of [tl, tr]) expect(centreY(q.titleBoxes.x!), 'an x title stands above the top row').toBeLessThan(q.t)
+    for (const q of [tr, br]) expect(centreX(q.titleBoxes.y!), 'a y title stands right of the right column').toBeGreaterThan(q.r)
   }))
 
   it('unequal spans: a plot spanning two columns keeps its x labels, and the hole it leaves in a used track breaks its row', () => open(async page => {
@@ -231,6 +234,10 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
     expect(outer.l).toBeLessThan(top.l)
     expect([outer.yTicks > 0, top.yTicks > 0, bottom.yTicks > 0], 'no y run crosses the barrier').toEqual([true, true, true])
     expect([outer.xTicks > 0, top.xTicks, bottom.xTicks > 0], 'the inner column collects its x axes').toEqual([true, 0, true])
+    // Aligned on both sides of a nested group, plots that would join if it were not a barrier keep their labels (M4 gate).
+    const between = await look(page, compose(wrap([p1, wrap([p1]), p1], { nrow: 1, axes: 'collect' }), size))
+    expect(between.plots.map(q => Math.round(q.t)), 'all three line up').toEqual(Array(3).fill(Math.round(between.plots[0]!.t)))
+    expect(between.plots.map(q => q.yTicks > 0)).toEqual([true, true, true])
   }))
 
   it('overlapping design areas are barriers: they keep their axes', () => open(async page => {
