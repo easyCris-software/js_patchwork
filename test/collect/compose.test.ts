@@ -1,7 +1,7 @@
 // Collection in compose (axis-collection plan, Task 7; spec §5, §6.1-§6.3).
 import { describe, expect, it } from 'vitest'
 import { keyFromAxisId } from '../../src/axes'
-import { compose, composeRecipe, createRecipe, linkAxes, replaceSource, setAxisCollection, wrap } from '../../src/index'
+import { compose, composeRecipe, createRecipe, linkAxes, replaceSource, setAxisCollection, setTraceVisibility, wrap } from '../../src/index'
 import type { ComposeMeta, ComposeResult, Figure, Layout } from '../../src/types'
 import { recipeOf, tCol, tRow } from '../recipe/fixtures'
 import { categoryX, fixedX, formatted, hiddenX, logY, otherData, p1, p5l, p6, shaped, size, xDomain } from './fixtures'
@@ -221,9 +221,55 @@ describe('collection in compose', () => {
     // A title of several lines: its own room is unknown, and a shared one stays native.
     const multi = withXY(p1, { title: { text: 'miles<br>per<br>gallon' } }, {})
     expect(edgeRoom(multi, 'bottom', { labels: false, title: false })).toBeUndefined()
+    // Plotly breaks a line at any br tag, `</br>` and `<br/>` included (second review gate)
+    for (const text of ['miles</br>per gallon', 'miles<br/>per gallon', 'miles<BR class="a">per gallon'])
+      expect(edgeRoom(withXY(p1, { title: { text } }, {}), 'bottom', { labels: false, title: false }), text).toBeUndefined()
     const out = compose(wrap([multi, multi], { ncol: 2, axisTitles: 'collect' }), { ...size, margin: { b: 160 } })
     expect(metaOf(out).annotations.filter(o => o.kind === 'axis-title')).toEqual([])
     expect(metaOf(out).panels.map(p => ((out.layout[keyFromAxisId(p.axisMap.x!)] as Layout).title as Layout).text), 'each plot keeps its own').toEqual(['miles<br>per<br>gallon', 'miles<br>per<br>gallon'])
+  })
+
+  it('y category labels with a prefix or suffix, or numbers drawn as categories, cannot be estimated (second review gate)', () => {
+    const room = (y: Layout, figure: Figure = p1) => edgeRoom(withXY(figure, {}, y), 'left', { labels: false, title: true })
+    const words: Figure = { ...p1, data: [{ type: 'scatter', x: [1, 2], y: ['low', 'high'] as never }] }
+    expect(room({}, words)).toBeDefined()
+    expect(room({ tickprefix: 'level: ' }, words)).toBeUndefined()
+    expect(room({ ticksuffix: ' (band)' }, words)).toBeUndefined()
+    expect(room({ type: 'category' })).toBeUndefined() // p1's numbers, drawn as category text
+    const dates: Figure = { ...p1, data: [{ type: 'scatter', x: [1, 2], y: ['2020-01-01', '2020-02-01'] as never }] }
+    expect(room({}, dates), 'dates inferred from the data, drawn as Plotly formats them').toBeUndefined()
+    const dateObjects: Figure = { ...p1, data: [{ type: 'scatter', x: [1, 2], y: [new Date(2020, 0, 1), new Date(2020, 5, 1)] as never }] }
+    expect(room({}, dateObjects), 'Date objects too').toBeUndefined()
+    const years: Figure = { ...p1, data: [{ type: 'bar', orientation: 'h', x: [3, 5], y: new Float64Array([2019, 2020]) as never }] }
+    expect(room({ type: 'category' }, years), 'typed-array numbers drawn as categories').toBeUndefined()
+    expect(room({ tickprefix: 'level: ', tickvals: [1, 2], ticktext: ['a', 'b'] }, words), 'ticktext takes no prefix').toBeDefined()
+  })
+
+  it('tickformatstops format labels too: formatted, and their breaks count as lines (second review gate)', () => {
+    const stops = (value: string) => [{ dtickrange: [null, null], value }]
+    expect(edgeRoom(withXY(p1, {}, { tickformatstops: stops('$,.2f') }), 'left', { labels: false, title: true })).toBeUndefined()
+    expect(edgeRoom(withXY(p1, { type: 'date', tickformat: '%Y', tickangle: 0, tickformatstops: stops('%b<br>%Y') }, {}), 'bottom', { labels: false, title: true })).toBeUndefined()
+    expect(edgeRoom(withXY(p1, { tickformatstops: stops('.2f') }, {}), 'bottom', { labels: false, title: true }), 'formatted x at the automatic angle').toBeUndefined()
+    expect(edgeRoom(withXY(p1, { tickformatstops: [] }, {}), 'bottom', { labels: false, title: true }), 'no stops, no format').toBeDefined()
+  })
+
+  it('numbers written as text are read as Plotly reads them: standoffs, tick lengths and font sizes (second review gate)', () => {
+    const room = (x: Layout) => edgeRoom(withXY(p1, x, {}), 'bottom', { labels: false, title: true })!
+    expect(room({ ticklabelstandoff: '20' })).toBe(room({ ticklabelstandoff: 20 }))
+    expect(room({ ticks: 'outside', ticklen: '30' })).toBe(room({ ticks: 'outside', ticklen: 30 }))
+    expect(room({ tickfont: { size: '20' } })).toBe(room({ tickfont: { size: 20 } }))
+    // a shared title's standoff and font size written as text
+    const shift = (title: Layout) => {
+      const p = withXY(p1, { title: { text: 'mpg', ...title } }, {})
+      const out = compose(wrap([p, p], { ncol: 2, axisTitles: 'collect' }), { ...size, margin: { b: 160 } })
+      const notes = (out.layout.annotations ?? []) as Layout[]
+      const note = notes[metaOf(out).annotations.findIndex((o, i) => o.kind === 'axis-title' && notes[i]!.text === 'mpg')]
+      return note === undefined ? undefined : -(note.yshift as number)
+    }
+    expect(shift({ standoff: '40' })).toBe(shift({ standoff: 40 }))
+    const tight = (font: Layout) => compose(wrap([withXY(p1, { title: { text: 'mpg', font } }, {}), withXY(p1, { title: { text: 'mpg', font } }, {})], { ncol: 2, axisTitles: 'collect' }), { ...size, margin: { b: 40 } })
+    const shared = (out: ComposeResult) => metaOf(out).annotations.filter(o => o.kind === 'axis-title').length
+    expect(shared(tight({ size: '40' })), 'a 40 px title written as text does not fit 40 px either').toBe(shared(tight({ size: 40 })))
   })
 
   it('an explicit label standoff counts toward the room; a negative one never shrinks it (second maintainer review P2)', () => {
@@ -289,6 +335,11 @@ describe('collection in compose', () => {
     const out = compose(wrap([big(p1), big(p1), big(p1), big(p1)], { ncol: 2, axes: 'collect' }), { ...size, margin: { l: 120, b: 120 } })
     const notes = (out.layout.annotations as Layout[]).filter((_, i) => metaOf(out).annotations[i]!.kind === 'axis-title')
     for (const note of notes) expect((note.font as Layout).size).toBe(19) // Plotly's axis title: round(1.2 × 16)
+    // a size written as text is the same number to Plotly (second review gate)
+    const text = (f: Figure): Figure => ({ ...f, layout: { ...f.layout, font: { size: '16' } } })
+    const out2 = compose(wrap([text(p1), text(p1), text(p1), text(p1)], { ncol: 2, axes: 'collect' }), { ...size, margin: { l: 120, b: 120 } })
+    const notes2 = (out2.layout.annotations as Layout[]).filter((_, i) => metaOf(out2).annotations[i]!.kind === 'axis-title')
+    expect(notes2.map(n => (n.font as Layout).size)).toEqual(notes.map(n => (n.font as Layout).size))
     const disp = notes.find(n => n.text === 'disp')!
     expect(-(disp.xshift as number)).toBeGreaterThanOrEqual(5 + 0.6 * 16 * 4) // ticks plus four 16 px characters
   })
@@ -321,6 +372,23 @@ describe('scale safety in compose (review P1)', () => {
 })
 
 describe('legend clicks and automatic ranges (second maintainer review)', () => {
+  it('a trace the recipe reveals is listed at its final visibility: the axes stay apart (second review gate)', () => {
+    const a: Figure = { data: [{ type: 'scatter', mode: 'markers', name: 'far', visible: false, x: [1, 50], y: [1, 50] }, { type: 'scatter', mode: 'markers', showlegend: false, x: [1, 2], y: [1, 2] }], layout: { showlegend: true } }
+    let r = setAxisCollection(createRecipe(['a', 'a'], { ncol: 1 }), 'g1', 'collect')
+    for (const p of ['p2', 'p3']) r = setTraceVisibility(r, p, 'index:' + JSON.stringify(['a', 0]), true)
+    const out = composeRecipe(r, { a }, size)
+    expect(out.data.filter(t => t.name === 'far').map(t => t.visible)).toEqual([true, true])
+    expect((metaOf(out).collectedAxes ?? []).filter(r => r.kind === 'axes')).toEqual([])
+  })
+
+  it('a listed shape in a trace\'s legend group reaches the trace: the axes stay apart (second review gate)', () => {
+    const banded: Figure = {
+      data: [{ type: 'scatter', mode: 'markers', showlegend: false, legendgroup: 'far', x: [1, 50], y: [1, 50] }, { type: 'scatter', mode: 'markers', showlegend: false, x: [1, 2], y: [1, 2] }],
+      layout: { shapes: [{ type: 'line', xref: 'paper', yref: 'paper', x0: 0, x1: 1, y0: 1, y1: 1, showlegend: true, legendgroup: 'far', name: 'far points' }] },
+    }
+    expect((metaOf(compose(wrap([banded, banded], { ncol: 1, axes: 'collect' }), size)).collectedAxes ?? []).filter(r => r.kind === 'axes')).toEqual([])
+  })
+
   // Two listed traces: Plotly draws the plot's legend, and a click on `far` can hide it in one plot alone.
   const toggly: Figure = {
     data: [{ type: 'scatter', mode: 'markers', name: 'near', x: [1, 2], y: [1, 2] }, { type: 'scatter', mode: 'markers', name: 'far', x: [1, 50], y: [1, 50] }],
@@ -341,6 +409,19 @@ describe('legend clicks and automatic ranges (second maintainer review)', () => 
     const linked = linkAxes(createRecipe(['a', 'a'], { ncol: 1 }), [
       { panel: 'p2', axis: 'x', revision: 'a', facts: { type: 'linear' } }, { panel: 'p3', axis: 'x', revision: 'a', facts: { type: 'linear' } }])
     expect(runsOf(composeRecipe(setAxisCollection(linked.recipe, 'g1', 'collect'), { a: toggly }, size))).toBeGreaterThan(0)
+  })
+})
+
+describe('the calendar date ends are read in (second review gate)', () => {
+  it('a world calendar one panel sets becomes the figure\'s, so other panels\' date strings prove nothing', () => {
+    const dated = (layout: Layout = {}): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x: ['2000-01-05', '2000-01-20'], y: [1, 2] }], layout: { xaxis: { type: 'date', range: ['2000-01-01', '2000-01-31'] }, ...layout } })
+    const plain: Figure = { data: [{ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2] }], layout: { calendar: 'ethiopian' } }
+    const xRunsOf = (out: ComposeResult) => (metaOf(out).collectedAxes ?? []).filter(r => r.kind === 'axes' && r.letter === 'x').length
+    expect(xRunsOf(compose(wrap([dated(), dated(), plain], { ncol: 1, axes: 'collect' }), size))).toBe(0)
+    expect(xRunsOf(compose(wrap([dated(), dated()], { ncol: 1, axes: 'collect' }), size)), 'Gregorian throughout').toBe(1)
+    // an axis that names its own Gregorian calendar keeps it whatever the figure's
+    const own = dated({ xaxis: { type: 'date', range: ['2000-01-01', '2000-01-31'], calendar: 'gregorian' } })
+    expect(xRunsOf(compose(wrap([own, own, plain], { ncol: 1, axes: 'collect' }), size))).toBe(1)
   })
 })
 

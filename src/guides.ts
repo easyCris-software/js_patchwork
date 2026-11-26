@@ -616,13 +616,15 @@ const IDENTITY_KEYS = new Set(['orientation', 'len', 'lenmode', 'thickness', 'th
  * JSON with every object's keys sorted, so two settings that differ only in key order compare equal; undefined when a
  * value is an object JSON would flatten (a Date, a Map, a class instance), so its bar is unique and never merges (K10).
  * `token` may give a short string standing for an array's contents, written in its place (final review). A token
- * starts with a NUL; with a token given, a string of the value that starts with one is written with a second NUL in
- * front, so no string reads as a token (second maintainer review P2).
+ * starts with a NUL. `exact` (always on with a token) writes values as Plotly tells them apart: NaN and the infinities
+ * as text of their own, not the null JSON writes, and a string that starts with a NUL with a second one in front, so
+ * no string reads as a token or as such a number (second maintainer review P2, second review gate).
  */
-export function stableJson(value: unknown, token?: (values: ArrayLike<unknown>) => string | undefined): string | undefined {
+export function stableJson(value: unknown, token?: (values: ArrayLike<unknown>) => string | undefined, exact = token !== undefined): string | undefined {
   let flattened = false
   const sorted = (v: unknown): unknown => {
-    if (token !== undefined && typeof v === 'string' && v.startsWith('\u0000')) return `\u0000${v}`
+    if (exact && typeof v === 'string' && v.startsWith('\u0000')) return `\u0000${v}`
+    if (exact && typeof v === 'number' && !Number.isFinite(v)) return `\u0000${v}`
     const array = Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView))
     const stands = array && token !== undefined ? token(v as ArrayLike<unknown>) : undefined
     if (stands !== undefined) return stands

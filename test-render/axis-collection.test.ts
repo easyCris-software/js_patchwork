@@ -114,7 +114,9 @@ type Build = (axes: AxisCollection) => ComposeResult
  * the collected figure's domain and position), draw every axis of both letters with the same type, categories, range
  * and domain, on both bundles. The control shares nothing with the collected figure but its domains, so no range
  * collection wrote is carried into it, and its data is the inputs' own (NaN and typed arrays survive). Each axis's
- * length and offset are compared too, so the two are known to be drawn at the same size.
+ * length and offset are compared too, so the two are known to be drawn at the same size; the domains, copied, catch
+ * only a change Plotly itself makes. It measures the first drawing: a change after a click is the legend tests' to
+ * catch.
  */
 async function scaleChanges(page: import('playwright-core').Page, build: Build, label: string): Promise<string[]> {
   const out = build('collect'), control = build('keep')
@@ -123,17 +125,21 @@ async function scaleChanges(page: import('playwright-core').Page, build: Build, 
     if (!/^[xy]axis\d*$/.test(key) || !isObj(axis) || !isObj(own)) continue
     control.layout[key] = { ...own, ...('domain' in axis && { domain: axis.domain }), ...('position' in axis && { position: axis.position }) }
   }
-  // Console errors each drawing logs: collection may add none of its own to those Plotly logs for the input.
-  let logged = 0
-  const counted = (m: import('playwright-core').ConsoleMessage) => { if (m.type() === 'error') logged++ }
+  // Console errors each drawing logs, message by message: collection may add none of its own to those Plotly logs for
+  // the input, not even one of a kind the control logs less often (second review gate).
+  let logged: string[] = []
+  const counted = (m: import('playwright-core').ConsoleMessage) => { if (m.type() === 'error') logged.push(m.text()) }
   page.on('console', counted)
   const collected = await scalesOf(page, out)
   await page.waitForTimeout(20)
   const collectedErrors = logged
+  logged = []
   const apart = await scalesOf(page, control)
   await page.waitForTimeout(20)
   page.off('console', counted)
-  const extra = collectedErrors > logged - collectedErrors ? [`${label}: ${collectedErrors} console errors collected, ${logged - collectedErrors} apart`] : []
+  const tally = (messages: string[]) => messages.reduce((m, t) => m.set(t, (m.get(t) ?? 0) + 1), new Map<string, number>())
+  const [mine, theirs] = [tally(collectedErrors), tally(logged)]
+  const extra = [...mine].filter(([text, n]) => n > (theirs.get(text) ?? 0)).map(([text, n]) => `${label}: "${text}" logged ${n} times collected, ${theirs.get(text) ?? 0} apart`)
   const same = (a: unknown, b: unknown, tolerance: number) =>
     typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= tolerance : a === b
   const list = (a: unknown[], b: unknown[], tolerance: number) => a.length === b.length && a.every((v, i) => same(v, b[i], tolerance))
@@ -280,18 +286,20 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
   }, { allow: PLOTLY_COMPLAINS }))
 
   it('shared titles stand at the drawn axes, honour standoff, and never meet tick labels (review P2)', () => open(async page => {
-    const measure = (out: ComposeResult) => page.evaluate(async f => {
+    const measure = (out: ComposeResult, text = 'mpg') => page.evaluate(async ([f, text]) => {
       const gd = document.getElementById('chart') as any
       await (window as any).Plotly.newPlot(gd, f.data, f.layout)
       const g = gd.getBoundingClientRect(), fl = gd._fullLayout
       const box = (el: Element) => { const r = el.getBoundingClientRect(); return { l: r.left - g.left, t: r.top - g.top, r: r.right - g.left, b: r.bottom - g.top } }
-      const titles = Array.from(gd.querySelectorAll('.infolayer .annotation')).filter((el: any) => el.textContent === 'mpg').map(el => box(el as Element))
-      const natives = Array.from(gd.querySelectorAll('.infolayer [class*="xtitle"]')).filter((el: any) => el.textContent === 'mpg').map(el => box(el as Element))
+      const titles = Array.from(gd.querySelectorAll('.infolayer .annotation')).filter((el: any) => el.textContent === text).map(el => box(el as Element))
+      // Every x axis's native title: Plotly names their groups g-xtitle, g-x2title, … (second review gate: `xtitle` alone
+      // matched the first axis only).
+      const natives = Array.from(gd.querySelectorAll('.infolayer g')).filter((el: any) => /^g-x\d*title$/.test(el.getAttribute('class') ?? '') && el.textContent === text).map(el => box(el as Element))
       const labels = Array.from(gd.querySelectorAll('.xaxislayer-above [class*="tick"] text')).filter((t: any) => t.textContent !== '').map(t => box(t as Element))
       const plots = Object.values(fl._plots as Record<string, any>).map(p => ({ l: p.xaxis._offset, r: p.xaxis._offset + p.xaxis._length, b: p.yaxis._offset + p.yaxis._length }))
       ;(window as any).Plotly.purge(gd)
-      return { titles, natives, labels, plots }
-    }, out as any)
+      return { titles, natives, labels, plots, height: g.height }
+    }, [out, text] as [any, string])
     // Inset domains: centred on the drawn span, just past the drawn edge's labels (3 px), not the cell's.
     const inset = withAxes(p1, { domain: [0.3, 0.9] }, { domain: [0.25, 1] })
     const a = await measure(compose(wrap([inset, inset, inset, inset], { ncol: 2, axisTitles: 'collect' }), size))
@@ -311,7 +319,19 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
     const turned = withAxes(p1, { tickangle: 60 }, {})
     const c = await measure(compose(wrap([turned, turned, turned, turned], { ncol: 2, axisTitles: 'collect' }), { ...size, margin: { b: 200 } }))
     expect(c.titles, 'no generated title beside rotated labels').toEqual([])
+    expect(c.natives.length, 'native titles drawn').toBeGreaterThan(0)
     for (const t of c.natives) expect(c.labels.filter(l => overlaps(t, l)), 'a title meets a tick label').toEqual([])
+    // A long numeric prefix, which Plotly rotates at the automatic angle, and a title of three lines (second maintainer
+    // review P2): native titles, clear of every label and inside the figure.
+    for (const [p, text] of [[withAxes(p1, { tickprefix: 'distance travelled ' }, {}), 'mpg'], [withAxes(p1, { title: { text: 'miles<br>per<br>gallon' } }, {}), 'milespergallon']] as const) {
+      const d = await measure(compose(wrap([p, p, p, p], { ncol: 2, axisTitles: 'collect' }), { ...size, margin: { b: 200 } }), text)
+      expect(d.titles, `${text}: no generated title`).toEqual([])
+      expect(d.natives.length, `${text}: native titles drawn`).toBeGreaterThan(0)
+      for (const t of d.natives) {
+        expect(d.labels.filter(l => overlaps(t, l)), `${text}: a title meets a tick label`).toEqual([])
+        expect(t.b, `${text}: inside the figure`).toBeLessThanOrEqual(d.height)
+      }
+    }
   }))
 
   // ---- Topology (spec §7.2; Task 15). Each case is decided from what the DOM draws.

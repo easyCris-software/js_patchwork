@@ -294,7 +294,7 @@ it('a barrier keeps the shortcut off', () => {
   - `eligibleAxis(figure: Figure, axis: string): boolean`;
   - `drawingKey(input: AxisInput): string | null`, the tick, label and appearance key without range or title; `null` when the axis is ineligible;
   - `type RangeProof = { kind: 'fixed'; range: readonly [number | string, number | string] } | { kind: 'link'; component: string } | { kind: 'auto'; key: string } | { kind: 'none' }`;
-  - `rangeProof(input: AxisInput, options: { toggleSafe: boolean }): RangeProof`;
+  - `rangeProof(input: AxisInput, options: { toggleSafe: boolean }): RangeProof`; *amended 2026-11-26 (spec §6.2): `toggleSafe` is gone, the toggle guard applies on every path, and the options are `{ pooled?, calendar? }`*;
   - `sameScale(a: RangeProof, b: RangeProof): boolean`;
   - `titleKey(axisObject: unknown): string | null`.
 
@@ -525,7 +525,7 @@ Raw `compose()` names panels `panel-1`, `panel-2`, … in child order; recipe fi
 - **Titles:**
   - In a title run, every member's native title text is set to `''`. A one-track run keeps the kept member's native title.
   - Wider runs are drawn by Task 9. Until then, they keep the native title on the kept member.
-- **`toggleSafe`** is `internal.visibility !== undefined`, which is true on the recipe path.
+- **`toggleSafe`** is `internal.visibility !== undefined`, which is true on the recipe path. *Amended 2026-11-26 (spec §6.2): removed; the recipe path declines toggleable autorange proofs too.*
 
 - [ ] **Step 1: Write the failing tests.** These use the bench figures, built in `test/collect/fixtures.ts`: p1, p5l and p6 as in `bench/plots.ts`, and a 2 × 2 of p1.
 

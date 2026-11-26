@@ -1,6 +1,7 @@
 import { layoutKeyFor, parseAxisRef } from '../axes'
 import { dataId } from '../data'
 import { listsEntry, showsLegend, stableJson } from '../guides'
+import { groupId } from '../legend'
 import type { AxisFacts } from '../recipe/types'
 import { CARTESIAN_TRACE_TYPES, discoverAxes } from '../remap'
 import type { Figure, Layout, Trace } from '../types'
@@ -123,18 +124,30 @@ export function drawingKey(input: AxisInput): string | null {
   const own = Object.fromEntries(Object.entries(a).filter(([k]) => !NOT_DRAWING.has(k) && k !== 'type'))
   const type = knownType(a, input.facts) ?? null
   const categories = categorical(type) ? (input.facts?.categories ?? null) : null
-  return stableJson([own, type, categories, reversed(a.autorange)]) ?? null
+  // Exact: Plotly draws a NaN in `categoryarray` as a category of its own, where JSON would write null (second review gate).
+  return stableJson([own, type, categories, reversed(a.autorange)], undefined, true) ?? null
 }
 
 /**
- * Whether a trace on this axis has a legend entry a click could show or hide (M1 gate): it is listed, and its legend
- * is drawn, either because Plotly shows the panel's own legend (`showsLegend`) or because a collect scope pools it
- * (`pooled`). Whatever draws the figure, the editor or a bare Plotly host, such a click changes this plot's traces
- * alone (second maintainer review).
+ * Whether a legend click could show or hide a trace on this axis (M1 gate): the trace is listed at its final
+ * visibility (a trace the recipe reveals is listed too), or shares a legend group with a listed trace or a listed
+ * shape of the figure, whose click toggles the group (second review gate); and its legend is drawn, either because
+ * Plotly shows the panel's own legend (`showsLegend`) or because a collect scope pools it (`pooled`). Whatever draws
+ * the figure, the editor or a bare Plotly host, such a click changes this plot's traces alone (second maintainer
+ * review).
  */
 function toggleable(input: AxisInput, indices: readonly number[], pooled: boolean) {
   const { figure } = input
-  if (!indices.some(i => listsEntry(figure.data[i]!))) return false
+  const listed = (k: number) => listsEntry({ ...figure.data[k]!, visible: input.visible(k) })
+  const shapes = Array.isArray(figure.layout?.shapes) ? (figure.layout!.shapes as unknown[]) : []
+  const groupListed = (group: string) => figure.data.some((t, k) => groupId(t.legendgroup) === group && listed(k))
+    || shapes.some(s => isObj(s) && s.showlegend === true && s.visible !== false && groupId(s.legendgroup) === group)
+  const reached = (i: number) => {
+    if (listed(i)) return true
+    const group = groupId(figure.data[i]!.legendgroup)
+    return group !== undefined && groupListed(group)
+  }
+  if (!indices.some(reached)) return false
   return pooled || showsLegend(figure, i => input.visible(i))
 }
 
@@ -184,10 +197,11 @@ function readableDate(s: string): boolean {
 const DAY = 864e5
 const FIRST_MS = Date.UTC(-9999, 0, 1) + DAY, LAST_MS = Date.UTC(9999, 11, 31, 23, 59) + 59999.9 - DAY
 /**
- * A finite number, or, on a date axis, a date string the package can read; anything else proves nothing. On a date
- * axis a number must be a date Plotly draws (second maintainer review P1). Plotly reads string ends in the axis's
- * calendar (or the figure's), so a string proves a scale only in the Gregorian one (review gate); it refuses
- * milliseconds on any other and draws its default date range on every such axis alike (measured on both bundles).
+ * A finite number, or, where the axis may be a date axis (`date`: an explicit or known date type, or identical traces
+ * of unknown type), a date string the package can read; anything else proves nothing. There a number must be a date
+ * Plotly draws (second maintainer review P1). Plotly reads string ends in the axis's calendar, else the composed
+ * figure's, so a string proves a scale only in the Gregorian one (review gate); it refuses milliseconds on any other
+ * and draws its default date range on every such axis alike (measured on both bundles).
  */
 const endpoint = (v: unknown, date: boolean, gregorian: boolean) => {
   if (typeof v === 'number') return Number.isFinite(v) && (!date || (v >= FIRST_MS && v <= LAST_MS))
@@ -207,7 +221,7 @@ const isGregorian = (calendar: unknown) => calendar === undefined || calendar ==
  *   the figure a recipe rebuilds anywhere collects what the editor drew (second maintainer review).
  * - `none` otherwise: unsure, so the axes keep their own labels.
  */
-export function rangeProof(input: AxisInput, options: { pooled?: boolean } = {}): RangeProof {
+export function rangeProof(input: AxisInput, options: { pooled?: boolean; calendar?: unknown } = {}): RangeProof {
   if (input.link !== undefined) return { kind: 'link', component: input.link }
   const { figure, axis } = input
   const a = axisOf(figure, axis)
@@ -224,7 +238,9 @@ export function rangeProof(input: AxisInput, options: { pooled?: boolean } = {})
     // String ends are dates: on a date axis (explicit, or from the facts), or between identical traces (M3 gate), which
     // Plotly reads alike, as it saves a date zoom as strings.
     const date = type === 'date' || basis !== undefined
-    const gregorian = isGregorian(a.calendar ?? (figure.layout ?? {}).calendar)
+    // An axis without its own calendar reads the figure's, which compose takes from one source for all panels
+    // (`options.calendar`: a world calendar any panel of the composition sets), else this panel's (second review gate).
+    const gregorian = isGregorian(a.calendar ?? options.calendar ?? (figure.layout ?? {}).calendar)
     if (!endpoint(range[0], date, gregorian) || !endpoint(range[1], date, gregorian)) return { kind: 'none' }
     return { kind: 'fixed', range: [range[0] as number | string, range[1] as number | string], ...(basis !== undefined && { basis }) }
   }
@@ -239,7 +255,7 @@ export function rangeProof(input: AxisInput, options: { pooled?: boolean } = {})
  * every trace is a simple `scatter` or `scattergl`, no data-referenced decoration sits on the axis, it has no range
  * breaks, and no trace a legend click could toggle. Undefined otherwise.
  */
-function tracesKey(input: AxisInput, options: { pooled?: boolean }, auto: unknown): string | undefined {
+function tracesKey(input: AxisInput, options: { pooled?: boolean; calendar?: unknown }, auto: unknown): string | undefined {
   const { figure, axis } = input
   const a = axisOf(figure, axis)
   if (Array.isArray(a.rangebreaks) && a.rangebreaks.length > 0) return undefined

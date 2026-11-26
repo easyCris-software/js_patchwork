@@ -188,6 +188,28 @@ it('any trace whose legend entry a click could toggle is declined (M1 gate, seco
   expect(rangeProof(panel({}, { type: 'scatter', x: [1, 2], y: [3, 4], showlegend: false }), { pooled: true }).kind).toBe('auto')
 })
 
+it('a click reaches a trace the recipe revealed, or one a listed shape shares a legend group with (second review gate)', () => {
+  const on = (trace: Trace) => ({ type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4], ...trace }) as Trace
+  // The source hides `far`; the recipe shows it, and Plotly lists it in the legend the layout asks for.
+  const revealed: AxisInput = { panel: 'p', figure: { data: [on({ showlegend: false }), on({ name: 'far', visible: false, x: [1, 50] })], layout: { showlegend: true } }, axis: 'x', visible: () => true }
+  expect(rangeProof(revealed).kind).toBe('none')
+  // A listed shape in the trace's legend group toggles the trace with it.
+  const shape = { type: 'rect', xref: 'paper', yref: 'paper', x0: 0, x1: 0.1, y0: 0, y1: 0.1, showlegend: true, legendgroup: 'g', name: 'band' }
+  const grouped: AxisInput = { panel: 'p', figure: { data: [on({ showlegend: false, legendgroup: 'g' })], layout: { showlegend: true, shapes: [shape] } }, axis: 'x', visible: () => true }
+  expect(rangeProof(grouped).kind).toBe('none')
+  // An unlisted shape, or one in another group, reaches nothing.
+  const apart: AxisInput = { ...grouped, figure: { ...grouped.figure, layout: { showlegend: true, shapes: [{ ...shape, legendgroup: 'other' }] } } }
+  expect(rangeProof(apart).kind).toBe('auto')
+})
+
+it('the drawing key tells NaN and the infinities from null, as Plotly draws a NaN category (second review gate)', () => {
+  const key = (categoryarray: unknown[]) => drawingKey(panel({ xaxis: { categoryarray } }))
+  expect(key(['a', NaN, 'b'])).not.toBe(key(['a', null, 'b']))
+  expect(key(['a', Infinity, 'b'])).not.toBe(key(['a', null, 'b']))
+  expect(key(['a', '\u0000NaN', 'b'])).not.toBe(key(['a', NaN, 'b']))
+  expect(key(['a', NaN, 'b'])).toBe(key(['a', NaN, 'b']))
+})
+
 it('title keys read a string as { text } and compare font and standoff', () => {
   expect(titleKey({ title: 'mpg' })).toBe(titleKey({ title: { text: 'mpg' } }))
   expect(titleKey({ title: { text: 'mpg', font: { size: 16 } } })).not.toBe(titleKey({ title: { text: 'mpg' } }))

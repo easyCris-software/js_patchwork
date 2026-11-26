@@ -41,11 +41,12 @@ const proofKey = (p: RangeProof) =>
  * - `axes-kept` (`kept`): the cells of a run of equal drawings whose scales are not all proven the same, when at
  *   least one of them is not a fixed range. Two fixed ranges that differ are unlike, not unproven, and stay silent.
  * - Title runs (`settings.titles`): neighbours collect when their title keys are equal; untitled panels break runs.
- * `pooled` says a cell sits in a collect scope whose pooled legend a click could toggle.
+ * `pooled` says a cell sits in a collect scope whose pooled legend a click could toggle; `calendar` is a world calendar
+ * a panel of the composition sets, which can become every panel's (`rangeProof`).
  */
 export function planGroup(
   cells: readonly RunCell[], inputs: ReadonlyMap<string, readonly AxisInput[]>,
-  settings: { axes: AxisCollection; titles: AxisCollection }, options: { pooled: (cell: string) => boolean },
+  settings: { axes: AxisCollection; titles: AxisCollection }, options: { pooled: (cell: string) => boolean; calendar?: unknown },
 ): GroupPlan {
   const plan: GroupPlan = { axes: [], titles: [], kept: [] }
   const kept = new Set<string>()
@@ -53,7 +54,7 @@ export function planGroup(
   const proofs = new Map<AxisInput, RangeProof>()
   const proofOf = (cell: string, input: AxisInput) => {
     let p = proofs.get(input)
-    if (p === undefined) proofs.set(input, p = rangeProof(input, { pooled: options.pooled(cell) }))
+    if (p === undefined) proofs.set(input, p = rangeProof(input, { pooled: options.pooled(cell), calendar: options.calendar }))
     return p
   }
   for (const letter of ['x', 'y'] as const) {

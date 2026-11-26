@@ -7,7 +7,12 @@ import type { Side } from './runs'
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
-const finite = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
+/** A number as Plotly coerces one: a finite number, or text that reads as one (second review gate); else undefined. */
+export const numberOf = (v: unknown): number | undefined => {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v
+  return typeof n === 'number' && Number.isFinite(n) ? n : undefined
+}
+const finite = (v: unknown, fallback: number) => numberOf(v) ?? fallback
 const fontSize = (font: unknown, fallback: number) => finite(isObj(font) ? font.size : undefined, fallback)
 const titleOf = (raw: unknown): Obj => (typeof raw === 'string' ? { text: raw } : isObj(raw) ? raw : {})
 const hasText = (title: Obj) => typeof title.text === 'string' && title.text.trim() !== ''
@@ -54,21 +59,29 @@ function dataStrings(figure: Figure, key: 'x' | 'y'): string[] {
  */
 const formatted = (axis: Obj) => axis.tickformat !== undefined || axis.tickprefix !== undefined || axis.ticksuffix !== undefined
   || axis.separatethousands === true || (axis.exponentformat !== undefined && axis.exponentformat !== 'B')
-  || (axis.showexponent !== undefined && axis.showexponent !== 'all')
+  || (axis.showexponent !== undefined && axis.showexponent !== 'all') || stopFormats(axis).length > 0
+/** The formats of an axis's `tickformatstops`, which Plotly uses in place of `tickformat` where a stop matches. */
+const stopFormats = (axis: Obj): unknown[] => (Array.isArray(axis.tickformatstops) ? axis.tickformatstops.map(s => (isObj(s) ? s.value : undefined)) : [])
 /** An axis whose labels Plotly replaces with aliases (`labelalias`), whose text the estimate does not read. */
 const aliases = (axis: Obj): unknown[] => (isObj(axis.labelalias) ? Object.values(axis.labelalias) : [])
 
 /**
  * The widest y tick label, in px: `ticktext` when given, category strings, else four characters at 0.6 em for plain
- * numbers. Undefined for dates, multicategory axes, formatted numbers and aliased labels, whose width the estimate
- * cannot know.
+ * numbers. Undefined for dates (explicit, or inferred from the data), multicategory axes, formatted numbers, aliased
+ * labels, labels with a prefix or suffix, and numbers drawn as categories, whose width the estimate cannot know.
  */
 function yLabelWidth(figure: Figure, axis: Obj, base: number): number | undefined {
   const size = fontSize(axis.tickfont, base)
   if (aliases(axis).length > 0) return undefined
   if (Array.isArray(axis.ticktext)) return widest(axis.ticktext.map(t => String(t)), size)
   if (axis.type === 'date' || axis.type === 'multicategory') return undefined
+  // Plotly writes a prefix and suffix on every label but `ticktext`, category text included (second review gate).
+  if (axis.tickprefix !== undefined || axis.ticksuffix !== undefined) return undefined
+  // Dates inferred from the data are drawn as Plotly formats them, not as written (as on x, `xLabelHeight`).
+  if ((axis.type === undefined || axis.type === '-') && dataSummaries(figure, 'y').some(s => s.dated)) return undefined
   const strings = dataStrings(figure, 'y')
+  // Numbers on a category axis are drawn as category text, which the strings alone do not measure.
+  if (axis.type === 'category' && strings.length === 0) return undefined
   if (axis.type === 'category' || strings.length > 0) return widest(strings, size)
   if (formatted(axis)) return undefined
   return 0.6 * size * 4
@@ -82,7 +95,8 @@ const angleOf = (axis: Obj) => {
 /** Labels Plotly draws rotated: an explicit angle off the horizontal. */
 const rotated = (axis: Obj) => { const a = angleOf(axis); return typeof a === 'number' && a % 180 !== 0 }
 const autoAngle = (axis: Obj) => { const a = angleOf(axis); return a === undefined || a === 'auto' }
-const BREAK = /<br\s*\/?>|\n/i
+/** A line break as Plotly reads one: any br tag, `</br>` and `<br/>` included, or a newline (second review gate). */
+const BREAK = /<\/?br\b[^>]*>|\n/i
 /** Whether Plotly draws this text on more than one line. */
 export const severalLines = (text: string) => BREAK.test(text)
 
@@ -95,7 +109,7 @@ export const severalLines = (text: string) => BREAK.test(text)
  */
 function xLabelHeight(figure: Figure, axis: Obj, base: number): number | undefined {
   const summaries = dataSummaries(figure, 'x')
-  const lines = [...(Array.isArray(axis.ticktext) ? axis.ticktext : []), axis.tickformat, axis.tickprefix, axis.ticksuffix, ...aliases(axis), ...dataStrings(figure, 'x')]
+  const lines = [...(Array.isArray(axis.ticktext) ? axis.ticktext : []), axis.tickformat, ...stopFormats(axis), axis.tickprefix, axis.ticksuffix, ...aliases(axis), ...dataStrings(figure, 'x')]
   if (lines.some(t => typeof t === 'string' && BREAK.test(t))) return undefined
   if (axis.type === 'multicategory' || summaries.some(s => s.nested)) return undefined
   const inferred = axis.type === undefined || axis.type === '-'

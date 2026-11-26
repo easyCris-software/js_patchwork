@@ -23,7 +23,7 @@ import { effectiveCollection } from './collect/options'
 import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
 import { collectablePanel, type AxisInput } from './collect/proof'
 import type { RunCell } from './collect/runs'
-import { collectedGaps, edgeRoom, severalLines, titleSize, type RoomCell } from './collect/room'
+import { collectedGaps, edgeRoom, numberOf, severalLines, titleSize, type RoomCell } from './collect/room'
 
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
@@ -413,11 +413,16 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     const ordered = options.panelOrder === undefined ? all : [...all].sort((a, b) => rank(a) - rank(b))
     for (const n of ordered) {
       const font = n.figure.layout?.font
-      if (isObj(font) && typeof font.size === 'number' && Number.isFinite(font.size)) return font.size
+      const size = isObj(font) ? numberOf(font.size) : undefined // text that reads as a number is one to Plotly
+      if (size !== undefined) return size
       if (isObj(font)) break
     }
     return 12
   })()
+  // The calendar Plotly reads date strings in where an axis names none (second review gate): the composed
+  // `layout.calendar` is one source's (`mergeFigureSettings`), so a world calendar any panel sets may become every
+  // panel's. The first one found stands for them all; a proof only needs to know it is not Gregorian.
+  const worldCalendar = panelOccurrences(top).map(n => n.figure.layout?.calendar).find(c => c !== undefined && c !== 'gregorian')
   const groupKeys = new Map<CompositionNode, string>([[top, top.id ?? 'root']])
   let collectionSet = false as boolean
   const linkOf = new Map<string, string>()
@@ -504,7 +509,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       })
       const barrier = (c: { id: string; area: Area }) => cells.some(o => o.id !== c.id && overlaps(o.area, c.area))
       const plan = planGroup(cells.map(c => (barrier(c) ? { ...c, kind: 'barrier' as const } : c)), inputs, settings,
-        { pooled: () => mode === 'collect' })
+        { pooled: () => mode === 'collect', calendar: worldCalendar })
       collection = { plan, placedOf: new Map() }
       groupPlans.push({ group: groupKeys.get(node) ?? node.id ?? 'root', ...collection })
       const hidden = new Set<string>()
@@ -984,12 +989,15 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     if (rooms.some(v => v === undefined)) return undefined
     const room = Math.max(0, ...(rooms as number[]))
     const font = { size: titleSize(baseFont), ...(isObj(own.font) ? own.font : {}) }
+    // Sizes written as text are numbers to Plotly (second review gate); one it would not read keeps the title native.
+    const size = numberOf(font.size)
+    if (size === undefined) return undefined
     // It sits 3 px past the tick labels (the room's 6 px padding less 3), or an explicit `standoff` past them as a native
     // title does (review P2), and is one line of text tall (1.3 em, Plotly's line height, plus its 1 px border padding
     // each side); all of it must stay in the figure.
-    const standoff = typeof own.standoff === 'number' && Number.isFinite(own.standoff) ? own.standoff : undefined
+    const standoff = numberOf(own.standoff)
     const offset = standoff === undefined ? Math.max(0, room - 3) : Math.max(0, room - 6) + standoff
-    const need = offset + 1.3 * (font.size as number) + 2
+    const need = offset + 1.3 * size + 2
     const spans = e.members.map(m => drawnAxis(m.output, run.side).along)
     const mid = (Math.min(...spans.map(s => s[0])) + Math.max(...spans.map(s => s[1]))) / 2, edge = kept.edge
     const base = { text: own.text, xref: 'paper', yref: 'paper', showarrow: false, font }
