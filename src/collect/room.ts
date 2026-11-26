@@ -143,8 +143,9 @@ function estimateY(figure: Figure, id: string, base: number, context: RoomContex
   const data = dataOn(figure, id, context)
   const arrays = data.filter((v): v is unknown[] => Array.isArray(v))
   const inferred = axis.type === undefined || axis.type === '-'
-  // Dates inferred from the data are drawn as Plotly formats them, not as written (as on x, `xLabelHeight`).
-  if (inferred && arrays.some(v => valueSummary(v).dated)) return undefined
+  // Dates inferred from the data are drawn as Plotly formats them, not as written (as on x, `xLabelHeight`); nested
+  // data infer a multicategory axis, whose labels and groups the estimate cannot measure (M1 gate, reviewer A 1).
+  if (inferred && arrays.some(v => valueSummary(v).dated || valueSummary(v).nested)) return undefined
   const guess = formatted(axis) ? undefined : { width: 0.6 * size * 4, kind: 'guess' as const }
   if (axis.type === 'linear' || axis.type === 'log') return guess
   const strings = new Set<string>()
@@ -286,7 +287,10 @@ export function edgeNeed(figure: Figure, side: 'left' | 'right', hidden: { label
   const layout: Obj = figure.layout ?? {}
   const drawn = (x: string) => isObj(layout[layoutKeyFor(layout, x)]) || figure.data.some(t => traceAxis(t, 'x') === x)
   const xs = discoverAxes(figure).x.filter(drawn)
-  const anchor = axis.anchor === undefined ? (xs[0] ?? 'x') : parseAxisRef(axis.anchor)
+  // Unanchored, Plotly draws it against the first x axis a trace pairs it with (measured on both bundles), else the
+  // first x axis drawn.
+  const pairs = figure.data.filter(t => CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter') && traceAxis(t, 'y') === id).map(t => traceAxis(t, 'x'))
+  const anchor = axis.anchor === undefined ? (xs.find(x => pairs.includes(x)) ?? xs[0] ?? 'x') : parseAxisRef(axis.anchor)
   const anchorId = typeof anchor === 'string' ? anchor : anchor !== null && !anchor.domain && anchor.axis[0] === 'x' ? anchor.axis : undefined
   if (anchorId === undefined || !drawn(anchorId)) return { kind: 'unknown' }
   const room = edgeRoom(figure, side, hidden, base, context)

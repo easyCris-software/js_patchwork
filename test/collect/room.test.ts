@@ -114,6 +114,10 @@ it('the y estimate says whether it measured text or guessed a number', () => {
   // Numeric and other text mixed on an inferred axis: Plotly picks the type by counting, so the estimate is
   // conservative and claims nothing measured.
   expect(est(textY(['1', 'a long word', '2']))).toEqual({ width: Math.max(GUESS, textWidth('a long word', 12)), kind: 'guess' })
+  // Nested data on an inferred axis: Plotly draws multicategory labels and their groups, which the estimate cannot
+  // measure (M1 gate, reviewer A 1).
+  expect(est({ data: [{ x: [1, 2], y: [['a', 'b'], ['x', 'y']] }] })).toBeUndefined()
+  expect(edgeNeed({ data: [{ x: [1, 2], y: [['a', 'b'], ['x', 'y']] }], layout: { yaxis: { title: { text: 'kind' } } } }, 'left', { labels: false, title: false })).toEqual({ kind: 'unknown' })
   // Plain numbers guess; ticktext and category strings are measured.
   expect(est(textY([1, 2]))).toEqual({ width: GUESS, kind: 'guess' })
   expect(est(textY(['a', 'b']))?.kind).toBe('measured')
@@ -192,6 +196,11 @@ it('edgeNeed: no axis, unknown, measured and guessed edges', () => {
   expect(edgeNeed(two({ side: 'right' }), 'right', none)).toEqual({ kind: 'unknown' }) // an overlaying axis is not placed by its own domain
   // A y axis anchored on another x axis reports it.
   expect(edgeNeed({ data: [{ x: [1], y: [1], xaxis: 'x2' }], layout: { yaxis: { ...long, anchor: 'x2' } } }, 'left', none)).toMatchObject({ kind: 'measured', anchor: 'x2' })
+  // Unanchored, Plotly draws it against the first x axis its traces pair it with, not the first x axis defined
+  // (measured on both bundles: traces on (x2, y) with xaxis defined anchor on x2; traces on x and x2 anchor on x).
+  const paired = (data: Figure['data']): Figure => ({ data, layout: { xaxis: { domain: [0, 0.4] }, xaxis2: { domain: [0.6, 1] }, yaxis: long } })
+  expect(edgeNeed(paired([{ x: [1], y: [1], xaxis: 'x2' }]), 'left', none)).toMatchObject({ anchor: 'x2' })
+  expect(edgeNeed(paired([{ x: [1], y: [1], xaxis: 'x2' }, { x: [1], y: [1] }]), 'left', none)).toMatchObject({ anchor: 'x' })
 })
 
 it('edgeNeed counts the room a title with a standoff needs, as the shared title places it', () => {
