@@ -183,6 +183,13 @@ describe('which plots face a side (Task 4)', () => {
     expect(legendX(pooled).some(l => (l.x as number) >= domainOf(pooled, 'xaxis2')[1]! - 1e-9)).toBe(true)
     expect(marginOf(pooled).r).toBe(20)
   })
+  it('a shared title over guessed labels asks nothing: the floors stand and each row keeps its own (M2 gate)', () => {
+    // Plain numbers on right and top axes: the four-character guess never widens a margin, a shared title included.
+    const p = withX(withY(p1, { side: 'right' }), { side: 'top' })
+    const out = compose(wrap([p, p, p, p], { ncol: 2, axes: 'collect' }), figureSize)
+    expect(marginOf(out)).toMatchObject({ l: 60, r: 20 })
+    expect(titled(out, 'disp')).toHaveLength(0)
+  })
   it('both sides grow together (Review Focus 1)', () => {
     const out = compose(row(p5l, withY(p5l, { side: 'right' })), figureSize)
     expect(marginOf(out).l).toBeGreaterThan(60)

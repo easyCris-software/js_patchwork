@@ -1083,8 +1083,14 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     const spans = e.members.map(m => drawnAxis(m.output, run.side).along)
     const mid = (Math.min(...spans.map(s => s[0])) + Math.max(...spans.map(s => s[1]))) / 2, edge = kept.edge
     // The one title the margins are sized for (auto-margins plan, Task 4), kept even when it has no room yet: a wider
-    // automatic margin may give it one. Its members' native titles take no margin room of their own.
-    if (run.side === 'left' || run.side === 'right') {
+    // automatic margin may give it one. Its members' native titles take no margin room of their own. Only measured
+    // labels ask for room: over plain-number guesses alone the title asks nothing (M2 gate).
+    const side = run.side
+    const measured = (side === 'left' || side === 'right') && along.some(m => {
+      const out = axisAt(m.output), node = placed[ids.indexOf(panelOfOutput(m.output))]!.node
+      return edgeNeed(node.figure, side, { labels: out.showticklabels === false && out.ticks === '', title: true }, baseFont, contextOf(node)).kind === 'measured'
+    })
+    if (measured && (run.side === 'left' || run.side === 'right')) {
       titleNeeds.push({ placed: ids.indexOf(panelOfOutput(e.kept.output)), side: run.side, need, edge, span: [Math.min(...spans.map(s => s[0])), Math.max(...spans.map(s => s[1]))] })
       for (const m of e.members) sharedSides.add(`${ids.indexOf(panelOfOutput(m.output))}|${run.side}`)
     }
