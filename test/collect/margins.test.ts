@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { sizeMargins, type MarginRequest } from '../../src/collect/margins'
 import { edgeNeed, edgeRoom, titleClearance } from '../../src/collect/room'
-import { column, compose, composeRecipe, createRecipe, row, setAxisCollection, spacer, wrap, type ComposeResult } from '../../src/index'
+import { column, compose, composeRecipe, createRecipe, plot, row, setAxisCollection, spacer, wrap, type ComposeResult } from '../../src/index'
 import type { Figure, Layout } from '../../src/types'
 import { p1, p5l, p6, size as figureSize } from './fixtures'
 
@@ -60,6 +60,17 @@ describe('sizeMargins: limits, fixed sides and the cap', () => {
     const out = size([left('a', 260)], { r: 700 })
     expect(out.l).toBe(60)
     expect(out.capped).toEqual([{ side: 'left', applied: 60, requested: 260, panels: ['a'] }])
+  })
+  it('finds the smallest feasible integer margins even when the two requests strongly couple', () => {
+    const requests = [left('a', 479.46, 0.499), right('b', 479.46, 0.499)]
+    expect(size(requests)).toEqual({ l: 210, r: 210, capped: [] })
+  })
+  it('rounding at a fractional plotting-space limit never takes space below it', () => {
+    const out = size([left('a', 400)], { r: 520.25 })
+    expect(out.l).toBe(119)
+    expect(W - out.l - out.r).toBeGreaterThanOrEqual(W / 3)
+    expect(out.capped).toEqual([{ side: 'left', applied: 119, requested: 400, panels: ['a'] }])
+    expect(size([], { r: W })).toEqual({ l: 60, r: W, capped: [] })
   })
   it('both sides at their caps warn once each', () => {
     const out = size([left('a', 600), left('c', 700), right('b', 500)])
@@ -225,10 +236,51 @@ describe('which plots face a side (Task 4)', () => {
       expect(fits).toBe(true)
     } else expect(titled(out, 'disp')).toHaveLength(1)
   })
-  it('both sides grow together (Review Focus 1)', () => {
-    const out = compose(row(p5l, withY(p5l, { side: 'right' })), figureSize)
-    expect(marginOf(out).l).toBeGreaterThan(60)
-    expect(marginOf(out).r).toBeGreaterThan(20)
+  it('dropped panels do not choose how the placed numeric-text axis is measured', () => {
+    const n = plot({ data: [{ x: [1, 2], y: ['1'.repeat(25), '2'.repeat(25)] }] }, { id: 'n' })
+    const strict = plot({ data: [], layout: { autotypenumbers: 'strict' } }, { id: 'strict' })
+    const convert = plot({ data: [], layout: { autotypenumbers: 'convert types' } }, { id: 'convert' })
+    const tree = column(wrap([n, strict], { design: 'A' }), convert)
+    const out = compose(tree, { ...figureSize, panelOrder: ['strict', 'n', 'convert'] })
+    expect(out.layout.autotypenumbers).toBe('convert types')
+    expect(marginOf(out).l).toBe(60)
+    const all = column(n, strict, convert)
+    expect(marginOf(compose(all, { ...figureSize, panelOrder: ['strict', 'n', 'convert'] })).l).toBeGreaterThan(60)
+    expect(marginOf(compose(all, { ...figureSize, panelOrder: ['convert', 'n', 'strict'] })).l).toBe(60)
+  })
+  it('a shared right title cannot grow through the non-owner row’s legend strip', () => {
+    const right = withY(p5l, { side: 'right', tickvals: [100], ticktext: ['x'] })
+    const legend = {
+      data: ['a', 'b'].map(name => ({ ...right.data[0]!, name, showlegend: true })),
+      layout: { ...right.layout, showlegend: true, yaxis: { ...(right.layout!.yaxis as Layout), ticktext: ['x'.repeat(30)] } },
+    }
+    const out = compose(wrap([right, legend], { ncol: 1, axisTitles: 'collect_y' }), figureSize)
+    expect(Object.entries(out.layout).some(([k, v]) => /^legend\d*$/.test(k) && ((v as Layout).x as number) >= domainOf(out, 'xaxis2')[1]!)).toBe(true)
+    expect(marginOf(out).r).toBe(20)
+  })
+  it('a nested group respects a collected right strip inherited from its ancestor', () => {
+    const right = withY(p5l, { side: 'right' })
+    const legend = { data: ['a', 'b'].map(name => ({ ...p1.data[0]!, name, showlegend: true })), layout: { ...p1.layout, showlegend: true } }
+    const out = compose(wrap([column(legend, right)], { guides: 'collect' }), figureSize)
+    expect(marginOf(out).r).toBe(20)
+    expect(marginOf(compose(column(p1, right), figureSize)).r).toBeGreaterThan(20)
+  })
+  it('a shared title on the short-label row clears the non-owner’s long labels at automatic margins', () => {
+    const out = compose(wrap([p1, p5l], { ncol: 1, axes: 'keep', axisTitles: 'collect_y' }), figureSize)
+    expect(titled(out, 'disp')).toHaveLength(1)
+    expect(marginOf(out).l).toBe(Math.ceil(p5lNeed()))
+  })
+  it('both sides grow together', () => {
+    const leftPanel = withX(p5l, { domain: [0.2, 1] })
+    const rightPanel = withX(withY(p5l, { side: 'right' }), { domain: [0, 0.8] })
+    const out = compose(row(leftPanel, rightPanel), figureSize)
+    const m = marginOf(out), leftInset = domainOf(out, 'xaxis')[0]!, rightInset = 1 - domainOf(out, 'xaxis2')[1]!
+    expect(leftInset).toBeGreaterThan(0)
+    expect(leftInset).toBeCloseTo(rightInset, 12)
+    const nativeRoom = edgeRoom(leftPanel, 'left', { labels: false, title: false })!
+    const required = Math.ceil((Math.max(nativeRoom, p5lNeed()) - leftInset * figureSize.width) / (1 - 2 * leftInset))
+    expect(m).toMatchObject({ l: required, r: required })
+    expect(out.warnings.map(w => w.code)).not.toContain('margin-capped')
   })
 })
 
@@ -240,7 +292,7 @@ describe('limits on automatic growth (Task 4)', () => {
     const capped = out.warnings.filter(w => w.code === 'margin-capped')
     expect(capped).toHaveLength(1)
     expect(capped[0]!.panels).toEqual(['panel-1'])
-    expect(capped[0]!.message).toMatch(/left margin.*320 px.*need/i)
+    expect(capped[0]!.message).toMatch(/composed left margin.*320 px.*axis decorations.*need/i)
   })
   it('a grown figure is one coherent pass: warnings appear once, and invalid caller margins still throw', () => {
     // Two passes here (the margin grows): the dropped-panel warning is the returned pass's alone.
@@ -266,6 +318,7 @@ describe('limits on automatic growth (Task 4)', () => {
     const need = Math.ceil((edgeNeed(long, 'left', { labels: false, title: false }) as { room: number }).room)
     expect(need).toBeGreaterThan(Math.floor(700 / 3))
     expect(capped[0]!.message).toContain(`need ${need} px`)
+    expect(capped[0]!.message).toContain('proposed margins together')
     expect(capped[0]!.panels).toEqual(['panel-1'])
   })
   it('an inset edge the second pass moves short gets one conservative correction, and then fits (M2 gate, reviewers A 1 and B 2)', () => {
@@ -282,7 +335,9 @@ describe('limits on automatic growth (Task 4)', () => {
     expect(need).toBeGreaterThan(inset * (figureSize.width - 60 - 20))
     expect(need).toBeLessThan(320 + inset * (figureSize.width - 320 - 20))
     expect(m.l).toBeGreaterThan(60)
-    expect(m.l + inset * (figureSize.width - m.l - m.r)).toBeGreaterThanOrEqual(need - 1e-6)
+    const available = m.l + inset * (figureSize.width - m.l - m.r)
+    expect(available).toBeGreaterThanOrEqual(need - 1e-6)
+    expect(available - need, 'the correction preserves usable inset room').toBeLessThan(2)
     expect(out.warnings.map(w => w.code)).not.toContain('margin-capped')
   })
   it('an inset edge the second pass moves is checked at the final geometry and still fits (M2 gate, reviewer B 1)', () => {

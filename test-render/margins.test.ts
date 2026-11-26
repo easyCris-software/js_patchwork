@@ -59,7 +59,10 @@ describe.each(['plotly2', 'plotly4'])('automatic side margins drawn with %s', bu
     const seen = await look(page, longLabels())
     const left = [...seen.plots].sort((a, b) => a.l - b.l || a.t - b.t).slice(0, 2).sort((a, b) => a.t - b.t)
     const labels = seen.ticks.filter(t => left.some(p => p.y === t.axis))
-    for (const p of left) expect(labels.filter(t => t.axis === p.y).length, `${p.y} draws its tick labels`).toBeGreaterThan(0)
+    expect(left).toHaveLength(2)
+    // This five-car fixture spans 75.7–360 disp. Only its three in-range ticks should draw on each outer axis.
+    const visibleLabels = [100, 200, 300].map(value => `a long axis label signifying ${value}`)
+    for (const p of left) expect(labels.filter(t => t.axis === p.y).map(t => t.text).sort(), p.y).toEqual(visibleLabels)
     for (const t of labels) {
       expect(t.text, 'the whole text').toMatch(LONG)
       expect(inside(t.box, seen.svg), `${t.text} inside the figure`).toBe(true)
@@ -89,13 +92,18 @@ describe.each(['plotly2', 'plotly4'])('automatic side margins drawn with %s', bu
     expect(wide.annotations.filter(a => a.text === 'disp')).toHaveLength(1)
   }))
 
+  it('the scale control detects a subplot lost during collection', () => open(async page => {
+    const problems = await scaleChanges(page, mode => compose(mode === 'keep' ? row(p1, p1) : p1, size), 'missing panel')
+    expect(problems).toContain('missing panel: yaxis2 only when kept')
+  }))
+
   it('two inset edges grow together, and both sides fit', () => open(async page => {
     const leftPlot = withX(p5l, { domain: [0.1, 1] }), rightPlot = withX(withY(p5l, { side: 'right' }), { domain: [0, 0.9] })
     const seen = await look(page, compose(row(leftPlot, rightPlot), size))
     expect(seen.margin.l).toBeGreaterThan(60)
     expect(seen.margin.r).toBeGreaterThan(20)
     const long = seen.ticks.filter(t => LONG.test(t.text))
-    expect(long.length).toBeGreaterThan(0)
+    expect(new Set(long.map(t => t.axis)), 'both inset axes draw the long labels').toEqual(new Set(['y', 'y2']))
     for (const t of long) expect(inside(t.box, seen.svg), t.text).toBe(true)
   }))
 
@@ -113,7 +121,9 @@ describe.each(['plotly2', 'plotly4'])('automatic side margins drawn with %s', bu
     const dated: Figure = { data: [{ type: 'scatter', mode: 'markers', x: [1, 2], y: ['2026-01-01', '2026-02-01'] }], layout: { yaxis: { title: { text: 'when' } } } }
     const both = await look(page, compose(column(p5l, dated), size))
     expect(both.margin.l).toBeGreaterThan(60)
-    for (const t of both.ticks.filter(t => LONG.test(t.text))) expect(inside(t.box, both.svg), t.text).toBe(true)
+    const measured = both.ticks.filter(t => LONG.test(t.text))
+    expect(measured.length).toBeGreaterThan(0)
+    for (const t of measured) expect(inside(t.box, both.svg), t.text).toBe(true)
     expect((await look(page, compose(dated, size))).margin.l).toBe(60)
   }))
 
@@ -132,6 +142,7 @@ describe.each(['plotly2', 'plotly4'])('automatic side margins drawn with %s', bu
     const plot = (layout: Layout): Figure => ({ data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3], y: wide }], layout: { ...layout, yaxis: { title: { text: 'v' } } } })
     const converted = await look(page, compose(plot({}), size))
     expect(converted.margin.l, 'numbers Plotly formats ask for nothing').toBe(60)
+    expect(converted.ticks.length).toBeGreaterThan(0)
     expect(converted.ticks.every(t => t.text.length < 13), 'drawn as formatted numbers, shorter than the text').toBe(true)
     for (const t of converted.ticks) expect(inside(t.box, converted.svg), t.text).toBe(true)
     const strict = await look(page, compose(plot({ autotypenumbers: 'strict' }), size))
@@ -143,9 +154,19 @@ describe.each(['plotly2', 'plotly4'])('automatic side margins drawn with %s', bu
     const right = withY(p5l, { side: 'right' })
     const bare = await look(page, compose(right, size))
     expect(bare.margin.r).toBeGreaterThan(20)
-    for (const t of bare.ticks.filter(t => LONG.test(t.text))) expect(inside(t.box, bare.svg), t.text).toBe(true)
+    const labels = bare.ticks.filter(t => LONG.test(t.text))
+    expect(labels.length).toBeGreaterThan(0)
+    for (const t of labels) expect(inside(t.box, bare.svg), t.text).toBe(true)
     const named: Figure = { data: ['a', 'b'].map(name => ({ ...right.data[0]!, name, showlegend: true })), layout: { ...right.layout, showlegend: true } }
     expect((await look(page, compose(named, size))).margin.r).toBe(20)
+  }))
+
+  it('fits tick text that Plotly leaves as literal entities', () => open(async page => {
+    const literal = '&quot;'.repeat(4)
+    const out = compose(withY(p5l, { tickvals: [100], ticktext: [literal] }), size)
+    const seen = await look(page, out)
+    expect(seen.ticks.map(t => t.text)).toEqual([literal])
+    expect(inside(seen.ticks[0]!.box, seen.svg)).toBe(true)
   }))
 
   it('a capped side warns and the figure keeps its size', () => open(async page => {

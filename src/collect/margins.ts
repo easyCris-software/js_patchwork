@@ -11,8 +11,6 @@ export interface MarginRequest { id: string; side: 'left' | 'right'; need: numbe
 export interface MarginCap { side: 'left' | 'right'; applied: number; requested: number; panels: string[] }
 export interface SizedMargins { l: number; r: number; capped: MarginCap[] }
 
-/** Rounds of the fixed-point solve: the coupling converges geometrically, and the limits bound it either way. */
-const ROUNDS = 64
 const EPS = 1e-9
 
 /**
@@ -37,42 +35,34 @@ export function sizeMargins(
   const ceiling = (side: 'l' | 'r') => Math.max(start[side], Math.floor(W / 3))
   /** The margin one request needs on its side, with the other side at `other`. */
   const required = (q: MarginRequest, other: number) => (q.need - q.inset * (W - other)) / (1 - q.inset)
-  const on = (side: 'left' | 'right') => live.filter(q => q.side === side)
-  const grow = (side: 'l' | 'r', other: number) => {
+  const left = live.filter(q => q.side === 'left'), right = live.filter(q => q.side === 'right')
+  const highest = (qs: readonly MarginRequest[], other: number) =>
+    qs.reduce((need, q) => Math.max(need, required(q, other)), 0)
+  const grow = (side: 'l' | 'r', qs: readonly MarginRequest[], other: number) => {
     if (!auto[side]) return start[side]
-    const wanted = Math.max(start[side], ...on(side === 'l' ? 'left' : 'right').map(q => required(q, other)))
-    return Math.max(start[side], Math.min(wanted, ceiling(side), W - keep - other))
+    const wanted = Math.ceil(highest(qs, other) - EPS)
+    return Math.max(start[side], Math.min(wanted, ceiling(side), Math.floor(W - keep - other + EPS)))
   }
+  // Iterate in whole pixels from the floors. A changed round gains at least one pixel, and both ceilings are finite.
+  // Rounding after a fixed number of fractional rounds can falsely reject a feasible pair of near-half-width insets.
   let l = start.l, r = start.r
-  for (let k = 0; k < ROUNDS; k++) {
-    const nl = grow('l', r), nr = grow('r', nl)
-    const settled = Math.abs(nl - l) < EPS && Math.abs(nr - r) < EPS
+  const availableGrowth = Math.max(0, Math.floor(baseline - keep + EPS))
+  for (let k = 0; k <= availableGrowth; k++) {
+    const nl = grow('l', left, r), nr = grow('r', right, nl)
+    if (nl === l && nr === r) break
     l = nl; r = nr
-    if (settled) break
   }
-  // Outward to whole pixels, then a pixel more where rounding the other side took a request's last fraction.
-  const roundUp = (v: number, side: 'l' | 'r') => (auto[side] && v > start[side] ? Math.ceil(v - EPS) : v)
-  l = roundUp(l, 'l'); r = roundUp(r, 'r')
   const room = (q: MarginRequest) => (q.side === 'left' ? l : r) + q.inset * (W - l - r) - q.need
-  const fits = (side: 'l' | 'r', v: number) => v + 1 <= ceiling(side) && W - (side === 'l' ? v + 1 + r : l + v + 1) >= keep
-  for (let k = 0; k < 4; k++) {
-    const short = live.filter(q => room(q) < -EPS)
-    if (short.length === 0) break
-    let bumped = false
-    if (auto.l && short.some(q => q.side === 'left') && fits('l', l)) { l += 1; bumped = true }
-    if (auto.r && short.some(q => q.side === 'right') && fits('r', r)) { r += 1; bumped = true }
-    if (!bumped) break
-  }
   const capped: MarginCap[] = []
   for (const side of ['left', 'right'] as const) {
     const key = side === 'left' ? 'l' : 'r'
     if (!auto[key]) continue
-    const unmet = on(side).filter(q => room(q) < -EPS)
+    const unmet = (side === 'left' ? left : right).filter(q => room(q) < -EPS)
     if (unmet.length === 0) continue
     const other = side === 'left' ? r : l
     capped.push({
       side, applied: side === 'left' ? l : r,
-      requested: Math.ceil(Math.max(...unmet.map(q => required(q, other))) - EPS),
+      requested: Math.ceil(highest(unmet, other) - EPS),
       panels: [...new Set(unmet.map(q => q.id))],
     })
   }

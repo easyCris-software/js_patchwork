@@ -1,4 +1,4 @@
-import { AxisAllocator, axisIdFromKey, keyFromAxisId, parseAxisRef } from './axes'
+import { AxisAllocator, axisIdFromKey, keyFromAxisId, parseAxisLink, parseAxisRef } from './axes'
 import { ComposeError, type ComposeErrorCode } from './errors'
 import {
   barOf, colourAxisRefs, drawnColourAxes, floatColourBar, normalizeBar, placeColourBars, visibleColourBars, type BarHost, type GuideFrame,
@@ -119,13 +119,18 @@ function discover(figure: Figure) {
     const id = axisIdFromKey(key)
     if (!id) continue
     sourceKey.set(id, key); add(id)
-    if (isObj(value)) for (const link of ['anchor', 'overlaying', 'matches', 'scaleanchor']) add(value[link])
+    if (isObj(value)) {
+      for (const ref of ['anchor', 'overlaying']) add(value[ref])
+      // Plotly checks links strictly: a zero-padded one names no axis (`parseAxisLink`).
+      for (const link of ['matches', 'scaleanchor']) if (parseAxisLink(value[link])) add(value[link])
+    }
   }
   const annotations = list(layout.annotations), shapes = list(layout.shapes)
   const images = list(layout.images), selections = list(layout.selections)
   const decorations = [...annotations, ...shapes, ...images, ...selections]
   for (const item of decorations) {
-    for (const k of ['xref', 'yref', 'axref', 'ayref']) add(item[k])
+    for (const k of ['xref', 'yref']) add(item[k])
+    for (const k of ['axref', 'ayref']) if (parseAxisLink(item[k])) add(item[k])
   }
   if (figure.data.length === 0 && ids.x.size === 0 && ids.y.size === 0) { ids.x.add('x'); ids.y.add('y') }
   if (ids.x.size > 0 && ids.y.size === 0) ids.y.add('y')
@@ -232,9 +237,9 @@ export function remapPanel(
       else if (source.anchor !== 'free') {
         axis.anchor = position !== undefined ? 'free' : map.get(sorted[counter][0] as string)
       }
-      for (const link of ['overlaying', 'matches', 'scaleanchor']) {
-        if (parseAxisRef(source[link])) axis[link] = remapRef(source[link])
-      }
+      if (parseAxisRef(source.overlaying)) axis.overlaying = remapRef(source.overlaying)
+      // A link Plotly would reject stays as written, so Plotly ignores it here too (`parseAxisLink`).
+      for (const link of ['matches', 'scaleanchor']) if (parseAxisLink(source[link])) axis[link] = remapRef(source[link])
       if (!parseAxisRef(source.overlaying)) axis.domain = mapRange(letter, source.domain)
       if (axis.anchor === 'free') {
         axis.position = along[counter](position ?? 0)
@@ -340,7 +345,7 @@ export function remapPanel(
         out[`${letter}ref`] = remapRef(ref)
       }
     }
-    for (const key of ['axref', 'ayref']) if (parseAxisRef(item[key])) out[key] = remapRef(item[key])
+    for (const key of ['axref', 'ayref']) if (parseAxisLink(item[key])) out[key] = remapRef(item[key])
     return out
   }
   const outAnnotations = resolvedAnnotations.map(a => pinAutoAnchors(a, placeDecoration(a, { x: 0.5, y: 0.5 })))

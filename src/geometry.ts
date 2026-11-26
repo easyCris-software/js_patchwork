@@ -1,6 +1,11 @@
 import { ComposeError } from './errors'
 import type { Area, Rect } from './types'
 
+/** A valid track layout can run out of room when margins grow. Other invalid-size errors must propagate. */
+export class TrackSpaceError extends ComposeError {
+  constructor(message: string) { super('invalid-size', message) }
+}
+
 export const FULL_RECT: Rect = { x0: 0, x1: 1, y0: 0, y1: 1 }
 
 /**
@@ -84,7 +89,7 @@ function span(weights: number[], first: number, last: number, size: number, gap:
   const across = (a: number, b: number) => (typeof gap === 'number' ? gap * (b - a) : sum(gap.slice(a, b)))
   const usable = size - across(0, weights.length - 1) - sum(weights.map((_, k) => strip(k)))
   if (usable <= 0) {
-    throw new ComposeError('invalid-size', `Gaps of ${typeof gap === 'number' ? gap : gap.join(', ')} leave no room for ${weights.length} tracks.`)
+    throw new TrackSpaceError(`Gaps of ${typeof gap === 'number' ? gap : gap.join(', ')} leave no room for ${weights.length} tracks.`)
   }
   const total = sum(weights)
   if (total === Infinity) {

@@ -1,7 +1,7 @@
 import { emitTies, type LinkInput } from './collect/ties'
 import { AxisAllocator, keyFromAxisId } from './axes'
 import { ComposeError } from './errors'
-import { areaRects, FULL_RECT, resolveGap, type GapSpec } from './geometry'
+import { areaRects, FULL_RECT, resolveGap, TrackSpaceError, type GapSpec } from './geometry'
 import {
   axisRoom, barIdentity, barOf, colourAxisIdentity, drawnColourAxes, guideStrip, isSourcePositioned, LEGEND_GAP, legendEntries, legendSize, listsEntry, normalizeBar, PIE_LIKE, placeColourBars, placeLegend,
   showsLegend, visibleColourBars,
@@ -101,18 +101,37 @@ export interface ComposeInternal {
  */
 export function placedPanelIds(top: CompositionNode): Set<string> {
   const out = new Set<string>()
+  visitPlacedPanels(top, panel => { if (panel.id !== undefined) out.add(panel.id) })
+  return out
+}
+
+function visitPlacedPanels(top: CompositionNode, fn: (panel: PanelNode, occurrence: number) => void) {
+  let occurrence = 0
   const visit = (node: CompositionNode) => {
     if (node.children.length === 0) return
-    const placement = placeChildren(node.layout, node.children.length)
+    const { areas } = placeChildren(node.layout, node.children.length)
     node.children.forEach((raw, i) => {
-      if (placement.areas[i] === undefined) return
       const child = toNode(raw)
-      if (child.kind === 'panel' && child.id !== undefined) out.add(child.id)
-      else if (child.kind === 'composition') visit(child)
+      if (child.kind === 'panel') {
+        if (areas[i] !== undefined) fn(child, occurrence)
+        occurrence++
+      } else if (child.kind === 'composition') {
+        if (areas[i] !== undefined) visit(child)
+        else occurrence += panelOccurrences(child).length
+      }
     })
   }
   visit(top)
-  return out
+}
+
+/** Both settings lookup and final output allocate anonymous ids in placed occurrence order. */
+const panelIdAllocator = (taken: Set<string>) => ({ node, occurrence }: { node: PanelNode; occurrence: number }) => {
+  if (node.id !== undefined) return node.id
+  let n = occurrence + 1
+  while (taken.has(`panel-${n}`)) n++
+  const id = `panel-${n}`
+  taken.add(id)
+  return id
 }
 
 export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal = {}): ComposeResult {
@@ -122,7 +141,7 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
     // changed. Each pass is a whole composition; only the returned one's warnings and metadata are kept.
     const width = options.width ?? 700
     const set = { l: options.margin?.l, r: options.margin?.r }
-    const solve = (requests: readonly MarginRequest[]) => sizeMargins(requests, { width, set, floors: DEFAULT_MARGIN })
+    const solve = (requests: readonly MarginRequest[], floors: { l: number; r: number } = DEFAULT_MARGIN) => sizeMargins(requests, { width, set, floors })
     const at = (pass: Pass) => pass.result.layout.margin as { l: number; r: number }
     const differs = (sized: SizedMargins, pass: Pass) => sized.l !== at(pass).l || sized.r !== at(pass).r
     const again = (sized: SizedMargins) => composeTreeOnce(top, options, allowEmptyRoot, { ...internal, sizedMargins: { l: sized.l, r: sized.r } })
@@ -134,21 +153,35 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
       pass = again(sized)
     } catch (error) {
       // A valid layout stays usable: growth that leaves the tracks no room keeps the first one (design §5).
-      if (!exhausted(error)) throw error
+      if (!(error instanceof TrackSpaceError)) throw error
       return withCaps(first.result, shortCaps(first, width, set, grown(sized, first)))
     }
-    // Checked against the final geometry: strips and gaps sized in pixels can move an inset edge. One conservative
-    // correction gives the requests left short no inset credit; either they fit then or the limits say why not.
-    const short = shortOf(pass, width)
-    if (short.length > 0) {
-      const next = solve(pass.requests.map(q => (short.includes(q) ? { ...q, inset: 0 } : q)))
-      if (differs(next, pass)) {
-        try {
-          pass = again(next)
-        } catch (error) {
-          if (!exhausted(error)) throw error
-          return withCaps(pass.result, shortCaps(pass, width, set, grown(next, pass)))
+    // A fixed-pixel strip plus a fractional track gives inset clearance of the form offset + share × plotWidth.
+    // Estimate both terms from the two actual placements. This retains the space the inset genuinely provides.
+    // If the next layout crosses a strip cap or another breakpoint, one last correction can forgo that credit.
+    const plotWidth = (p: Pass) => width - at(p).l - at(p).r
+    const w0 = plotWidth(first), w1 = plotWidth(pass)
+    for (const useObservedInset of [true, false]) {
+      const short = new Set(shortOf(pass, width))
+      if (!short.size) break
+      const requests = pass.requests.map(q => {
+        if (!short.has(q)) return q
+        if (useObservedInset && w1 < w0) {
+          const before = first.requests.find(p => p.id === q.id && p.side === q.side && p.need === q.need)
+          if (before !== undefined) {
+            const share = (before.inset * w0 - q.inset * w1) / (w0 - w1)
+            if (share >= 0 && share < 1) return { ...q, inset: share, need: q.need - (q.inset - share) * w1 }
+          }
         }
+        return { ...q, inset: 0 }
+      })
+      const next = solve(requests, at(pass))
+      if (!differs(next, pass)) continue
+      try {
+        pass = again(next)
+      } catch (error) {
+        if (!(error instanceof TrackSpaceError)) throw error
+        return withCaps(pass.result, shortCaps(pass, width, set, grown(next, pass)))
       }
     }
     // Every automatic side still short at the returned geometry warns once, with what its plots need.
@@ -159,8 +192,6 @@ export function composeTree(top: CompositionNode, options: ComposeOptions, allow
 const NOTHING_HIDDEN = { labels: false, title: false } as const
 /** One composition pass: its figure and what its plots ask of the automatic side margins. */
 interface Pass { result: ComposeResult; requests: MarginRequest[] }
-/** Growth ran out of room for the tracks: the layout refused it (`invalid-size` from the track spans). */
-const exhausted = (error: unknown) => error instanceof ComposeError && error.code === 'invalid-size'
 /** The requests a pass's own margins leave short at its own geometry. */
 function shortOf(pass: Pass, width: number): MarginRequest[] {
   const m = pass.result.layout.margin as { l: number; r: number }
@@ -194,8 +225,8 @@ function withCaps(result: ComposeResult, capped: ReadonlyArray<MarginCap & { tra
   const warnings: ComposeWarning[] = capped.map(c => ({
     code: 'margin-capped',
     message: c.tracks
-      ? `The ${c.side} margin stays at ${c.applied} px: the outer tick labels of ${c.panels.join(', ')} need ${c.requested} px, and a wider margin leaves the plots no room.`
-      : `The ${c.side} margin is capped at ${c.applied} px: the outer tick labels of ${c.panels.join(', ')} need ${c.requested} px.`,
+      ? `The composed ${c.side} margin stays at ${c.applied} px: the outer axis decorations of ${c.panels.join(', ')} need ${c.requested} px, and the proposed margins together leave no room for the tracks.`
+      : `The composed ${c.side} margin is capped at ${c.applied} px: the outer axis decorations of ${c.panels.join(', ')} need ${c.requested} px.`,
     panels: c.panels,
   }))
   return { ...result, warnings: [...result.warnings, ...warnings] }
@@ -504,8 +535,14 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   // defined one in panel order (`mergeFigureSettings`), so its size is known before the walk; 12 px otherwise.
   const ordered = (() => {
     const all = panelOccurrences(top)
-    const rank = (n: PanelNode) => { const k = n.id === undefined ? -1 : options.panelOrder?.indexOf(n.id) ?? -1; return k < 0 ? Infinity : k }
-    return options.panelOrder === undefined ? all : [...all].sort((a, b) => rank(a) - rank(b))
+    if (!all.some(n => n.figure.layout?.font !== undefined || n.figure.layout?.autotypenumbers !== undefined || n.figure.layout?.calendar !== undefined)) return []
+    const panels: PanelNode[] = [], ids: string[] = []
+    const allocate = panelIdAllocator(new Set(all.flatMap(n => n.id === undefined ? [] : [n.id])))
+    visitPlacedPanels(top, (node, occurrence) => {
+      panels.push(node)
+      if (options.panelOrder !== undefined) ids.push(allocate({ node, occurrence }))
+    })
+    return options.panelOrder === undefined ? panels : rankPanels(ids, options.panelOrder).map(i => panels[i]!)
   })()
   const baseFont = (() => {
     for (const n of ordered) {
@@ -519,7 +556,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   // The calendar Plotly reads date strings in where an axis names none (second review gate): the composed
   // `layout.calendar` is one source's (`mergeFigureSettings`), so a world calendar any panel sets may become every
   // panel's. The first one found stands for them all; a proof only needs to know it is not Gregorian.
-  const worldCalendar = panelOccurrences(top).map(n => n.figure.layout?.calendar).find(c => c !== undefined && c !== 'gregorian')
+  const worldCalendar = ordered.map(n => n.figure.layout?.calendar).find(c => c !== undefined && c !== 'gregorian')
   // How Plotly types numeric text on every axis that does not say (auto-margins plan, Task 1): the composed
   // `layout.autotypenumbers` is the first one defined in panel order (`mergeFigureSettings`), read here as `baseFont` is.
   const autotypenumbers = ordered.map(n => n.figure.layout?.autotypenumbers).find(v => v !== undefined)
@@ -721,13 +758,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     reserved.add(node.id)
   }
   const taken = new Set(reserved)
-  const panelId = ({ node, occurrence: at }: { node: PanelNode; occurrence: number }) => {
-    if (node.id !== undefined) return node.id
-    let n = at + 1
-    while (taken.has(`panel-${n}`)) n++
-    taken.add(`panel-${n}`)
-    return `panel-${n}`
-  }
+  const panelId = panelIdAllocator(taken)
   for (const entry of dropped) {
     if (entry.node.id !== undefined) taken.add(entry.node.id)
   }
@@ -1232,12 +1263,14 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     const fillsStrip = (at: number) => placed[at]!.mode !== 'collect' && stripOf(placed[at]!.node).r > 0
     const blocks = (b: Rect, side: 'left' | 'right', edge: number, span: readonly [number, number]) =>
       b.y0 < span[1] - EPS && b.y1 > span[0] + EPS && (side === 'left' ? b.x0 < edge - EPS : b.x1 > edge + EPS)
-    const faces = (at: number, side: 'left' | 'right', edge: number, span: readonly [number, number], members: ReadonlySet<number>) => {
+    const faces = (side: 'left' | 'right', edge: number, span: readonly [number, number], members: ReadonlySet<number>) => {
       for (let j = 0; j < cells.length; j++) if (!members.has(j) && blocks(cells[j]!, side, edge, span)) return false
       for (const b of fixed) if (blocks(b, side, edge, span)) return false
-      const own = placed[at]!
-      if (side === 'right' && own.cell.x1 - own.rect.x1 > EPS && fillsStrip(at)
-        && blocks({ x0: own.rect.x1, x1: own.cell.x1, y0: own.rect.y0, y1: own.rect.y1 }, side, edge, span)) return false
+      if (side === 'right') for (const at of members) {
+        const own = placed[at]!
+        if (own.cell.x1 - own.rect.x1 > EPS && fillsStrip(at)
+          && blocks({ x0: own.rect.x1, x1: own.cell.x1, y0: own.rect.y0, y1: own.rect.y1 }, side, edge, span)) return false
+      }
       return true
     }
     /**
@@ -1257,7 +1290,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     // that asks nothing leaves them their own room, as they draw when it falls back (final review 1).
     const standing = new Set<string>()
     for (const t of titleNeeds) {
-      if (!sides.includes(t.side) || !faces(t.placed, t.side, t.edge, t.span, new Set(t.members))) continue
+      if (!sides.includes(t.side) || !faces(t.side, t.edge, t.span, new Set(t.members))) continue
       out.push({ id: ids[t.placed]!, side: t.side, need: t.need, inset: t.side === 'left' ? t.edge : 1 - t.edge })
       for (const m of t.members) standing.add(`${m}|${t.side}`)
     }
@@ -1274,7 +1307,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         const need = hidden.labels || hidden.title ? edgeNeed(p.node.figure, side, hidden, baseFont, contextOf(p.node)) : probe
         if (need.kind !== 'measured') continue
         const x = domainOf(outX), edge = side === 'left' ? x[0] : x[1]
-        if (!faces(i, side, edge, domainOf(outY), new Set([i]))) continue
+        if (!faces(side, edge, domainOf(outY), new Set([i]))) continue
         out.push({ id: ids[i]!, side, need: need.room, inset: side === 'left' ? edge : 1 - edge })
       }
     })

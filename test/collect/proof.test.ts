@@ -57,6 +57,15 @@ it('an incoming constraint is read as Plotly reads its reference: x1 is x (revie
   expect(eligibleAxis({ data: [scatter], layout: { yaxis: { matches: 'y1' } } }, 'y')).toBe(false)
 })
 
+it('a zero-padded incoming constraint or arrow reference names no axis, as Plotly rejects it there', () => {
+  // Measured on 2.35.2 and 4.3.0: scaleanchor 'x01' anchors nothing, and axref 'x01' falls back to 'pixel'.
+  const scatter: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }
+  expect(eligibleAxis({ data: [scatter], layout: { yaxis: { scaleanchor: 'x01' } } }, 'x')).toBe(true)
+  const arrow = (axref: string) => rangeProof(panel({ annotations: [{ xref: 'paper', yref: 'paper', x: 0.5, y: 1, axref, ax: 100, text: 'a' }] }), safe)
+  expect(arrow('x01').kind).toBe('auto')
+  expect(arrow('x').kind).toBe('none')
+})
+
 it('a constraint written with a domain suffix still names its axis, as Plotly honours it (second maintainer review P1)', () => {
   const scatter: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }
   for (const key of ['matches', 'scaleanchor']) for (const ref of ['x domain', 'x1 domain'])

@@ -1,4 +1,4 @@
-import { layoutKeyFor, parseAxisRef } from '../axes'
+import { layoutKeyFor, parseAxisLink, parseAxisRef } from '../axes'
 import { dataId } from '../data'
 import { listsEntry, showsLegend, stableJson } from '../guides'
 import { groupId } from '../legend'
@@ -73,10 +73,10 @@ const grouped = (v: unknown) => (typeof v === 'string' || typeof v === 'number')
 
 /**
  * The axis a constraint names, read as Plotly reads it: `x1` is `x`, and `x domain` is `x` too, since Plotly accepts
- * and honours the domain spelling in `matches` and `scaleanchor` (second maintainer review P1). Undefined for anything
- * else.
+ * and honours the domain spelling in `matches` and `scaleanchor` (second maintainer review P1). A zero-padded number
+ * names no axis there (`parseAxisLink`); `overlaying` is cleaned like a trace reference. Undefined for anything else.
  */
-const constraintOf = (ref: unknown) => parseAxisRef(ref)?.axis
+const constraintOf = (link: 'matches' | 'scaleanchor' | 'overlaying', ref: unknown) => (link === 'overlaying' ? parseAxisRef(ref) : parseAxisLink(ref))?.axis
 
 /**
  * Whether `axis` can take part in collection at all (spec §6.1). It cannot when its panel cannot (`collectablePanel`:
@@ -93,7 +93,7 @@ export function eligibleAxis(figure: Figure, axis: string): boolean {
   for (const other of [...ids.x, ...ids.y]) {
     if (other === axis) continue
     const o = axisOf(figure, other)
-    if ([o.matches, o.scaleanchor, o.overlaying].some(ref => constraintOf(ref) === axis)) return false
+    if ((['matches', 'scaleanchor', 'overlaying'] as const).some(link => constraintOf(link, o[link]) === axis)) return false
   }
   // Plotly bins histograms and lays out offset or alignment groups across matched axes, so matching would change the
   // other panels' counts and bars whatever the ranges (review gate A1).
@@ -166,7 +166,7 @@ function decorated(figure: Figure, axis: string) {
       if (!valid && onFirstAxis) return true
       if (parsed && !parsed.domain && parsed.axis === axis) return true
       for (const arrow of ['axref', 'ayref']) {
-        const ref = parseAxisRef(item[arrow])
+        const ref = parseAxisLink(item[arrow])
         if (ref && !ref.domain && ref.axis === axis) return true
       }
     }

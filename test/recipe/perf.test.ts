@@ -11,10 +11,11 @@ it('exports the recipe API from the package entry', async () => {
 })
 // The fastest of 30 runs: the suite's parallel workers can slow any run, so a median measures their load (it failed
 // at 2.0-3.1 ms while compose alone took about 0.5 ms); a real regression, such as copying the data, slows every run.
-it('composes nine panels of 100k points in at most 2 ms (fastest of 30 runs)', () => {
+it.each(['plain', 'typed'])('composes nine panels of 100k points with %s y arrays in at most 2 ms (fastest of 30 runs)', kind => {
   const sources: SourceMap = Object.fromEntries(Array.from({ length: 9 }, (_, panel) => {
     const x = Array.from({ length: 100_000 }, (_, i) => i + panel)
-    return [`s${panel}`, { data: [{ type: 'scattergl', x, y: Float64Array.from(x, Math.sin) }] }]
+    const y = kind === 'plain' ? x.map(Math.sin) : Float64Array.from(x, Math.sin)
+    return [`s${panel}`, { data: [{ type: 'scattergl', x, y }] }]
   }))
   const recipe = createRecipe(Object.keys(sources))
   for (let i = 0; i < 5; i++) composeRecipe(recipe, sources)

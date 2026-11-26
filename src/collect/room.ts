@@ -81,6 +81,7 @@ export interface RoomContext {
 /** A y tick label width, in px, and whether it measured text Plotly draws or guessed the width of plain numbers. */
 export interface LabelEstimate { width: number; kind: 'measured' | 'guess' }
 
+const cartesian = (trace: Trace) => CARTESIAN_TRACE_TYPES.includes(typeof trace.type === 'string' ? trace.type : 'scatter')
 /** A trace's axis on `letter`: Plotly reads a missing or invalid value as the first axis. */
 const traceAxis = (trace: Trace, letter: string) => {
   const parsed = parseAxisRef(trace[`${letter}axis`])
@@ -91,7 +92,7 @@ function dataOn(figure: Figure, id: string, context: RoomContext): unknown[][] {
   const letter = id[0]!
   const out: unknown[][] = []
   figure.data.forEach((trace, i) => {
-    if (!CARTESIAN_TRACE_TYPES.includes(typeof trace.type === 'string' ? trace.type : 'scatter') || traceAxis(trace, letter) !== id) return
+    if (!cartesian(trace) || traceAxis(trace, letter) !== id) return
     if ((context.visible === undefined ? trace.visible : context.visible(i)) === false) return
     out.push(trace[letter] as unknown[])
   })
@@ -100,7 +101,14 @@ function dataOn(figure: Figure, id: string, context: RoomContext): unknown[][] {
 /** Whether some text in `values` reads as a number, and whether some does not (`isNumeric`), once per array per composition. */
 const textKinds = (values: unknown[]) => cachedFor('textKinds', values, () => {
   const { strings } = valueSummary(values)
-  return { numeric: strings.some(s => isNumeric(s)), other: strings.some(s => !isNumeric(s)) }
+  let numeric = false, other = false
+  for (const text of strings) {
+    // Plotly's category count also reads formatted numeric strings (clean_number.js).
+    if (isNumeric(text.replace(/^['"%,$#\s]+|[, ]|['"%,$#\s]+$/g, ''))) numeric = true
+    else other = true
+    if (numeric && other) break
+  }
+  return { numeric, other }
 })
 
 /**
@@ -153,12 +161,13 @@ function estimateY(figure: Figure, id: string, base: number, context: RoomContex
   const strings = new Set<string>()
   for (const v of arrays) for (const s of valueSummary(v).strings) strings.add(s)
   // The axis's own setting wins; otherwise the composition's (the composed figure has one), else the source's.
-  const mode = axis.autotypenumbers ?? (context.autotypenumbers !== undefined ? context.autotypenumbers : layout.autotypenumbers)
-  if (inferred && mode !== 'strict' && arrays.some(v => textKinds(v).numeric)) {
+  const mode = axis.autotypenumbers === 'strict' || axis.autotypenumbers === 'convert types'
+    ? axis.autotypenumbers : (context.autotypenumbers ?? layout.autotypenumbers)
+  const mixedOrNumeric = inferred && mode !== 'strict' && arrays.some(v => textKinds(v).numeric)
+  if (mixedOrNumeric) {
     // Plotly converts numeric text: all of it numeric draws formatted numbers; mixed with other text, Plotly counts.
     if (guess === undefined) return undefined
     if (!arrays.some(v => textKinds(v).other)) return guess
-    return { width: Math.max(guess.width, widest(strings, size)), kind: 'guess' }
   }
   if (axis.type === 'category' || strings.size > 0) {
     // Mixed categories can draw long numeric labels alongside short strings, including across different traces.
@@ -173,7 +182,8 @@ function estimateY(figure: Figure, id: string, base: number, context: RoomContex
         strings.add(level)
       }
     }
-    return { width: widest(strings, size), kind: 'measured' }
+    const width = widest(strings, size)
+    return mixedOrNumeric && guess ? { width: Math.max(guess.width, width), kind: 'guess' } : { width, kind: 'measured' }
   }
   return guess
 }
@@ -287,11 +297,11 @@ export function edgeNeed(figure: Figure, side: 'left' | 'right', hidden: { label
   // The x axis it is drawn against: one a trace draws on or the layout defines. An axis an anchor alone names is not
   // drawn, so Plotly would place the y axis elsewhere; the estimate abstains rather than guess where.
   const layout: Obj = figure.layout ?? {}
-  const drawn = (x: string) => isObj(layout[layoutKeyFor(layout, x)]) || figure.data.some(t => traceAxis(t, 'x') === x)
+  const drawn = (x: string) => isObj(layout[layoutKeyFor(layout, x)]) || figure.data.some(t => cartesian(t) && traceAxis(t, 'x') === x)
   const xs = axesOf(figure).x.filter(drawn)
   // Unanchored, Plotly draws it against the first x axis a trace pairs it with (measured on both bundles), else the
   // first x axis drawn.
-  const pairs = figure.data.filter(t => CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter') && traceAxis(t, 'y') === id).map(t => traceAxis(t, 'x'))
+  const pairs = figure.data.filter(t => cartesian(t) && traceAxis(t, 'y') === id).map(t => traceAxis(t, 'x'))
   const anchor = axis.anchor === undefined ? (xs.find(x => pairs.includes(x)) ?? xs[0] ?? 'x') : parseAxisRef(axis.anchor)
   const anchorId = typeof anchor === 'string' ? anchor : anchor !== null && !anchor.domain && anchor.axis[0] === 'x' ? anchor.axis : undefined
   if (anchorId === undefined || !drawn(anchorId)) return { kind: 'unknown' }

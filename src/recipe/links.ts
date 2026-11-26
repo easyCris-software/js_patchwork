@@ -1,4 +1,4 @@
-import { axisIdFromKey, layoutKeyFor, parseAxisRef } from '../axes'
+import { axisIdFromKey, layoutKeyFor, parseAxisLink } from '../axes'
 import type { LinkInput } from '../collect/ties'
 import { discoverAxes } from '../remap'
 import type { ComposeWarning, Figure } from '../types'
@@ -99,9 +99,10 @@ export function validateLinks(recipe: Recipe, sources: SourceMap, figures: Reado
       else if (checkAxisCompatibility(first, facts).some(p => p.blocking)) return `${m.panel} ${m.axis} no longer matches the first member`
       const layout: Obj = figure.layout ?? {}
       const axis = layout[layoutKeyFor(layout, m.axis)]
-      if (isObj(axis) && (parseAxisRef(axis.matches) || parseAxisRef(axis.scaleanchor))) return `${m.panel} ${m.axis} already has a source constraint`
+      // Plotly rejects a zero-padded constraint, so it constrains nothing (`parseAxisLink`).
+      if (isObj(axis) && (parseAxisLink(axis.matches) || parseAxisLink(axis.scaleanchor))) return `${m.panel} ${m.axis} already has a source constraint`
       const pointsAt = Object.entries(layout).some(([key, value]) => axisIdFromKey(key) !== null && axisIdFromKey(key) !== m.axis && isObj(value)
-        && ['matches', 'scaleanchor'].some(c => parseAxisRef(value[c])?.axis === m.axis))
+        && ['matches', 'scaleanchor'].some(c => parseAxisLink(value[c])?.axis === m.axis))
       if (pointsAt) return `another axis already points at ${m.panel} ${m.axis}`
       return undefined
     }, undefined)

@@ -39,6 +39,25 @@ it('remaps matches and scaleanchor inside a panel', () => {
   expect(r.axisLayout.xaxis2).toMatchObject({ categoryarray: ['a', 'b'] })
   expect(r.axisLayout.yaxis2).toMatchObject({ scaleanchor: 'x2' })
 })
+it('keeps a zero-padded link inert, as Plotly does, while cleaning zero-padded trace and decoration refs', () => {
+  // Plotly ignores matches 'y01' (both bundles keep the two axes apart) and resets axref 'x01' to 'pixel'; it cleans a
+  // trace's yaxis 'y02' to y2 and an annotation's yref 'y02' to y2.
+  const f: Figure = {
+    data: [{ type: 'scatter', y: [1, 2] }, { type: 'scatter', y: [10, 20], yaxis: 'y02' }],
+    layout: {
+      yaxis: { domain: [0, 0.45] }, yaxis2: { domain: [0.55, 1], matches: 'y01', scaleanchor: 'x01' },
+      annotations: [{ text: 'n', x: 1, y: 15, xref: 'x', yref: 'y02', axref: 'x01', ayref: 'y02', ax: 1, ay: 1 }],
+    },
+  }
+  const r = remapPanel(f, cell, used(), 'p2')
+  expect(r.traces.map(t => t.yaxis)).toEqual(['y2', 'y3'])
+  expect(r.axisLayout.yaxis3).toMatchObject({ matches: 'y01', scaleanchor: 'x01' }) // as written: Plotly links nothing
+  expect(Object.keys(r.axisLayout).filter(k => /^[xy]axis\d*$/.test(k)).sort()).toEqual(['xaxis2', 'yaxis2', 'yaxis3'])
+  expect(r.annotations[0]).toMatchObject({ yref: 'y3', axref: 'x01', ayref: 'y02' })
+  // Unpadded links still remap: matches 'y1' names y.
+  const linked = remapPanel({ ...f, layout: { ...f.layout, yaxis2: { matches: 'y1' } } }, cell, used(), 'p2')
+  expect(linked.axisLayout.yaxis3).toMatchObject({ matches: 'y2' })
+})
 it('transforms paper references into the cell exactly once', () => {
   const f = fig({}, { annotations: [{ xref: 'paper', yref: 'paper', x: 0.5, y: 1, text: 'T' }, { xref: 'x', yref: 'y domain', axref: 'x', x: 2, y: 0.9 }],
     shapes: [{ type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: 5, y1: 5 }],

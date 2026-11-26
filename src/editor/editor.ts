@@ -163,10 +163,6 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   }
   // The canonical figure belongs to the current recipe, even while Plotly draws the previous one.
   let cached: { recipe: Recipe; sources: SourceMap; sizeKey: string; figure: ComposeResult } | undefined
-  // The margins Plotly drew last. A dragged guide is placed with them, since automargin can widen the composed
-  // margins; after a render whose margins differ from the ones its guides were placed with, one more render
-  // corrects them (review P2). Without dragged guides nothing changes.
-  let drawnMargins: { t: number; r: number; b: number; l: number } | undefined
   const hasDraggedGuides = (r: Recipe) => {
     const visit = (n: Recipe['root'] | Recipe['root']['children'][number]): boolean =>
       n.kind !== 'spacer' && (n.legend !== undefined || (n.kind === 'panel' ? n.colorbars !== undefined : n.children.some(visit)))
@@ -175,16 +171,21 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   type Margins = { t: number; r: number; b: number; l: number }
   /** The margins each composed figure placed its dragged guides with. */
   const placedWith = new WeakMap<ComposeResult, Margins>()
-  /**
-   * Legend sizes measured on the drawn figure of one recipe, set of sources and size (Task 18): a legend Plotly drew
-   * larger than its estimate is planned at its drawn size on the next render of those, never on another (new sources
-   * can rename its entries: M4 gate, reviewer A).
-   */
-  let measured: { recipe: Recipe; sources: SourceMap; size: string; boxes: Map<string, { width: number; height: number }> } | undefined
+  // Measurements belong to the recipe, sources and content box that produced them. A new state (including undo)
+  // starts from the core layout, so a previous layout's margins cannot move a newly restored guide.
+  type Measurements = {
+    recipe: Recipe; sources: SourceMap; size: string
+    boxes?: Map<string, { width: number; height: number }>
+    margins?: Margins
+    marginCorrected: boolean
+  }
+  let measurements: Measurements | undefined
   const projection = () => {
-    const recipe = history.current, dimensions = size(), hint = hasDraggedGuides(recipe) ? drawnMargins : undefined
-    const dims = JSON.stringify(dimensions)
-    const boxes = measured?.recipe === recipe && measured.sources === sources && measured.size === dims ? measured.boxes : undefined
+    const recipe = history.current, dimensions = size(), dims = JSON.stringify(dimensions)
+    if (!measurements || measurements.recipe !== recipe || measurements.sources !== sources || measurements.size !== dims) {
+      measurements = { recipe, sources, size: dims, marginCorrected: false }
+    }
+    const hint = measurements.margins, boxes = measurements.boxes
     const sizeKey = JSON.stringify([dimensions, hint ?? null, boxes ? [...boxes] : null])
     if (!cached || cached.recipe !== recipe || cached.sources !== sources || cached.sizeKey !== sizeKey) {
       const figure = composeRecipeDrawn(recipe, sources, { ...options.composeOptions, ...dimensions }, hint, boxes)
@@ -193,28 +194,26 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     }
     return cached
   }
-  /**
-   * After a render: remember its margins, and redraw once (per recipe, sources and size) when its dragged guides were
-   * placed with others, or when a legend drew more than 1 px wider or taller than the room planned for it (Task 18).
-   * Both share one guard, so at most one corrective render follows any render.
-   */
-  let corrected: { recipe: Recipe; sources: SourceMap; size: string } | undefined
+  /** Grow measured legend strips once. Their new width can change the drawn margins, so allow a margin
+   * correction on the resulting layout even if the legend and margins initially changed together. */
   const followMargins = (view: View) => {
+    const state = measurements
+    if (!state || state.recipe !== view.recipe || state.sources !== view.sources || state.size !== renderedSize || state.size !== JSON.stringify(size())) return
     const bounds = pageBounds(plotDiv)
     if (bounds === undefined) return
     const margins: Margins = { l: bounds.l, t: bounds.t, r: bounds.width - bounds.l - bounds.w, b: bounds.height - bounds.t - bounds.h }
-    drawnMargins = margins
     const used = placedWith.get(view.figure)
     const marginsMoved = hasDraggedGuides(view.recipe) && used !== undefined && (['t', 'r', 'b', 'l'] as const).some(k => Math.abs(margins[k] - used[k]) > 0.5)
-    const grown = grownLegends(view)
-    if (!marginsMoved && grown.size === 0) return
-    const sizeNow = JSON.stringify(size())
-    if (corrected?.recipe === view.recipe && corrected.sources === view.sources && corrected.size === sizeNow) return
-    corrected = { recipe: view.recipe, sources: view.sources, size: sizeNow }
-    if (grown.size > 0) measured = { recipe: view.recipe, sources: view.sources, size: sizeNow, boxes: grown }
+    const grown = state.boxes ? undefined : grownLegends(view)
+    if (grown?.size) {
+      state.boxes = grown
+      state.marginCorrected = false
+    } else if (marginsMoved && !state.marginCorrected) {
+      state.marginCorrected = true
+    } else return
+    if (marginsMoved) state.margins = margins
     render()
   }
-  /** The owners of legends drawn larger than planned, with their drawn sizes (never smaller than planned). */
   const grownLegends = (view: View) => {
     const grown = new Map<string, { width: number; height: number }>()
     const legends = (view.figure.layout.meta as { compose?: ComposeMeta } | undefined)?.compose?.legends ?? []

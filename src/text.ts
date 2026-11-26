@@ -4,20 +4,20 @@ import { TEXT_WIDTHS } from './text-widths'
 const WIDE = /[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]|[\u{20000}-\u{3FFFD}]/u
 /** Characters that draw no width of their own: joiners, variation selectors, emoji skin tones. */
 const ZERO = /[​-‍⁠︀-️]|[\u{E0100}-\u{E01EF}]|[\u{1F3FB}-\u{1F3FF}]/u
-const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+const NAMED: Record<string, string> = { mu: 'μ', amp: '&', lt: '<', gt: '>', nbsp: ' ', times: '×', plusmn: '±', deg: '°' }
 
 /** Plotly's text tags (svg_text_utils); any other angle-bracket text is drawn as it is. */
 const TAGS = /<\/?(?:b|i|em|s|u|sup|sub|a|span)(?:\s[^<>]*)?>/gi
 /** Plotly's line break: `<br>` with optional attributes, never `<br/>`, whose tag name Plotly reads as `br/`. */
-const BREAK = /<br(?:\s[^<>]*)?>/i
+const BREAK = /<\/?br(?:\s[^<>]*)?>/i
 
 /** One line of Plotly text as drawn: its tags removed, entities decoded, combining marks folded into their letters. */
 function drawn(line: string): string {
   return line
     .replace(TAGS, '')
-    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity: string, name: string) => {
-      if (name[0] !== '#') return NAMED[name.toLowerCase()] ?? entity
-      const code = name[1] === 'x' || name[1] === 'X' ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1))
+    .replace(/&(#x[\da-fA-F]+|#\d+|[a-z]+);/g, (entity: string, name: string) => {
+      if (name[0] !== '#') return Object.hasOwn(NAMED, name) ? NAMED[name]! : entity
+      const code = name[1] === 'x' ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1))
       return Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity
     })
     .normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC')

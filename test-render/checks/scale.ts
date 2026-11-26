@@ -57,7 +57,8 @@ export async function scaleChanges(page: Page, build: Build, label: string): Pro
   const same = (a: unknown, b: unknown, tolerance: number) =>
     typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= tolerance : a === b
   const list = (a: unknown[], b: unknown[], tolerance: number) => a.length === b.length && a.every((v, i) => same(v, b[i], tolerance))
-  return [...extra, ...Object.entries(collected).flatMap(([key, c]) => {
+  const missing = Object.keys(apart).filter(key => !(key in collected)).map(key => `${label}: ${key} only when kept`)
+  return [...extra, ...missing, ...Object.entries(collected).flatMap(([key, c]) => {
     const other = apart[key]
     if (other === undefined) return [`${label}: ${key} only when collected`]
     const differs = (what: string, ok: boolean, a: unknown, b: unknown) => (ok ? [] : [`${label}: ${key} ${what} ${JSON.stringify(a)} collected, ${JSON.stringify(b)} apart`])

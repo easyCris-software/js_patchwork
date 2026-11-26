@@ -9,15 +9,6 @@ useBrowser()
 type Page = import('playwright-core').Page
 const bar = '.jsp-plot .infolayer g.colorbar .cbfills'
 const box = async (page: Page) => (await page.locator(bar).first().boundingBox())!
-/** Waits until no render has started for 400 ms: a corrective render may follow the one an action causes. */
-async function settle(page: Page) {
-  for (let last = -1; ;) {
-    const now = await page.evaluate(() => window.__renderCount)
-    if (now === last) return
-    last = now
-    await page.waitForTimeout(400)
-  }
-}
 const figureBox = (page: Page) => page.evaluate(() => { const r = document.querySelector('.jsp-plot .main-svg')!.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })
 
 describe.each(['plotly2', 'plotly4'])('a dragged guide with automatic margins on %s', bundle => {
@@ -28,7 +19,7 @@ describe.each(['plotly2', 'plotly4'])('a dragged guide with automatic margins on
     const before = await box(page), fig = await figureBox(page)
     const dx = fig.x + fig.width / 2 - (before.x + before.width / 2), dy = fig.y + fig.height / 2 - (before.y + before.height / 2)
     await dragGuide(page, bar, 'centre', dx, dy)
-    await settle(page)
+    await settleWithin(page)
     const dropped = await box(page)
     expect(Math.abs(dropped.x - (before.x + dx)), 'dropped x').toBeLessThanOrEqual(6)
     expect(Math.abs(dropped.y - (before.y + dy)), 'dropped y').toBeLessThanOrEqual(6)
@@ -36,14 +27,14 @@ describe.each(['plotly2', 'plotly4'])('a dragged guide with automatic margins on
     const fraction = (b: { x: number; width: number }, f: { x: number; width: number }) => (b.x + b.width / 2 - f.x) / f.width
     const at = fraction(dropped, fig)
     await afterRender(page, () => page.evaluate(() => { document.getElementById('editor')!.style.width = '800px' }))
-    await settle(page)
+    await settleWithin(page)
     expect(Math.abs(fraction(await box(page), await figureBox(page)) - at) * (await figureBox(page)).width, 'after a resize').toBeLessThanOrEqual(6)
     await afterRender(page, () => page.evaluate(() => { document.getElementById('editor')!.style.width = '' }))
-    await settle(page)
+    await settleWithin(page)
     // Reopened in a fresh editor, which knows no drawn margins yet: its first render places the guide with the
     // composed ones, and the corrective render puts it back where it was dropped (M4 review fixes, reviewer B).
     await saveAndReopen(page)
-    await settle(page)
+    await settleWithin(page)
     const reopened = await box(page)
     expect(Math.abs(reopened.x - dropped.x), 'reopened x').toBeLessThanOrEqual(6)
     expect(Math.abs(reopened.y - dropped.y), 'reopened y').toBeLessThanOrEqual(6)
@@ -52,7 +43,7 @@ describe.each(['plotly2', 'plotly4'])('a dragged guide with automatic margins on
   it("keeps a dragged guide's anchor and length at two sizes and in a fresh export with long labels (T22)", () => withEditor(bundle, async page => {
     const before = await box(page), fig = await figureBox(page)
     await dragGuide(page, bar, 'centre', fig.x + fig.width / 2 - (before.x + before.width / 2), fig.y + fig.height / 2 - (before.y + before.height / 2))
-    await settle(page)
+    await settleWithin(page)
     const stored = () => page.evaluate(() => Object.values(__api.findPanel(__editor.recipe, 'p2').colorbars ?? {})[0] as { xanchor: string; yanchor: string })
     const drawnAnchors = () => page.evaluate(() => { const b = (document.querySelector('.jsp-plot') as any)._fullData[0].colorbar; return { xanchor: b.xanchor, yanchor: b.yanchor } })
     const kept = await stored()
@@ -60,7 +51,7 @@ describe.each(['plotly2', 'plotly4'])('a dragged guide with automatic margins on
     const length = (await box(page)).height
     for (const width of ['800px', '']) {
       await afterRender(page, () => page.evaluate(w => { document.getElementById('editor')!.style.width = w }, width))
-      await settle(page)
+      await settleWithin(page)
       expect(await stored(), `stored anchors at width ${width || 'default'}`).toEqual(kept)
       expect(await drawnAnchors()).toEqual({ xanchor: kept.xanchor, yanchor: kept.yanchor })
       expect(Math.abs((await box(page)).height - length), `bar length at width ${width || 'default'}`).toBeLessThanOrEqual(1)
@@ -103,6 +94,32 @@ const guideAt = (page: Page) => page.evaluate(sel => {
   return { fx: (b.x + b.width / 2 - fig.x) / fig.width, fy: (b.y + b.height / 2 - fig.y) / fig.height, width: fig.width, height: fig.height, bars: bars.length }
 }, bar)
 
+// A guide position refers to the anchored corner/side of the complete colour bar, including ticks and padding.
+async function atStoredAnchor(page: Page, label: string, exported = false) {
+  const offsets = await page.evaluate(async exported => {
+    let host: HTMLDivElement | undefined
+    if (exported) {
+      const uri = await __editor.exportImage({ format: 'svg' })
+      host = document.createElement('div')
+      host.innerHTML = decodeURIComponent(uri.slice(uri.indexOf(',') + 1))
+      document.body.append(host)
+    }
+    try {
+      const svg = host ? host.querySelector('svg')! : document.querySelector('.jsp-plot .main-svg')!
+      const frame = svg.getBoundingClientRect()
+      const bars = (host ?? document.querySelector('.jsp-plot')!).querySelectorAll('.infolayer g.colorbar .cbbg')
+      const box = bars[0]!.getBoundingClientRect()
+      const pos = Object.values(__api.findPanel(__editor.recipe, 'p2').colorbars ?? {})[0] as import('../src/types').GuidePosition
+      const x = pos.xanchor === 'left' ? box.left : pos.xanchor === 'right' ? box.right : box.left + box.width / 2
+      const y = pos.yanchor === 'top' ? box.top : pos.yanchor === 'bottom' ? box.bottom : box.top + box.height / 2
+      return { count: bars.length, x: x - frame.left - pos.x * frame.width, y: y - frame.top - (1 - pos.y) * frame.height }
+    } finally { host?.remove() }
+  }, exported)
+  expect(offsets.count, label).toBe(1)
+  expect(Math.abs(offsets.x), label + ' x anchor').toBeLessThanOrEqual(2)
+  expect(Math.abs(offsets.y), label + ' y anchor').toBeLessThanOrEqual(2)
+}
+
 describe.each(['plotly2', 'plotly4'])('automatic margins in the editor on %s', bundle => {
   it('the editor composes the sized margin itself, as composeRecipe does; Plotly only draws it', () => withEditor(bundle, async page => {
     const core = await margins(page, await page.evaluate(() => __sources))
@@ -131,7 +148,6 @@ describe.each(['plotly2', 'plotly4'])('automatic margins in the editor on %s', b
       expect(Math.abs(now.fy - saved.fy) * now.height, `${label}: y`).toBeLessThanOrEqual(6)
     }
     // Narrow enough that the labels need more than a third of the figure: the composed margin stops at the cap and warns.
-    // (Narrower still, a bar's centre drifts from its saved fraction by itself, as at the base commit: 15 px at 400 px.)
     const full = await margins(page, await page.evaluate(() => __sources))
     await afterRender(page, () => page.evaluate(() => { document.getElementById('editor')!.style.width = '780px' }))
     await settleWithin(page)
@@ -140,6 +156,12 @@ describe.each(['plotly2', 'plotly4'])('automatic margins in the editor on %s', b
     expect(narrow.composed.l, 'capped at a third of the figure width').toBe(Math.floor(narrow.width / 3))
     expect(await page.evaluate(() => __editor.figure.warnings.map((w: { code: string }) => w.code))).toContain('margin-capped')
     await stays('capped')
+    for (const width of [600, 400]) {
+      await afterRender(page, () => page.evaluate(w => { document.getElementById('editor')!.style.width = w + 'px' }, width))
+      await settleWithin(page)
+      await atStoredAnchor(page, 'narrow ' + width)
+      if (width === 400) await atStoredAnchor(page, '400 px export', true)
+    }
     await afterRender(page, () => page.evaluate(() => { document.getElementById('editor')!.style.width = '' }))
     await settleWithin(page)
     await stays('restored')
@@ -158,6 +180,65 @@ describe.each(['plotly2', 'plotly4'])('automatic margins in the editor on %s', b
       await stays(wide ? 'long labels' : 'short labels')
     }
   }, { recipe: 'core-margins' }))
+
+  it('restores the actual saved anchor after removing and undoing a guide that changes the right margin', () => withEditor(bundle, async page => {
+    await afterRender(page, () => page.evaluate(() => {
+      const { m } = __sources
+      __editor.setSources({ m: { ...m, layout: { yaxis: { side: 'right', automargin: false } } }, n: (window as any).__wideLegendSources().n })
+      __editor.setRecipe(__api.createRecipe(['m']))
+    }))
+    await settleWithin(page)
+    const boxBefore = await box(page), frame = await figureBox(page)
+    await dragGuide(page, bar, 'centre', frame.x + frame.width / 2 - (boxBefore.x + boxBefore.width / 2), frame.y + frame.height / 2 - (boxBefore.y + boxBefore.height / 2))
+    await settleWithin(page)
+    const right = () => page.evaluate(() => __editor.figure.layout.margin.r)
+    const afterDrop = await right()
+    await atStoredAnchor(page, 'drop')
+    await afterRender(page, () => page.evaluate(() => __editor.resetGuides()))
+    await settleWithin(page)
+    expect(await right(), 'the restored strip shields the right axis').toBeLessThan(afterDrop)
+    await afterRender(page, () => page.evaluate(() => __editor.undo()))
+    await settleWithin(page)
+    await atStoredAnchor(page, 'undo')
+    await atStoredAnchor(page, 'undo export', true)
+    await afterRender(page, () => page.evaluate(() => __editor.redo()))
+    await afterRender(page, () => page.evaluate(() => __editor.undo()))
+    await settleWithin(page)
+    await atStoredAnchor(page, 'redo and undo')
+    // A recipe edit can change visible labels and introduce a legend that needs browser measurement in the same render.
+    const calls = await page.evaluate(() => window.__renderCount)
+    await afterRender(page, () => page.evaluate(() => __editor.apply((r: import('../src/recipe/types').Recipe) => {
+      const styled = __api.setAxisStyle(r, ['p2'], 'y', { showticklabels: false })
+      return __api.addPanel(styled, 'n').recipe
+    }, 'hide ticks and add legend')))
+    await settleWithin(page)
+    const drawn = await page.evaluate(() => {
+      const gd = document.querySelector('.jsp-plot') as HTMLElement
+      const { m } = __sources
+      const sources = { m: { ...m, layout: { yaxis: { side: 'right', automargin: false } } }, n: (window as any).__wideLegendSources().n }
+      const unmeasured = __api.composeRecipe(__editor.recipe, sources, { width: gd.clientWidth, height: gd.clientHeight })
+      const legend = (f: any) => f.layout.meta.compose.legends[0].estimate.width
+      return { draws: window.__renderCount, width: legend(__editor.figure), baseline: legend(unmeasured), labels: Array.from(gd.querySelectorAll('.yaxislayer-above text'), e => e.textContent) }
+    })
+    for (const label of LONG) expect(drawn.labels, 'source labels are hidden').not.toContain(label)
+    expect(await right(), 'hidden ticks give their margin back').toBeLessThan(afterDrop)
+    expect(drawn.width, 'legend has its measured width').toBeGreaterThan(drawn.baseline + 1)
+    expect(drawn.draws - calls, 'corrections stay bounded').toBeLessThanOrEqual(4)
+    await atStoredAnchor(page, 'after measuring the new legend')
+    // Change the content box again while Plotly is still rendering the first resize.
+    await afterRender(page, () => page.evaluate(async () => {
+      const root = document.getElementById('editor')!
+      const gate = __armNextRender()
+      try {
+        root.style.width = '800px'
+        await gate.started
+        root.style.width = '400px'
+      } finally { gate.release() }
+    }))
+    await settleWithin(page)
+    expect((await figureBox(page)).width).toBe(400)
+    await atStoredAnchor(page, 'superseded resize')
+  }, { recipe: 'core-margins', delay: true }))
 
   it('a fresh export draws the saved guide where the editor does, and a long-label column with one shared title', () => withEditor(bundle, async page => {
     const before = await box(page), fig = await figureBox(page)
@@ -198,9 +279,15 @@ describe.each(['plotly2', 'plotly4'])('automatic margins in the editor on %s', b
     expect(column.notes.filter(n => n.text === 'kind')).toHaveLength(1)
     expect(column.natives).toBe(0)
     const long = column.ticks.filter(t => LONG.includes(t.text))
-    expect(long.length).toBeGreaterThan(0)
-    for (const t of long) expect(t.box.l, `${t.text} inside the export`).toBeGreaterThanOrEqual(-1)
+    for (const label of LONG) expect(long.filter(t => t.text === label), label).toHaveLength(2)
     const title = column.notes.find(n => n.text === 'kind')!.box
-    expect(title.l, 'the shared title inside the export').toBeGreaterThanOrEqual(-1)
+    expect(title.l, 'title inside the export').toBeGreaterThanOrEqual(-1)
+    expect(title.t).toBeGreaterThanOrEqual(-1)
+    expect(title.b).toBeLessThanOrEqual(column.height + 1)
+    for (const t of long) {
+      expect(t.box.l, t.text + ' inside the export').toBeGreaterThanOrEqual(-1)
+      expect(t.box.r).toBeLessThanOrEqual(column.width + 1)
+      expect(title.r, 'shared title left of tick ' + t.text).toBeLessThanOrEqual(t.box.l + 1)
+    }
   }, { recipe: 'core-margins' }))
 })

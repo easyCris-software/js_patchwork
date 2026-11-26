@@ -26,6 +26,14 @@ describe('textWidth', () => {
     expect(textWidth('<i>a</i><em>b</em><s>c</s><u>d</u><sub>e</sub><a href="x">f</a>', 10)).toBeCloseTo(literal('abcdef'), 9)
   })
 
+  it('uses the same case-sensitive entities and closing line break as the renderer', () => {
+    for (const [entity, glyph] of [['&mu;', 'μ'], ['&deg;', '°'], ['&times;', '×'], ['&plusmn;', '±'], ['&nbsp;', ' ']] as const)
+      expect(textWidth(entity, 12)).toBe(textWidth(glyph, 12))
+    for (const entity of ['&quot;', '&apos;', '&LT;', '&#X26;'])
+      expect(textWidth(entity, 12)).toBeCloseTo([...entity].reduce((sum, ch) => sum + TEXT_WIDTHS[ch]! * 12, 0), 8)
+    expect(textWidth('Longer</br>line', 12)).toBe(textWidth('Longer', 12))
+  })
+
   it('takes wide East Asian characters at 1 em and zero-width marks at none (M4 gate)', () => {
     expect(textWidth('漢字', 10)).toBeCloseTo(20, 9)
     expect(textWidth('한국', 10)).toBeCloseTo(20, 9)

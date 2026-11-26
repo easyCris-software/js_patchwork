@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import { edgeNeed, edgeRoom, headingRoom, shrunkGap, titleClearance, yLabelEstimate, type RoomContext } from '../../src/collect/room'
 import { compose, wrap } from '../../src/index'
 import type { ComposeMeta, ComposeResult, Figure, Layout } from '../../src/types'
+import { withDataCache } from '../../src/data'
 import { textWidth } from '../../src/text'
 import { p1, p5l, p6, size } from './fixtures'
 
@@ -104,6 +105,13 @@ it('the y estimate says whether it measured text or guessed a number', () => {
   const est = (figure: Figure, context?: RoomContext) => yLabelEstimate(figure, 'y', 12, context)
   // Automatic type: Plotly converts numeric text, so the labels are numbers it formats; the spelling is not measured.
   expect(est(textY(['1', '2']))).toEqual({ width: GUESS, kind: 'guess' })
+  for (const labels of [['$1,200', '$2,400'], ['10%', '20%'], ['#1', '#2']]) {
+    expect(est(textY(labels))).toEqual({ width: GUESS, kind: 'guess' })
+    expect(est(textY(labels, { autotypenumbers: 'strict' }, { autotypenumbers: 'invalid' }))).toEqual({
+      width: Math.max(...labels.map(label => textWidth(label, 12))), kind: 'measured',
+    })
+  }
+  expect(est(textY(['1', '2'], { autotypenumbers: 'strict' }, { autotypenumbers: 'invalid' }))).toEqual({ width: narrow, kind: 'measured' })
   // Strict typing keeps them category text, set on the axis, on the source figure or for the whole composition.
   expect(est(textY(['1', '2'], {}, { autotypenumbers: 'strict' }))).toEqual({ width: narrow, kind: 'measured' })
   expect(est(textY(['1', '2'], { autotypenumbers: 'strict' }))).toEqual({ width: narrow, kind: 'measured' })
@@ -127,6 +135,24 @@ it('the y estimate says whether it measured text or guessed a number', () => {
   expect(est({ data: [], layout: { yaxis: { tickvals: [0], ticktext: ['one'] } } })).toEqual({ width: textWidth('one', 12), kind: 'measured' })
 })
 
+it('reads shared category data once per composition and refreshes it on the next compose', () => {
+  let reads = 0
+  const y = new Proxy(['a', 'b'], { get(target, key, receiver) {
+    if (key === '0' || key === '1') reads++
+    return Reflect.get(target, key, receiver)
+  } })
+  const panels = [0, 1].map(() => ({ data: [{ x: [1, 2], y }] }))
+  withDataCache(() => {
+    const first = yLabelEstimate(panels[0]!, 'y')
+    expect(reads).toBeGreaterThan(0)
+    reads = 0
+    expect(yLabelEstimate(panels[1]!, 'y')).toEqual(first)
+    expect(reads).toBe(0)
+  })
+  y[1] = 'a much longer label'
+  expect(withDataCache(() => yLabelEstimate(panels[0]!, 'y'))?.width).toBe(textWidth(y[1], 12))
+})
+
 it('the y estimate reads only the traces drawn on that axis, at their final visibility', () => {
   const long = 'a long category label'
   const figure: Figure = {
@@ -135,6 +161,7 @@ it('the y estimate reads only the traces drawn on that axis, at their final visi
   }
   const widest = (labels: string[]) => Math.max(...labels.map(s => textWidth(s, 12)))
   expect(yLabelEstimate(figure, 'y')).toEqual({ width: widest(['a', 'b', long, 'c']), kind: 'measured' })
+  expect(yLabelEstimate({ data: [figure.data[0]!, { ...figure.data[1]!, visible: false }, { type: 'pie', labels: ['a'], values: [3] }] }, 'y')).toEqual({ width: widest(['a', 'b']), kind: 'measured' })
   // Hidden by the recipe: its labels are not drawn. A legend-only trace still counts, as a click can show it.
   expect(yLabelEstimate(figure, 'y', 12, { visible: i => (i === 1 ? false : true) })).toEqual({ width: widest(['a', 'b']), kind: 'measured' })
   expect(yLabelEstimate(figure, 'y', 12, { visible: i => (i === 1 ? 'legendonly' : true) })).toEqual({ width: widest(['a', 'b', long, 'c']), kind: 'measured' })
@@ -146,6 +173,11 @@ it('categoryarray entries missing from the data are measured where the array set
   expect(leftRoom(textY(['a', 'b'], {}, { type: 'category', categoryarray: ['a', long, 'b'] }))).toBe(inData)
   expect(leftRoom(textY(['a', 'b'], {}, { type: 'category', categoryorder: 'array', categoryarray: ['a', long, 'b'] }))).toBe(inData)
   expect(leftRoom(textY(['a', 'b'], {}, { categoryarray: ['a', long, 'b'] }))).toBe(inData) // string data infer a category axis
+  expect(yLabelEstimate(textY(['800', 'a', 'b', 'c', 'd'], {}, { categoryarray: ['a', long, long, 'b'] }), 'y')).toEqual({
+    width: textWidth(long, 12), kind: 'guess',
+  })
+  // Non-strings may appear as category labels. Their clearance is unknown on this ambiguous axis.
+  expect(yLabelEstimate(textY(['800', 'a'], {}, { categoryarray: [10000, 'b'] }), 'y')).toBeUndefined()
   // Another order ignores the array.
   expect(leftRoom(textY(['a', 'b'], {}, { type: 'category', categoryorder: 'category ascending', categoryarray: ['a', long, 'b'] })))
     .toBe(leftRoom(textY(['a', 'b'], {}, { type: 'category' })))
@@ -184,6 +216,14 @@ it('edgeNeed: no axis, unknown, measured and guessed edges', () => {
   expect(edgeNeed(one({ ticks: 'outside', title: { text: 'disp' } }), 'left', none)).toMatchObject({ kind: 'guess' })
   expect(edgeNeed(one({ ...long, showticklabels: false }), 'left', none)).toMatchObject({ kind: 'guess' }) // a title alone is no measured text
   expect(edgeNeed(one(long), 'right', none)).toEqual({ kind: 'none' })
+  const mixed = (extra: Figure['data'][number]): Figure => ({
+    data: [{ xaxis: 'x2', x: [1, 2], y: ['a', 'b'] }, extra],
+    layout: { yaxis: { ...long, anchor: 'x' } },
+  })
+  expect(edgeNeed(mixed({ type: 'pie', values: [1, 2] }), 'left', none)).toEqual({ kind: 'unknown' })
+  // Even a hidden cartesian trace registers its subplot and lets this axis anchor on x.
+  expect(edgeNeed(mixed({ x: [1], y: [1], visible: false }), 'left', none)).toMatchObject({ anchor: 'x' })
+  expect(edgeNeed(mixed({ xaxis: 'bad ref', x: [1], y: [1] }), 'left', none)).toMatchObject({ anchor: 'x' })
   expect(edgeNeed(one({ ...long, visible: false }), 'left', none)).toEqual({ kind: 'none' })
   expect(edgeNeed({ data: [{ type: 'pie', labels: ['a'], values: [1] }] }, 'left', none)).toEqual({ kind: 'none' })
   for (const odd of [{ ticklabelposition: 'inside' }, { anchor: 'free' }, { position: 0.1 }, { anchor: 'x3' }])
@@ -211,7 +251,7 @@ it('edgeNeed counts the room a title with a standoff needs, as the shared title 
   const figure: Figure = { data: [{ x: [1], y: [1] }], layout: { yaxis: far } }
   const labels = edgeRoom(figure, 'left', { labels: false, title: true })!
   const need = edgeNeed(figure, 'left', { labels: false, title: false })
-  expect(need).toMatchObject({ kind: 'measured', room: titleClearance(labels, far.title, 12)!.need })
+  expect(need).toMatchObject({ kind: 'measured', room: labels - 6 + 40 + 1.3 * 14 + 2 })
   expect(need.kind === 'measured' && need.room).toBeGreaterThan(edgeRoom(figure, 'left', { labels: false, title: false })!)
   // A hidden title takes no room.
   expect(edgeNeed(figure, 'left', { labels: false, title: true })).toMatchObject({ room: labels })

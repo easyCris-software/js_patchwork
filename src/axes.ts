@@ -3,8 +3,8 @@ const normalize = (letter: string, digits: string) => (digits === '' || digits =
 
 /** `'xaxis2'` → `'x2'`, `'xaxis1'` → `'x'`; null for anything that is not an axis layout key. */
 export function axisIdFromKey(key: string): string | null {
-  const match = /^([xy])axis(\d*)$/.exec(key)
-  return match ? normalize(match[1] as string, match[2] as string) : null
+  const match = /^([xy])axis([1-9]\d*)?$/.exec(key)
+  return match ? normalize(match[1] as string, match[2] ?? '') : null
 }
 
 /** `'y2'` → `'yaxis2'`, `'x1'` → `'xaxis'`. */
@@ -25,12 +25,28 @@ export function layoutKeyFor(layout: Record<string, unknown> | undefined, id: st
   return found ?? keyFromAxisId(id)
 }
 
-/** An axis reference such as `'x2'` or `'y domain'`; null for paper, container, free, pixel and non-strings. */
+/**
+ * An axis reference such as `'x2'` or `'y domain'` in a field Plotly cleans before use: a trace's `xaxis` and `yaxis`,
+ * an axis's `anchor` and `overlaying`, a decoration's `xref` and `yref`. Plotly's cleanId drops leading zeros there, so
+ * `'y02'` is `y2` and `'y01'` is `y`. Null for paper, container, free, pixel and non-strings.
+ */
 export function parseAxisRef(ref: unknown): { axis: string; domain: boolean } | null {
   if (typeof ref !== 'string') return null
   const match = /^([xy])(\d*)( domain)?$/.exec(ref)
   if (!match) return null
-  return { axis: normalize(match[1] as string, match[2] as string), domain: match[3] !== undefined }
+  const digits = (match[2] as string).replace(/^0+/, '')
+  return { axis: normalize(match[1] as string, digits), domain: match[3] !== undefined }
+}
+
+/**
+ * An axis reference in a field Plotly checks strictly instead: `matches`, `scaleanchor`, an annotation's `axref` and
+ * `ayref`. It takes `x`, `x1`, `x2`, … with an optional `' domain'`, never a zero-padded number (measured on 2.35.2
+ * and 4.3.0: `matches: 'y01'` links nothing, and `axref: 'x01'` falls back to `'pixel'`). Null otherwise.
+ */
+export function parseAxisLink(ref: unknown): { axis: string; domain: boolean } | null {
+  if (typeof ref !== 'string') return null
+  const match = /^([xy])(|[1-9]\d*)( domain)?$/.exec(ref)
+  return match ? { axis: normalize(match[1] as string, match[2] as string), domain: match[3] !== undefined } : null
 }
 
 /** Hands out fresh axis ids per letter: x, x2, x3, … */
