@@ -1,7 +1,124 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender } from '../serve'
-import { command } from './helpers'
+import { applyOp, command, dragZoom, recipeJson, saveAndReopen } from './helpers'
+
+/** Each panel's saved x and y ranges. */
+type Saved = Record<'p2' | 'p3' | 'p4' | 'p5', { x?: unknown[]; y?: unknown[] }>
+const savedRanges = async (page: Page): Promise<Saved> => (await page.evaluate(() => Object.fromEntries(['p2', 'p3', 'p4', 'p5'].map(p => {
+  const axes = __api.findPanel(__editor.recipe, p).axes ?? {}
+  return [p, { x: axes.x?.range, y: axes.y?.range }]
+})))) as Saved
+/** How many collected axis runs hold `panel`. */
+const runsWith = (page: Page, panel: string) => page.evaluate(p =>
+  __editor.figure.layout.meta.compose.collectedAxes.filter((r: any) => r.kind === 'axes' && r.members.some((m: any) => m.panel === p)).length, panel)
+const collectAll = (page: Page) => afterRender(page, () => page.evaluate(() => __editor.collectAxes('collect')))
+
+/**
+ * In explore mode a zoom on the kept member, or on a hidden one, moves its whole run and saves the range on every
+ * member as one undo step; redo and reopen reproduce it; the run stays collected; a hidden member still hovers
+ * (axis-collection plan, Task 11). The 2 × 2 is p2 p3 / p4 p5: x runs down columns, y runs along rows.
+ */
+export async function editorCollectZoom(page: Page) {
+  await collectAll(page)
+  await dragZoom(page, 'p4', [0.25, 0.35], [0.75, 0.8]) // p4 keeps column 1's x and row 2's y
+  let r = await savedRanges(page)
+  expect(r.p2.x).toEqual(r.p4.x); expect(r.p5.y).toEqual(r.p4.y)
+  expect(r.p4.x).toBeDefined(); expect(r.p3.x).toBeUndefined()
+  expect(await runsWith(page, 'p4')).toBe(2) // still collected after the zoom
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  r = await savedRanges(page)
+  expect([r.p2.x, r.p4.x, r.p4.y, r.p5.y]).toEqual([undefined, undefined, undefined, undefined]) // one step
+  await afterRender(page, () => page.evaluate(() => __editor.redo()))
+  r = await savedRanges(page)
+  expect(r.p2.x).toEqual(r.p4.x); expect(r.p2.x).toBeDefined()
+  await dragZoom(page, 'p3', [0.25, 0.35], [0.75, 0.8]) // p3's x labels are hidden; its column keeps p5's
+  r = await savedRanges(page)
+  expect(r.p3.x).toEqual(r.p5.x); expect(r.p3.y).toEqual(r.p2.y); expect(r.p3.x).toBeDefined()
+  const saved = await saveAndReopen(page)
+  expect(await recipeJson(page)).toBe(saved)
+  const drawn = await page.evaluate(() => {
+    const gd = document.querySelector('.jsp-plot') as any, meta = __editor.figure.layout.meta.compose
+    const out = meta.panels.find((p: any) => p.id === 'p3').axisMap.x
+    return gd._fullLayout[out === 'x' ? 'xaxis' : `xaxis${out.slice(1)}`].range
+  })
+  expect(drawn[0]).toBeCloseTo(r.p3.x![0] as number, 6)
+  const hovered = await page.evaluate(() => {
+    const gd = document.querySelector('.jsp-plot') as any, panel = __editor.figure.layout.meta.compose.panels.find((p: any) => p.id === 'p3')
+    const curve = gd._fullData.findIndex((t: any) => t.xaxis === panel.axes.x[0] && t.yaxis === panel.axes.y[0])
+    ;(window as any).Plotly.Fx.hover(gd, [{ curveNumber: curve, pointNumber: 0 }], `${panel.axes.x[0]}${panel.axes.y[0]}`)
+    return document.querySelectorAll('.jsp-plot .hoverlayer .hovertext').length
+  })
+  expect(hovered, 'a hidden member still shows hover').toBeGreaterThan(0)
+}
+
+/**
+ * A run re-decides on every render (axis-collection plan, Task 11): a recipe visibility edit or a source refresh
+ * dissolves it, undo collects it again; copying from a fixed reference collects, from an automatic one does not;
+ * turning collection off keeps explicit links and saved ranges and writes no derived link; a stale event is ignored;
+ * Arrange stays locked.
+ */
+export async function editorCollectLifecycle(page: Page) {
+  await collectAll(page)
+  expect(await runsWith(page, 'p2')).toBe(2)
+  expect(await page.evaluate(() => __editor.recipe.links)).toBeUndefined() // collection writes no recipe link
+  // p2's trace has no legend entry of its own, so only the recipe edit can change it (spec §6.2)
+  await applyOp(page, 'setTraceVisibility', 'p2', 'index:["f",0]', 'legendonly')
+  expect(await runsWith(page, 'p2')).toBe(0)
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  expect(await runsWith(page, 'p2')).toBe(2)
+  // a refresh that changes g alone dissolves p5's runs, and restoring it collects them again
+  await afterRender(page, () => page.evaluate(() => {
+    const s = (window as any).__sources
+    __editor.setSources({ ...s, g: { ...s.g, data: [{ ...s.g.data[0], x: [1, 2, 3, 4, 5] }] } })
+  }))
+  expect(await runsWith(page, 'p5')).toBe(0)
+  await afterRender(page, () => page.evaluate(() => __editor.setSources((window as any).__sources)))
+  expect(await runsWith(page, 'p5')).toBe(2)
+  // copy from a fixed reference collects the pair; from an automatic one the reference stays automatic and apart
+  await applyOp(page, 'setAxisRange', 'p2', 'x', [10, 30])
+  expect(await runsWith(page, 'p4')).toBe(1) // only its row's y run: column 1's x run is apart now
+  await command(page, ['p2', 'p4'], 'Copy x range')
+  expect(await runsWith(page, 'p4')).toBe(2)
+  await command(page, ['p3', 'p5'], 'Copy x range')
+  const auto = await page.evaluate(() => ({
+    reference: __api.findPanel(__editor.recipe, 'p3').axes?.x?.range,
+    apart: !__editor.figure.layout.meta.compose.collectedAxes.some((r: any) => r.kind === 'axes' && r.letter === 'x' && r.members.some((m: any) => m.panel === 'p5')),
+    warning: __editor.figure.warnings.find((w: any) => w.code === 'axes-kept')?.message ?? '',
+  }))
+  expect(auto.reference).toBeUndefined()
+  expect(auto.apart).toBe(true)
+  expect(auto.warning).toContain('copy a range from a fixed one')
+  // turning collection off keeps an explicit link and every saved range
+  await command(page, ['p2', 'p4'], 'Link x')
+  const kept = await page.evaluate(() => JSON.stringify([__editor.recipe.links, ['p2', 'p3', 'p4', 'p5'].map(p => __api.findPanel(__editor.recipe, p).axes)]))
+  await afterRender(page, () => page.evaluate(() => __editor.collectAxes(undefined)))
+  expect(await page.evaluate(() => JSON.stringify([__editor.recipe.links, ['p2', 'p3', 'p4', 'p5'].map(p => __api.findPanel(__editor.recipe, p).axes)]))).toBe(kept)
+  expect(await page.evaluate(() => 'collectedAxes' in __editor.figure.layout.meta.compose)).toBe(false)
+  // an event from the render before a swap changes nothing
+  await collectAll(page)
+  const before = await recipeJson(page)
+  const stale = await page.evaluate(async () => {
+    const { started, release, oldRelayout } = __armNextRender()
+    __editor.apply((r: any) => __api.swapNodes(r, 'p2', 'p3'), 'swap')
+    await started
+    release()
+    await new Promise(done => { const off = __editor.on('render', () => { off(); done(undefined) }) })
+    const after = JSON.stringify(__editor.recipe)
+    oldRelayout({ 'xaxis.range': [0, 1] })
+    return { changed: JSON.stringify(__editor.recipe) !== after }
+  })
+  expect(stale.changed).toBe(false)
+  expect(await recipeJson(page)).not.toBe(before) // the swap itself went through
+  // Arrange (the editor's default here) keeps the run locked: a drag across a plot saves no range
+  expect(await page.evaluate(() => __editor.mode)).toBe('arrange')
+  const ranges = await savedRanges(page)
+  const c = (await page.locator('.jsp-card[data-slot-id="p5"]').boundingBox())!
+  await page.mouse.move(c.x + c.width * 0.3, c.y + c.height * 0.4); await page.mouse.down()
+  await page.mouse.move(c.x + c.width * 0.7, c.y + c.height * 0.7, { steps: 8 }); await page.mouse.up()
+  await page.waitForTimeout(300)
+  expect(await savedRanges(page)).toEqual(ranges)
+}
 
 /**
  * Collect axes acts on the lowest group holding the selection (the root with none), is one undo step, skips a no-op,

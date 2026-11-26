@@ -13,7 +13,12 @@ it('fixed ranges prove a scale only when equal, finite, of a known type and not 
   expect(sameScale(fixed([0, 10]), fixed([10, 0]))).toBe(false)
   expect(fixed([null, 10]).kind).toBe('none')
   expect(rangeProof(panel({ xaxis: { type: 'linear', range: [0, 10], autorange: 'min' } }), safe).kind).toBe('none')
-  expect(rangeProof(panel({ xaxis: { range: [0, 10] } }), safe).kind).toBe('none') // unknown type
+  // unknown type: no proof, unless identical traces prove both axes autotype alike (a zoom saved on a collected run)
+  expect(rangeProof(panel({ xaxis: { range: [0, 10] } }, { type: 'histogram', x: [1, 2] }), safe).kind).toBe('none')
+  const zoomed = (x: number[]) => rangeProof(panel({ xaxis: { range: [0, 10] } }, { type: 'scatter', mode: 'markers', x, y: [3, 4] }), safe)
+  expect(sameScale(zoomed([1, 2]), zoomed([1, 2]))).toBe(true)
+  expect(sameScale(zoomed([1, 2]), zoomed(['a', 'b'] as never))).toBe(false)
+  expect(sameScale(zoomed([1, 2]), fixed([0, 10]))).toBe(false)
   expect(drawingKey(panel({ xaxis: { mirror: 'ticks' } }))).toBeNull()
   const log = () => rangeProof(panel({ xaxis: { type: 'log', range: [0, 2] } }), safe)
   expect(sameScale(log(), log())).toBe(true)
@@ -78,7 +83,16 @@ it('a decoration with no ref, or an invalid one, sits on the first axis and bloc
 })
 
 it('only a real axis type is a known type (M1 gate)', () => {
-  for (const type of ['-', '', 'Linear', 'lin']) expect(rangeProof(panel({ xaxis: { type, range: [0, 10] } }), safe).kind).toBe('none')
+  const histogram = { type: 'histogram', x: [1, 2] }
+  const linear = rangeProof(panel({ xaxis: { type: 'linear', range: [0, 10] } }), safe)
+  for (const type of ['-', '', 'Linear', 'lin']) {
+    // never read as a known type: no proof from the range alone, and never the same scale as a linear axis
+    expect(rangeProof(panel({ xaxis: { type, range: [0, 10] } }, histogram), safe).kind).toBe('none')
+    expect(sameScale(rangeProof(panel({ xaxis: { type, range: [0, 10] } }), safe), linear)).toBe(false)
+    // two autotyped axes with other data (one may be category) never share a scale
+    expect(sameScale(rangeProof(panel({ xaxis: { type, range: [0, 10] } }), safe),
+      rangeProof(panel({ xaxis: { type, range: [0, 10] } }, { type: 'scatter', mode: 'markers', x: ['a', 'b'], y: [3, 4] }), safe))).toBe(false)
+  }
   expect(rangeProof({ ...panel({ xaxis: { type: '-', range: [0, 10] } }), facts: { type: 'linear' } }, safe).kind).toBe('fixed')
   expect(drawingKey(panel({ xaxis: { type: '-' } }))).toBe(drawingKey(panel())) // Plotly's autotype draws like an unset type
   expect(drawingKey(panel({ xaxis: { type: 'log' } }))).not.toBe(drawingKey(panel()))

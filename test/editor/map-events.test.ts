@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { keyFromAxisId } from '../../src/axes'
 import { mapEvent, type MapContext, type PlotlyEvent } from '../../src/editor/map-events'
 import {
-  addNote, allPanels, composeRecipe, createRecipe, findPanel, linkAxes, parseRecipe, setAxisRange, type Recipe, type SourceMap,
+  addNote, allPanels, composeRecipe, createRecipe, findPanel, linkAxes, parseRecipe, setAxisCollection, setAxisRange, type Recipe, type SourceMap,
 } from '../../src/index'
 import type { AnnotationOwner, ComposeMeta } from '../../src/types'
 import { fig } from '../helpers'
@@ -13,6 +13,36 @@ const meta = (ctx: MapContext) => (ctx.figure.layout.meta as { compose: ComposeM
 const ownerIndex = (ctx: MapContext, owner: AnnotationOwner) => meta(ctx).annotations.findIndex(o => JSON.stringify(o) === JSON.stringify(owner))
 const panelRect = (ctx: MapContext, id: string) => meta(ctx).panels.find(p => p.id === id)!.rect
 const relayout = (data: Record<string, unknown>): PlotlyEvent => ({ type: 'relayout', data })
+
+const rangesOf = (r: Recipe, panels: string[]) => Object.fromEntries(panels.map(id => [`${id}|x`, findPanel(r, id).axes?.x?.range]))
+const facts = { type: 'linear' as const }
+
+it('a zoom on a hidden member reaches its whole collected run (axis collection, Task 11)', () => {
+  const r = setAxisCollection(createRecipe(['a', 'a'], { ncol: 1 }), 'g1', 'collect')
+  const ctx = context(r, { a: fig() })
+  const hidden = meta(ctx).collectedAxes!.find(run => run.kind === 'axes' && run.letter === 'x')!.members.find(m => m.panel === 'p2')!
+  const edit = mapEvent(relayout({ [`${keyFromAxisId(hidden.output)}.range`]: [1, 2] }), ctx)
+  expect(rangesOf(edit.apply!(r), ['p2', 'p3'])).toEqual({ 'p2|x': [1, 2], 'p3|x': [1, 2] })
+  expect(edit.coalesceKey).toBe('range:p2|x,p3|x')
+})
+
+it('a zoom reaches the links beyond a collected run, once per member', () => {
+  const base = setAxisCollection(createRecipe(['a', 'a', 'a'], { ncol: 1 }), 'g1', 'collect')
+  const r = linkAxes(base, [{ panel: 'p2', axis: 'x', revision: 'a', facts }, { panel: 'p3', axis: 'x', revision: 'a', facts }, { panel: 'p4', axis: 'x', revision: 'a', facts }]).recipe
+  const ctx = context(r, { a: fig() })
+  const edit = mapEvent(relayout({ 'xaxis.range': [1, 2] }), ctx)
+  expect(rangesOf(edit.apply!(r), ['p2', 'p3', 'p4'])).toEqual({ 'p2|x': [1, 2], 'p3|x': [1, 2], 'p4|x': [1, 2] })
+})
+
+it('autoscale decides per member: a fixed source gets auto, an automatic one is cleared', () => {
+  const base = setAxisCollection(createRecipe(['a', 'b'], { ncol: 1 }), 'g1', 'collect')
+  const r = linkAxes(base, [{ panel: 'p2', axis: 'x', revision: 'a', facts }, { panel: 'p3', axis: 'x', revision: 'b', facts }]).recipe
+  const s = { a: fig(), b: fig({}, { xaxis: { range: [0, 10] } }) }
+  const zoomed = setAxisRange(setAxisRange(r, 'p2', 'x', [1, 2]), 'p3', 'x', [1, 2])
+  const ctx = context(zoomed, s)
+  const edit = mapEvent(relayout({ 'xaxis.autorange': true }), ctx)
+  expect(rangesOf(edit.apply!(zoomed), ['p2', 'p3'])).toEqual({ 'p2|x': undefined, 'p3|x': 'auto' })
+})
 
 it('maps note text, note drags in panel-local coordinates, and an emptied note to a removal', () => {
   const { recipe } = addNote(createRecipe(['a', 'b']), 'p3', { text: 'Text', x: 0.5, y: 0.5 }), ctx = context(recipe)

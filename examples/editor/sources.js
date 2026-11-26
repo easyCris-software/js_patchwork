@@ -23,15 +23,17 @@ export function sources() {
   }
 }
 
-/** One framed scatter with titled axes, shown four times for axis collection (axis-collection plan, Task 10). */
+/**
+ * One framed scatter with titled axes, for axis collection (axis-collection plan, Tasks 10-11): `f` three times and
+ * `g`, an identical copy under its own key, so a source refresh can change one panel alone.
+ */
 export function collectSources() {
   const axis = title => ({ title: { text: title }, showgrid: false, zeroline: false, showline: true, mirror: true, linecolor: '#333333', ticks: 'outside' })
-  return {
-    f: {
-      data: [{ type: 'scatter', mode: 'markers', showlegend: false, x: [21, 22.8, 18.7, 30.4, 15.2], y: [160, 108, 360, 75.7, 304], marker: { color: 'black', size: 6 } }],
-      layout: { title: { text: 'Plot 1' }, xaxis: axis('mpg'), yaxis: axis('disp') },
-    },
-  }
+  const framed = () => ({
+    data: [{ type: 'scatter', mode: 'markers', showlegend: false, x: [21, 22.8, 18.7, 30.4, 15.2], y: [160, 108, 360, 75.7, 304], marker: { color: 'black', size: 6 } }],
+    layout: { title: { text: 'Plot 1' }, xaxis: axis('mpg'), yaxis: axis('disp') },
+  })
+  return { f: framed(), g: framed() }
 }
 
 /** One scatter whose x axis has a fixed range, for the range-ownership test. */

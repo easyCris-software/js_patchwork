@@ -24,7 +24,7 @@ export interface AxisInput {
 
 /** How a scale is proven: fixed endpoints, an active link, identical autorange inputs, or not at all. */
 export type RangeProof =
-  | { kind: 'fixed'; range: readonly [number | string, number | string] }
+  | { kind: 'fixed'; range: readonly [number | string, number | string]; basis?: string }
   | { kind: 'link'; component: string }
   | { kind: 'auto'; key: string }
   | { kind: 'none' }
@@ -156,31 +156,46 @@ export function rangeProof(input: AxisInput, options: { toggleSafe: boolean; poo
   const auto = a.autorange
   const range = a.range
   if (Array.isArray(range) && (auto === undefined || auto === false)) {
-    if (type === undefined || range.length !== 2) return { kind: 'none' }
+    if (range.length !== 2) return { kind: 'none' }
+    // An axis of unknown type is proven only by identical traces, which Plotly autotypes alike (Task 11): a zoom the
+    // editor saves on every member of a collected run of bare figures keeps the run collected.
+    const basis = type === undefined ? tracesKey(input, options, auto) : undefined
+    if (type === undefined && basis === undefined) return { kind: 'none' }
     if (categorical(type) && input.facts?.categories === undefined) return { kind: 'none' }
     const date = a.type === 'date'
     if (!endpoint(range[0], date) || !endpoint(range[1], date)) return { kind: 'none' }
-    return { kind: 'fixed', range: [range[0] as number | string, range[1] as number | string] }
+    return { kind: 'fixed', range: [range[0] as number | string, range[1] as number | string], ...(basis !== undefined && { basis }) }
   }
   if (auto !== undefined && auto !== true && auto !== 'reversed') return { kind: 'none' }
-  if (Array.isArray(a.rangebreaks) && a.rangebreaks.length > 0) return { kind: 'none' }
   if (categorical(type)) return { kind: 'none' }
+  const key = tracesKey(input, options, auto)
+  return key === undefined ? { kind: 'none' } : { kind: 'auto', key }
+}
+
+/**
+ * The traces on an axis with their final visibility, as one key, when two equal keys must draw alike (spec §6.2):
+ * every trace is a simple `scatter` or `scattergl`, no data-referenced decoration sits on the axis, it has no range
+ * breaks, and a bare figure (`toggleSafe: false`) has no trace a legend click could toggle. Undefined otherwise.
+ */
+function tracesKey(input: AxisInput, options: { toggleSafe: boolean; pooled?: boolean }, auto: unknown): string | undefined {
+  const { figure, axis } = input
+  const a = axisOf(figure, axis)
+  if (Array.isArray(a.rangebreaks) && a.rangebreaks.length > 0) return undefined
   const indices = tracesOn(figure, axis)
-  if (indices.length === 0) return { kind: 'none' }
-  if (indices.some(i => !['scatter', 'scattergl'].includes(traceType(figure.data[i]!)))) return { kind: 'none' }
-  if (decorated(figure, axis)) return { kind: 'none' }
-  if (!options.toggleSafe && toggleable(input, indices, options.pooled === true)) return { kind: 'none' }
+  if (indices.length === 0) return undefined
+  if (indices.some(i => !['scatter', 'scattergl'].includes(traceType(figure.data[i]!)))) return undefined
+  if (decorated(figure, axis)) return undefined
+  if (!options.toggleSafe && toggleable(input, indices, options.pooled === true)) return undefined
   const traces = indices.map(i => {
     const { uid: _u, xaxis: _x, yaxis: _y, ...rest } = figure.data[i]!
     return [rest, input.visible(i)]
   })
-  const key = stableJson([reversed(auto), traces])
-  return key === undefined ? { kind: 'none' } : { kind: 'auto', key }
+  return stableJson([reversed(auto), traces])
 }
 
 /** Whether two proofs show the same scale. */
 export function sameScale(a: RangeProof, b: RangeProof): boolean {
-  if (a.kind === 'fixed' && b.kind === 'fixed') return a.range[0] === b.range[0] && a.range[1] === b.range[1]
+  if (a.kind === 'fixed' && b.kind === 'fixed') return a.range[0] === b.range[0] && a.range[1] === b.range[1] && a.basis === b.basis
   if (a.kind === 'link' && b.kind === 'link') return a.component === b.component
   if (a.kind === 'auto' && b.kind === 'auto') return a.key === b.key
   return false

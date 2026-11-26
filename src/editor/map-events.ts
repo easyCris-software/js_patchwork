@@ -50,6 +50,32 @@ const LEGEND = /^(legend\d*)\.(x|y)$/
 const BAR = /^(?:(marker|line)\.)?colorbar\.(x|y)$/
 const AXIS_BAR = /^(coloraxis\d*)\.colorbar\.(x|y)$/
 const X_ANCHORS = ['left', 'center', 'right'], Y_ANCHORS = ['top', 'middle', 'bottom']
+/** A double-click autoscale, decided per member of the axes that zoom together. */
+const AUTOSCALE = 'autoscale' as const
+
+/**
+ * The source axes that zoom with (panel, axis) in the render the event came from (axis collection, Task 11): the
+ * members of its active recipe links and of its collected axis runs (`meta.compose.collectedAxes`), joined through any
+ * member they share. The axis itself is always first.
+ */
+export function effectiveComponent(ctx: MapContext, panel: string, axis: string): readonly { panel: string; axis: string }[] {
+  const meta = (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
+  const active = new Set(meta.activeLinkIds)
+  const groups: { panel: string; axis: string }[][] = [
+    ...(ctx.recipe.links ?? []).filter(l => active.has(l.id)).map(l => l.members.map(m => ({ panel: m.panel, axis: m.axis }))),
+    ...(meta.collectedAxes ?? []).filter(r => r.kind === 'axes').map(r => r.members.map(m => ({ panel: m.panel, axis: m.axis }))),
+  ]
+  const key = (m: { panel: string; axis: string }) => `${m.panel}|${m.axis}`
+  const seen = new Map([[`${panel}|${axis}`, { panel, axis }]])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const group of groups) {
+      if (!group.some(m => seen.has(key(m)))) continue
+      for (const m of group) if (!seen.has(key(m))) { seen.set(key(m), m); grew = true }
+    }
+  }
+  return [...seen.values()]
+}
 
 /**
  * The anchors Plotly draws a guide with when it names none of its own (T22, measured on both bundles). A legend's
@@ -209,7 +235,7 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
   }
 
   // ---- Axes: titles, then ranges (propagated through the links active in this render).
-  const ranges = new Map<string, [number | string, number | string] | 'auto' | undefined>() // output axis → value
+  const ranges = new Map<string, [number | string, number | string] | typeof AUTOSCALE>() // output axis → value
   for (const [axisKey, edit] of axisEdits) {
     const output = axisIdFromKey(axisKey)
     const owner = output === null ? undefined : ownerOfAxis(output)
@@ -225,27 +251,24 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
       : edit['range[0]'] !== undefined || edit['range[1]'] !== undefined
         ? [edit['range[0]'] ?? previous?.[0], edit['range[1]'] ?? previous?.[1]] : undefined
     if (pair && pair[0] !== undefined && pair[1] !== undefined) ranges.set(owner.output, [pair[0] as number, pair[1] as number])
-    else if (edit.autorange === true) {
-      const source = sourceOf(owner.panel)
-      const definition = source?.figure.layout?.[layoutKeyFor(source.figure.layout, owner.axis)]
-      const fixed = isObj(definition) && Array.isArray(definition.range) && definition.autorange !== true
-      ranges.set(owner.output, fixed ? 'auto' : undefined)
-    }
+    else if (edit.autorange === true) ranges.set(owner.output, AUTOSCALE)
   }
   if (ranges.size > 0) {
     note('zoom')
-    const active = new Set(meta.activeLinkIds)
+    // Every axis that zooms with this one (axis collection, Task 11): its active links and collected runs, joined.
+    // A zoom saves its range on each, as one step; an autoscale lets each member's own source decide (spec §6.3):
+    // a fixed source range gets an automatic override, an automatic one is cleared.
+    const autoscaleOf = (panel: string, axis: string) => {
+      const source = sourceOf(panel)
+      const definition = source?.figure.layout?.[layoutKeyFor(source.figure.layout, axis)]
+      return isObj(definition) && Array.isArray(definition.range) && definition.autorange !== true ? 'auto' as const : undefined
+    }
     const members = new Map<string, { panel: string; axis: string; output: string; value: [number | string, number | string] | 'auto' | undefined }>()
     for (const [output, value] of ranges) {
       const owner = ownerOfAxis(output)!
-      members.set(`${owner.panel}|${owner.axis}`, { ...owner, value })
-      for (const link of ctx.recipe.links ?? []) {
-        if (!active.has(link.id) || !link.members.some(m => m.panel === owner.panel && m.axis === owner.axis)) continue
-        for (const m of link.members) {
-          const out = panelMeta(m.panel)?.axisMap[m.axis]
-          const key = `${m.panel}|${m.axis}`
-          if (out !== undefined && !members.has(key)) members.set(key, { panel: m.panel, axis: m.axis, output: out, value })
-        }
+      for (const m of effectiveComponent(ctx, owner.panel, owner.axis)) {
+        const key = `${m.panel}|${m.axis}`, out = panelMeta(m.panel)?.axisMap[m.axis]
+        if (out !== undefined && !members.has(key)) members.set(key, { ...m, output: out, value: value === AUTOSCALE ? autoscaleOf(m.panel, m.axis) : value })
       }
     }
     for (const m of members.values()) {

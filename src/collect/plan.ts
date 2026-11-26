@@ -26,7 +26,7 @@ export const sideOf = (input: AxisInput): Side => {
   return input.axis[0] === 'x' ? (side === 'top' ? 'top' : 'bottom') : (side === 'right' ? 'right' : 'left')
 }
 const proofKey = (p: RangeProof) =>
-  p.kind === 'fixed' ? `f${JSON.stringify(p.range)}` : p.kind === 'link' ? `l${p.component}` : p.kind === 'auto' ? `a${p.key}` : null
+  p.kind === 'fixed' ? `f${JSON.stringify([p.range, p.basis ?? null])}` : p.kind === 'link' ? `l${p.component}` : p.kind === 'auto' ? `a${p.key}` : null
 
 /**
  * One group's collection plan. `inputs` holds each panel cell's primary axes: one per letter, only when the panel

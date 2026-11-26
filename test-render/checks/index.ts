@@ -54,4 +54,6 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-view-state': { run: checks.editorViewState },
   'editor-selection-isolation': { run: checks.editorSelectionIsolation, opts: { delay: true } },
   'editor-collect-command': { run: checks.editorCollectCommand, opts: { recipe: 'collect', delay: true } },
+  'editor-collect-zoom': { run: checks.editorCollectZoom, opts: { recipe: 'collect' } },
+  'editor-collect-lifecycle': { run: checks.editorCollectLifecycle, opts: { recipe: 'collect', delay: true } },
 }
