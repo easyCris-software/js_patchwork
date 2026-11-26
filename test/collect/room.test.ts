@@ -1,6 +1,6 @@
 // Giving freed room back (axis-collection plan, Task 8; spec §6.5).
 import { expect, it } from 'vitest'
-import { edgeRoom, headingRoom, shrunkGap, yLabelEstimate, type RoomContext } from '../../src/collect/room'
+import { edgeNeed, edgeRoom, headingRoom, shrunkGap, titleClearance, yLabelEstimate, type RoomContext } from '../../src/collect/room'
 import { compose, wrap } from '../../src/index'
 import type { ComposeMeta, ComposeResult, Figure, Layout } from '../../src/types'
 import { textWidth } from '../../src/text'
@@ -154,6 +154,73 @@ it('ticktext is measured only for active array ticks with a non-empty string at 
   expect(room({ tickvals: [0, 1], ticktext: ['one', ''] })).toBeUndefined() // an empty label
   expect(room({ tickvals: [0, 1], ticktext: ['one', 2] })).toBeUndefined() // not a string
   expect(room({ tickvals: [0], ticktext: ['one', 'past the last tick'] })).toBeCloseTo(textWidth('one', 12) + 6, 9)
+})
+
+// ---- Auto-margins plan, Task 2: an edge's need and the shared title's clearance.
+it('titleClearance: the offset past the tick labels and the room a one-line title needs', () => {
+  // Independent oracle: 30 px of ticks and labels, standoff 40, a 20 px font: offset 30 - 6 + 40, need 64 + 1.3 × 20 + 2.
+  expect(titleClearance(30, { text: 'disp', standoff: 40, font: { size: 20 } }, 12)).toEqual({ offset: 64, need: 92, font: { size: 20 } })
+  // No standoff: 3 px past the labels, at the figure's title size (round(1.2 × 12) = 14).
+  expect(titleClearance(30, { text: 'disp' }, 12)).toEqual({ offset: 27, need: 27 + 1.3 * 14 + 2, font: { size: 14 } })
+  expect(titleClearance(2, { text: 'disp' }, 12)!.offset).toBe(0) // the offset never goes negative
+  const need = (standoff: number) => titleClearance(30, { text: 'disp', standoff }, 12)!.need
+  expect(need(40) - need(10)).toBe(30) // the standoff moves the need one for one
+  expect(titleClearance(30, { text: 'disp', font: { size: '20' } }, 12)!.need).toBe(27 + 1.3 * 20 + 2) // numeric text is a size
+  expect(titleClearance(30, { text: 'disp', font: { size: 'big' } }, 12)).toBeUndefined()
+})
+
+it('edgeNeed: no axis, unknown, measured and guessed edges', () => {
+  const none = { labels: false, title: false }
+  const long = { tickvals: [1], ticktext: ['a long axis label signifying 100'], title: { text: 'disp' } }
+  const one = (yaxis: Layout, extra: Partial<Figure> = {}): Figure => ({ data: [{ x: [1], y: [1] }], layout: { yaxis }, ...extra })
+  expect(edgeNeed(one(long), 'left', none)).toMatchObject({ kind: 'measured', anchor: 'x' })
+  expect(edgeNeed(one({ ticks: 'outside', title: { text: 'disp' } }), 'left', none)).toMatchObject({ kind: 'guess' })
+  expect(edgeNeed(one({ ...long, showticklabels: false }), 'left', none)).toMatchObject({ kind: 'guess' }) // a title alone is no measured text
+  expect(edgeNeed(one(long), 'right', none)).toEqual({ kind: 'none' })
+  expect(edgeNeed(one({ ...long, visible: false }), 'left', none)).toEqual({ kind: 'none' })
+  expect(edgeNeed({ data: [{ type: 'pie', labels: ['a'], values: [1] }] }, 'left', none)).toEqual({ kind: 'none' })
+  for (const odd of [{ ticklabelposition: 'inside' }, { anchor: 'free' }, { position: 0.1 }, { anchor: 'x3' }])
+    expect(edgeNeed(one({ ...long, ...odd }), 'left', none), JSON.stringify(odd)).toEqual({ kind: 'unknown' })
+  // Date labels Plotly formats are unknown; ticktext on a date axis is drawn as written, so it is measured.
+  expect(edgeNeed(one({ type: 'date', title: { text: 'when' } }), 'left', none)).toEqual({ kind: 'unknown' })
+  expect(edgeNeed(one({ ...long, type: 'date' }), 'left', none)).toMatchObject({ kind: 'measured' })
+  // Two visible y axes on one side abstain; a hidden or right-hand secondary does not veto the primary.
+  const two = (yaxis2: Layout): Figure => ({ data: [{ x: [1], y: [1] }, { x: [1], y: [1], yaxis: 'y2' }], layout: { yaxis: long, yaxis2: { overlaying: 'y', ...yaxis2 } } })
+  expect(edgeNeed(two({}), 'left', none)).toEqual({ kind: 'unknown' })
+  expect(edgeNeed(two({ visible: false }), 'left', none)).toMatchObject({ kind: 'measured' })
+  expect(edgeNeed(two({ side: 'right' }), 'left', none)).toMatchObject({ kind: 'measured' })
+  expect(edgeNeed(two({ side: 'right' }), 'right', none)).toEqual({ kind: 'unknown' }) // an overlaying axis is not placed by its own domain
+  // A y axis anchored on another x axis reports it.
+  expect(edgeNeed({ data: [{ x: [1], y: [1], xaxis: 'x2' }], layout: { yaxis: { ...long, anchor: 'x2' } } }, 'left', none)).toMatchObject({ kind: 'measured', anchor: 'x2' })
+})
+
+it('edgeNeed counts the room a title with a standoff needs, as the shared title places it', () => {
+  const far = { tickvals: [1], ticktext: ['a long axis label signifying 100'], title: { text: 'disp', standoff: 40 } }
+  const figure: Figure = { data: [{ x: [1], y: [1] }], layout: { yaxis: far } }
+  const labels = edgeRoom(figure, 'left', { labels: false, title: true })!
+  const need = edgeNeed(figure, 'left', { labels: false, title: false })
+  expect(need).toMatchObject({ kind: 'measured', room: titleClearance(labels, far.title, 12)!.need })
+  expect(need.kind === 'measured' && need.room).toBeGreaterThan(edgeRoom(figure, 'left', { labels: false, title: false })!)
+  // A hidden title takes no room.
+  expect(edgeNeed(figure, 'left', { labels: false, title: true })).toMatchObject({ room: labels })
+})
+
+it('a shared y title clears the widest row, whichever plot owns it (characterization)', () => {
+  const plot = (label: string, standoff?: number): Figure => ({
+    data: [{ x: [1, 2], y: [1, 2] }],
+    layout: { yaxis: { tickvals: [1, 2], ticktext: [label, label], title: { text: 'disp', ...(standoff !== undefined && { standoff }) } } },
+  })
+  const offsetOf = (upper: Figure, lower: Figure) => {
+    const out = compose(wrap([upper, lower], { ncol: 1, axes: 'keep', axisTitles: 'collect_y' }), { ...size, margin: { l: 400 } })
+    return -((out.layout.annotations as Layout[]).find(a => a.text === 'disp')!.xshift as number)
+  }
+  const long = 'a much longer tick label on this row'
+  const wide = plot(long), short = plot('short')
+  const expected = titleClearance(edgeRoom(wide, 'left', { labels: false, title: true })!, { text: 'disp' }, 12)!.offset
+  expect(offsetOf(short, wide)).toBeCloseTo(expected, 9)
+  expect(offsetOf(wide, short)).toBeCloseTo(expected, 9)
+  // An explicit standoff (the same on both rows, or their titles would not collect) moves the title one for one.
+  expect(offsetOf(plot('short', 40), plot(long, 40)) - offsetOf(plot('short', 10), plot(long, 10))).toBeCloseTo(30, 9)
 })
 
 it("compose reads the composition's autotypenumbers, the first defined in panel order", () => {

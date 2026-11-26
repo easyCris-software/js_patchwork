@@ -245,6 +245,66 @@ export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; 
 }
 
 /**
+ * Where a one-line axis title stands past tick labels that take `labelsRoom` px (`edgeRoom` without the title), as a
+ * shared title is placed (axis-collection spec §6.4): 3 px past them (the room's 6 px padding less 3), or an explicit
+ * `standoff` past them as a native title does (review P2). It is one line tall: 1.3 em, Plotly's line height, plus its
+ * 1 px border padding each side. `font` is the title's own over the figure's title size; undefined when Plotly would not
+ * read its size (second review gate). Moved out of compose's `sharedTitle` (auto-margins plan, Task 2).
+ */
+export function titleClearance(labelsRoom: number, title: Obj, base: number): { offset: number; need: number; font: Obj } | undefined {
+  const font = { size: titleSize(base), ...(isObj(title.font) ? title.font : {}) }
+  const size = numberOf(font.size)
+  if (size === undefined) return undefined
+  const standoff = numberOf(title.standoff)
+  const offset = standoff === undefined ? Math.max(0, labelsRoom - 3) : Math.max(0, labelsRoom - 6) + standoff
+  return { offset, need: offset + 1.3 * size + 2, font }
+}
+
+/**
+ * What one plot's axis on a left or right edge needs outside its plotting area (auto-margins plan, Task 2):
+ * - `none`: no visible axis there (hidden, or a plot with no cartesian axis);
+ * - `unknown`: room the estimate cannot know: labels it cannot measure (`edgeRoom`), labels inside the plot, an axis
+ *   placed apart from its plot (free, positioned or overlaying), an anchor that names no x axis of the figure, or two
+ *   visible axes on that side;
+ * - `measured`: the shown labels are text the estimate measured (`yLabelEstimate`);
+ * - `guess`: the room is known but no measured text drives it: plain numbers, or ticks and a title without labels.
+ *
+ * `room` is the larger of `edgeRoom` and, with the title shown, `titleClearance`'s need past the tick-only room, so an
+ * explicit standoff counts as the title's placement counts it. `anchor` is the source x axis the y axis is drawn
+ * against, whose domain places it.
+ */
+export type EdgeNeed = { kind: 'none' } | { kind: 'unknown' } | { kind: 'measured' | 'guess'; room: number; anchor: string; axis: string }
+export function edgeNeed(figure: Figure, side: 'left' | 'right', hidden: { labels: boolean; title: boolean }, base = 12, context: RoomContext = {}): EdgeNeed {
+  const shown = axesOn(figure, side).filter(({ axis }) => axis.visible !== false)
+  if (shown.length === 0) return { kind: 'none' }
+  if (shown.length > 1) return { kind: 'unknown' }
+  const { id, axis } = shown[0]!
+  if (typeof axis.ticklabelposition === 'string' && axis.ticklabelposition.includes('inside')) return { kind: 'unknown' }
+  if (axis.anchor === 'free' || axis.position !== undefined || axis.overlaying !== undefined) return { kind: 'unknown' }
+  // The x axis it is drawn against: one a trace draws on or the layout defines. An axis an anchor alone names is not
+  // drawn, so Plotly would place the y axis elsewhere; the estimate abstains rather than guess where.
+  const layout: Obj = figure.layout ?? {}
+  const drawn = (x: string) => isObj(layout[layoutKeyFor(layout, x)]) || figure.data.some(t => traceAxis(t, 'x') === x)
+  const xs = discoverAxes(figure).x.filter(drawn)
+  const anchor = axis.anchor === undefined ? (xs[0] ?? 'x') : parseAxisRef(axis.anchor)
+  const anchorId = typeof anchor === 'string' ? anchor : anchor !== null && !anchor.domain && anchor.axis[0] === 'x' ? anchor.axis : undefined
+  if (anchorId === undefined || !drawn(anchorId)) return { kind: 'unknown' }
+  const room = edgeRoom(figure, side, hidden, base, context)
+  if (room === undefined) return { kind: 'unknown' }
+  let need = room
+  const title = titleOf(axis.title)
+  if (!hidden.title && hasText(title)) {
+    const labels = edgeRoom(figure, side, { ...hidden, title: true }, base, context)
+    const clear = labels === undefined ? undefined : titleClearance(labels, title, base)
+    if (clear === undefined) return { kind: 'unknown' }
+    need = Math.max(need, clear.need)
+  }
+  const labelled = !hidden.labels && axis.showticklabels !== false
+  const kind = labelled && yLabelEstimate(figure, id, base, context)?.kind === 'measured' ? 'measured' : 'guess'
+  return { kind, room: need, anchor: anchorId, axis: id }
+}
+
+/**
  * The room, in px, a panel's heading and tag take outside its plotting area: above it (the panel title at its font,
  * 12 px by default, or the 14 px tag, each 1.2 em) and, for the tag, to its left (its width plus the 4 px shift).
  */

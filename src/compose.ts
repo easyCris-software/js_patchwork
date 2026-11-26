@@ -23,7 +23,7 @@ import { effectiveCollection } from './collect/options'
 import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
 import { collectablePanel, type AxisInput } from './collect/proof'
 import type { RunCell } from './collect/runs'
-import { collectedGaps, edgeRoom, numberOf, severalLines, titleSize, type RoomCell, type RoomContext } from './collect/room'
+import { collectedGaps, edgeRoom, numberOf, severalLines, titleClearance, titleSize, type RoomCell, type RoomContext } from './collect/room'
 
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
@@ -1001,16 +1001,11 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     })
     if (rooms.some(v => v === undefined)) return undefined
     const room = Math.max(0, ...(rooms as number[]))
-    const font = { size: titleSize(baseFont), ...(isObj(own.font) ? own.font : {}) }
-    // Sizes written as text are numbers to Plotly (second review gate); one it would not read keeps the title native.
-    const size = numberOf(font.size)
-    if (size === undefined) return undefined
-    // It sits 3 px past the tick labels (the room's 6 px padding less 3), or an explicit `standoff` past them as a native
-    // title does (review P2), and is one line of text tall (1.3 em, Plotly's line height, plus its 1 px border padding
-    // each side); all of it must stay in the figure.
-    const standoff = numberOf(own.standoff)
-    const offset = standoff === undefined ? Math.max(0, room - 3) : Math.max(0, room - 6) + standoff
-    const need = offset + 1.3 * size + 2
+    // Past the widest labels, at the title's own font and standoff (`titleClearance`); all of it must stay in the figure.
+    // A size Plotly would not read keeps the title native (second review gate).
+    const clear = titleClearance(room, own, baseFont)
+    if (clear === undefined) return undefined
+    const { offset, need, font } = clear
     const spans = e.members.map(m => drawnAxis(m.output, run.side).along)
     const mid = (Math.min(...spans.map(s => s[0])) + Math.max(...spans.map(s => s[1]))) / 2, edge = kept.edge
     const base = { text: own.text, xref: 'paper', yref: 'paper', showarrow: false, font }
