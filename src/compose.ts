@@ -1067,8 +1067,6 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   const plotW = Math.max(1, pageWidth - margin.l - margin.r), plotH = Math.max(1, pageHeight - margin.t - margin.b)
   /** Shared side titles the automatic margins are sized for, by the kept member's placed index (Task 4). */
   const titleNeeds: Array<{ placed: number; side: 'left' | 'right'; need: number; edge: number; span: [number, number]; members: number[] }> = []
-  /** `${placed index}|${side}` of every member a shared side title stands for. */
-  const sharedSides = new Set<string>()
   /**
    * The one annotation a wide title run draws (axis-collection spec §6.4): the kept axis's title, centred across the
    * members' plotting areas at the kept edge, clear of that edge's tick labels (`edgeRoom` without the title), in the
@@ -1108,8 +1106,9 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     const spans = e.members.map(m => drawnAxis(m.output, run.side).along)
     const mid = (Math.min(...spans.map(s => s[0])) + Math.max(...spans.map(s => s[1]))) / 2, edge = kept.edge
     // The one title the margins are sized for (auto-margins plan, Task 4), kept even when it has no room yet: a wider
-    // automatic margin may give it one. Its members' native titles take no margin room of their own. Only measured
-    // labels ask for room: over plain-number guesses alone the title asks nothing (M2 gate).
+    // automatic margin may give it one. While its request stands (`outerRequests`), its members' native titles take no
+    // margin room of their own. Only measured labels ask for room: over plain-number guesses alone the title asks
+    // nothing (M2 gate).
     const side = run.side
     const measured = (side === 'left' || side === 'right') && along.some(m => {
       const out = axisAt(m.output), node = placed[ids.indexOf(panelOfOutput(m.output))]!.node
@@ -1121,7 +1120,6 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         span: [Math.min(...spans.map(s => s[0])), Math.max(...spans.map(s => s[1]))],
         members: along.map(m => ids.indexOf(panelOfOutput(m.output))),
       })
-      for (const m of e.members) sharedSides.add(`${ids.indexOf(panelOfOutput(m.output))}|${run.side}`)
     }
     const base = { text: own.text, xref: 'paper', yref: 'paper', showarrow: false, font }
     switch (run.side) {
@@ -1254,6 +1252,15 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       return false
     }
     const out: MarginRequest[] = []
+    // A shared title stands past its own run's plots along the kept edge; any other plot in its way blocks it
+    // (M2 gate, reviewers A 6 and B 3). Only a title whose request stands speaks for its members' native titles: one
+    // that asks nothing leaves them their own room, as they draw when it falls back (final review 1).
+    const standing = new Set<string>()
+    for (const t of titleNeeds) {
+      if (!sides.includes(t.side) || !faces(t.placed, t.side, t.edge, t.span, new Set(t.members))) continue
+      out.push({ id: ids[t.placed]!, side: t.side, need: t.need, inset: t.side === 'left' ? t.edge : 1 - t.edge })
+      for (const m of t.members) standing.add(`${m}|${t.side}`)
+    }
     placed.forEach((p, i) => {
       for (const side of sides) {
         if (interior(i, side)) continue
@@ -1263,7 +1270,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         if (outY === undefined || outX === undefined) continue
         const drawn = axisAt(outY), title = drawn.title
         const blanked = (isObj(title) ? title.text : title) === ''
-        const hidden = { labels: drawn.showticklabels === false && drawn.ticks === '', title: blanked || sharedSides.has(`${i}|${side}`) }
+        const hidden = { labels: drawn.showticklabels === false && drawn.ticks === '', title: blanked || standing.has(`${i}|${side}`) }
         const need = hidden.labels || hidden.title ? edgeNeed(p.node.figure, side, hidden, baseFont, contextOf(p.node)) : probe
         if (need.kind !== 'measured') continue
         const x = domainOf(outX), edge = side === 'left' ? x[0] : x[1]
@@ -1271,12 +1278,6 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         out.push({ id: ids[i]!, side, need: need.room, inset: side === 'left' ? edge : 1 - edge })
       }
     })
-    // A shared title stands past its own run's plots along the kept edge; any other plot in its way blocks it
-    // (M2 gate, reviewers A 6 and B 3).
-    for (const t of titleNeeds) {
-      if (!sides.includes(t.side) || !faces(t.placed, t.side, t.edge, t.span, new Set(t.members))) continue
-      out.push({ id: ids[t.placed]!, side: t.side, need: t.need, inset: t.side === 'left' ? t.edge : 1 - t.edge })
-    }
     return out
   }
 }

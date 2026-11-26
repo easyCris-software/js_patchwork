@@ -208,6 +208,23 @@ describe('which plots face a side (Task 4)', () => {
     const out = compose(wrap([left, right], { ncol: 2, widths: [1, 20] }), figureSize)
     expect(marginOf(out).l).toBe(marginOf(compose(wrap([left, spacer()], { ncol: 2, widths: [1, 20] }), figureSize)).l)
   })
+  it('a shared title that asks nothing leaves its rows their native titles\' room (final review 1)', () => {
+    // A over B in column 2, with C (titled apart, so it is no member) beside B: C blocks the shared title's path in row 2,
+    // so the title asks nothing, and when it then has no room the rows fall back to native titles. A's stands in the
+    // margin, past the empty cell: it must get its room, or a warning.
+    const other = withY(p1, { title: { text: 'other' } })
+    const out = compose(wrap([p5l, p5l, other], { design: '#A\nCB', widths: [1, 20], axisTitles: 'collect_y' }), figureSize)
+    const meta = (out.layout.meta as { compose: { panels: Array<{ axisMap: Record<string, string> }> } }).compose
+    const a = meta.panels[0]!, key = (id: string) => `${id[0]}axis${id.slice(1)}`
+    const m = marginOf(out), inset = ((out.layout[key(a.axisMap.x!)] as Layout).domain as number[])[0]!
+    const aTitle = ((out.layout[key(a.axisMap.y!)] as Layout).title as Layout).text
+    if (aTitle === 'disp') {
+      const need = (edgeNeed(p5l, 'left', { labels: false, title: false }) as { room: number }).room
+      const fits = m.l + inset * (figureSize.width - m.l - m.r) >= need - 1e-6
+      expect(fits || out.warnings.some(w => w.code === 'margin-capped'), 'the native title fits, or the side warns').toBe(true)
+      expect(fits).toBe(true)
+    } else expect(titled(out, 'disp')).toHaveLength(1)
+  })
   it('both sides grow together (Review Focus 1)', () => {
     const out = compose(row(p5l, withY(p5l, { side: 'right' })), figureSize)
     expect(marginOf(out).l).toBeGreaterThan(60)
