@@ -347,6 +347,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     linkAxes: letter => run('link-axes', ctx => commands.linkAxes(ctx, letter)),
     unlinkAxes: letter => run('unlink-axes', ctx => commands.unlinkAxes(ctx, letter)),
     resetGuides: () => run('reset-guides', ctx => resetGuides(ctx)),
+    collectAxes: (axes, axisTitles) => run('collect-axes', ctx => commands.collectAxes(ctx, axes, axisTitles)),
     get recipe() { return history.current },
     get mode() { return mode },
     setMode(next) {

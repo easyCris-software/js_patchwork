@@ -54,6 +54,7 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-legend-drag', area: 'editor', title: 'Drag a legend; it stays where it was dropped' },
   { id: 'editor-colorbar-drag', area: 'editor', title: 'Drag a colour bar; it stays where it was dropped' },
   { id: 'editor-reset-guides', area: 'editor', title: 'Reset dragged legends and colour bars in one step' },
+  { id: 'editor-collect-command', area: 'editor', title: 'Collect axes on the selected group in one step' },
   { id: 'editor-colour-axis-drag', area: 'editor', title: "Drag a shared colour axis's bar" },
   { id: 'editor-undo-redo', area: 'editor', title: 'Undo and redo' },
   { id: 'editor-save-reopen', area: 'editor', title: 'Save and reopen' },

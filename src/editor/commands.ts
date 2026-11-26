@@ -6,10 +6,11 @@ import { linkAxes, unlinkAxes } from '../recipe/links'
 import { equalSizes } from '../recipe/sizes'
 import { resolveSource } from '../recipe/sources'
 import { matchAppearance } from '../recipe/style'
-import { findNode } from '../recipe/tree'
+import { setAxisCollection } from '../recipe/structure'
+import { findNode, lowestGroup } from '../recipe/tree'
 import type { AxisFacts, Recipe, RecipeComposition, RecipeNode, SourceMap } from '../recipe/types'
 import { discoverAxes } from '../remap'
-import type { ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
+import type { AxisCollection, ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
 import { liveAxisFacts, liveRange } from './plotly-facts'
 import type { CommandResult } from './types'
 
@@ -104,6 +105,16 @@ export const commands = {
     try {
       const { recipe, warnings } = equalSizes(ctx.recipe, { panels: [...ctx.selection], dimension })
       return ok(recipe, warnings)
+    } catch (e) { return caught(e) }
+  },
+
+  /**
+   * Which axes and axis titles the lowest group holding the selection collects (the root with nothing selected;
+   * axis collection, Task 10): one undo step, and nothing when it changes nothing.
+   */
+  collectAxes(ctx: CommandContext, axes: AxisCollection | undefined, axisTitles: AxisCollection | undefined): CommandOutcome {
+    try {
+      return ok(setAxisCollection(ctx.recipe, lowestGroup(ctx.recipe, ctx.selection), axes, axisTitles))
     } catch (e) { return caught(e) }
   },
 

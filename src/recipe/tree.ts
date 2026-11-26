@@ -61,6 +61,33 @@ export function updateOwner(r: Recipe, id: string, fn: <T extends RecipePanel | 
   return replaceAt(r, found.path, fn(found.node))
 }
 
+/**
+ * The lowest composition holding every node at `paths` (child-index paths from the root, at least one), and the depth
+ * of its children on those paths: one path gives its parent, several the deepest common one.
+ */
+export function lowestComposition(r: Recipe, paths: readonly number[][]): { comp: RecipeComposition; depth: number } {
+  const first = paths[0]!
+  let depth = 0
+  while (depth < first.length - 1 && paths.every(p => p.length > depth + 1 && p[depth] === first[depth])) depth++
+  let comp: RecipeComposition = r.root
+  for (const i of first.slice(0, depth)) comp = comp.children[i] as RecipeComposition
+  return { comp, depth }
+}
+
+/**
+ * The id of the lowest group holding all of `panels` (axis collection, Task 10): the parent of one panel, the deepest
+ * common group of several, the root for none. Throws `unknown-id` for an id that is not a panel.
+ */
+export function lowestGroup(r: Recipe, panels: readonly string[]): string {
+  if (panels.length === 0) return r.root.id
+  const paths = panels.map(id => {
+    const found = findNode(r, id)
+    if (found?.node.kind !== 'panel') throw new RecipeError('unknown-id', `no panel "${id}"`)
+    return found.path
+  })
+  return lowestComposition(r, paths).comp.id
+}
+
 /** Every panel, depth-first. */
 export function allPanels(r: Recipe): RecipePanel[] {
   const out: RecipePanel[] = []

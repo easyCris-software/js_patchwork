@@ -3,7 +3,7 @@ import { areaRect, FULL_RECT, resolveGap } from '../geometry'
 import { placeChildren, trackSizes } from '../placement'
 import type { ComposeWarning, Rect } from '../types'
 import { RecipeError } from './errors'
-import { findNode, replaceAt } from './tree'
+import { findNode, lowestComposition, replaceAt } from './tree'
 import type { Recipe, RecipeComposition } from './types'
 
 type Dimension = 'width' | 'height'
@@ -55,12 +55,8 @@ export function equalSizes(
   })
 
   // The lowest common composition and each panel's holder (its child there).
-  const first = paths[0]!
-  let depth = 0
-  while (depth < first.length - 1 && paths.every(p => p.length > depth + 1 && p[depth] === first[depth])) depth++
-  const common = first.slice(0, depth)
-  let comp: RecipeComposition = r.root
-  for (const i of common) comp = comp.children[i] as RecipeComposition
+  const { comp, depth } = lowestComposition(r, paths)
+  const common = paths[0]!.slice(0, depth)
   const holders = paths.map(p => p[depth]!)
 
   const placement = placeChildren(comp.layout, comp.children.length)

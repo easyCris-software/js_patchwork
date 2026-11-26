@@ -23,6 +23,17 @@ export function sources() {
   }
 }
 
+/** One framed scatter with titled axes, shown four times for axis collection (axis-collection plan, Task 10). */
+export function collectSources() {
+  const axis = title => ({ title: { text: title }, showgrid: false, zeroline: false, showline: true, mirror: true, linecolor: '#333333', ticks: 'outside' })
+  return {
+    f: {
+      data: [{ type: 'scatter', mode: 'markers', showlegend: false, x: [21, 22.8, 18.7, 30.4, 15.2], y: [160, 108, 360, 75.7, 304], marker: { color: 'black', size: 6 } }],
+      layout: { title: { text: 'Plot 1' }, xaxis: axis('mpg'), yaxis: axis('disp') },
+    },
+  }
+}
+
 /** One scatter whose x axis has a fixed range, for the range-ownership test. */
 export function rangedSources() {
   return { r: { data: [{ type: 'scatter', mode: 'markers', x: [0, 5, 10], y: [1, 3, 2] }], layout: { xaxis: { range: [0, 10] } } } }

@@ -1,5 +1,5 @@
 import type { Recipe, SourceMap } from '../recipe/types'
-import type { ComposeOptions, ComposeResult, ComposeWarning } from '../types'
+import type { AxisCollection, ComposeOptions, ComposeResult, ComposeWarning } from '../types'
 
 /** The parts of plotly.js the editor uses. The host passes its own Plotly. */
 export interface PlotlyLike {
@@ -94,6 +94,12 @@ export interface Editor {
   unlinkAxes(letter: 'x' | 'y'): CommandResult
   /** Returns every dragged legend and colour bar to its automatic place, as one undo step (cause `reset-guides`). */
   resetGuides(): CommandResult
+  /**
+   * Sets which axes and axis titles the lowest group holding the selection collects (the root with nothing selected),
+   * as `setAxisCollection` does: `undefined` removes an option, so titles follow axes again. One undo step (cause
+   * `collect-axes`); a call that changes nothing adds none.
+   */
+  collectAxes(axes: AxisCollection | undefined, axisTitles?: AxisCollection | undefined): CommandResult
   /**
    * Exports the canonical figure (no editor chrome, placeholders or transient selections) at its size, through
    * the host's `toImage`. Waits for the current render. Rejects with `empty-figure` for no panels or

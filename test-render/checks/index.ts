@@ -1,5 +1,6 @@
 import type { DemoRecipe } from '../serve'
 import * as cards from './cards'
+import * as collect from './collect'
 import * as commands from './commands'
 import * as document from './document'
 import type { Check } from './helpers'
@@ -7,7 +8,7 @@ import * as legend from './legend'
 import * as text from './text'
 
 export type { Check } from './helpers'
-export const checks = { ...cards, ...text, ...commands, ...legend, ...document }
+export const checks = { ...cards, ...text, ...commands, ...legend, ...document, ...collect }
 
 /**
  * Every editor feature id's check and the demo it opens. The headless render tests and the headed
@@ -52,4 +53,5 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-missing-source': { run: checks.editorMissingSource },
   'editor-view-state': { run: checks.editorViewState },
   'editor-selection-isolation': { run: checks.editorSelectionIsolation, opts: { delay: true } },
+  'editor-collect-command': { run: checks.editorCollectCommand, opts: { recipe: 'collect', delay: true } },
 }

@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { afterAll, beforeAll, expect } from 'vitest'
-import { startServer } from '../test-render/serve'
+import { startServer, type DemoRecipe } from '../test-render/serve'
 import { installEditorProbes } from '../test-render/editor-probes'
 import { FEATURES } from './features'
 import { evidenceDir } from './evidence'
@@ -85,7 +85,7 @@ export async function feature(
   bundle: 'plotly2' | 'plotly4',
   page: 'compose' | 'editor',
   run: (page: Page) => Promise<void>,
-  opts: { recipe?: 'default' | 'collected' | 'pies' | 'ranged' | 'bars' | 'axes' | 'margins' | 'wide' | 'wrapped' | 'scrolling'; delay?: boolean } = {},
+  opts: { recipe?: DemoRecipe; delay?: boolean } = {},
 ): Promise<void> {
   if (!FEATURES.some(f => f.id === id)) throw new Error(`"${id}" is not a registered feature`)
   if (!state.browser) throw new Error('call useHarness() in this file first')
