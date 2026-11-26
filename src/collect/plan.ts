@@ -75,7 +75,14 @@ export function planGroup(
         }
       }
       if (collects(settings.titles, letter)) {
-        const titled = (cell: string) => { const input = on(cell, letter, side); return input === undefined ? null : titleKey(axisObject(input)) }
+        // A hidden axis draws no title, and a free or positioned one draws it elsewhere: neither may keep or join a
+        // title run (spec §6.1, M2 gate).
+        const titled = (cell: string) => {
+          const input = on(cell, letter, side)
+          if (input === undefined) return null
+          const a = axisObject(input)
+          return a.visible === false || a.anchor === 'free' || a.position !== undefined ? null : titleKey(a)
+        }
         for (const run of titleRuns(cells, side, titled)) plan.titles.push({ ...run, letter, axes: axesOf(run.members) })
       }
     }

@@ -22,9 +22,12 @@ function axesOn(figure: Figure, side: Side): Obj[] {
     .filter(a => (letter === 'x' ? (a.side === 'top' ? 'top' : 'bottom') : (a.side === 'right' ? 'right' : 'left')) === side)
 }
 
+/** Plotly's axis title size for a figure font of `base` px: round(1.2 × base), 14 for the default 12 (M2 gate). */
+export const titleSize = (base: number) => Math.round(1.2 * base)
+
 /** The widest y tick label, in px: `ticktext` when given, category strings, else four characters at 0.6 em. */
-function yLabelWidth(figure: Figure, axis: Obj): number | undefined {
-  const size = fontSize(axis.tickfont, 12)
+function yLabelWidth(figure: Figure, axis: Obj, base: number): number | undefined {
+  const size = fontSize(axis.tickfont, base)
   if (Array.isArray(axis.ticktext)) return Math.max(0, ...axis.ticktext.map(t => textWidth(String(t), size)))
   if (axis.type === 'date' || axis.type === 'multicategory') return undefined
   const strings = figure.data.filter(t => CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter'))
@@ -39,9 +42,10 @@ function yLabelWidth(figure: Figure, axis: Obj): number | undefined {
  * from `ticktext`, category strings or four characters at 0.6 em), the title (1.4 em at the title font plus 4 px) and
  * 6 px of padding; 0 when nothing is drawn there. `hidden.labels` drops the labels and their tick marks, as a collected
  * axis does; `hidden.title` drops the title. Undefined when the labels cannot be estimated (a date or multicategory
- * y axis without `ticktext`), so the gap keeps its size.
+ * y axis without `ticktext`), so the gap keeps its size. Fonts not set on the axis follow the figure font `base`
+ * (12 px by default), as Plotly draws them: tick labels at `base`, titles at `titleSize(base)`.
  */
-export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; title: boolean }): number | undefined {
+export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; title: boolean }, base = 12): number | undefined {
   let room = 0
   for (const axis of axesOn(figure, side)) {
     if (axis.visible === false) continue
@@ -49,12 +53,12 @@ export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; 
     const ticks = !hidden.labels && (axis.ticks === 'outside') ? finite(axis.ticklen, 5) : 0
     let labels = 0
     if (labelsShown) {
-      const width = side === 'bottom' || side === 'top' ? 1.5 * fontSize(axis.tickfont, 12) : yLabelWidth(figure, axis)
+      const width = side === 'bottom' || side === 'top' ? 1.5 * fontSize(axis.tickfont, base) : yLabelWidth(figure, axis, base)
       if (width === undefined) return undefined
       labels = width
     }
     const title = titleOf(axis.title)
-    const named = !hidden.title && hasText(title) ? 1.4 * fontSize(title.font, 14) + 4 : 0
+    const named = !hidden.title && hasText(title) ? 1.4 * fontSize(title.font, titleSize(base)) + 4 : 0
     if (ticks + labels + named > 0) room = Math.max(room, ticks + labels + named + 6)
   }
   return room
@@ -64,9 +68,9 @@ export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; 
  * The room, in px, a panel's heading and tag take outside its plotting area: above it (the panel title at its font,
  * 12 px by default, or the 14 px tag, each 1.2 em) and, for the tag, to its left (its width plus the 4 px shift).
  */
-export function headingRoom(figure: Figure, tag?: string): { up: number; left: number } {
+export function headingRoom(figure: Figure, tag?: string, base = 12): { up: number; left: number } {
   const title = titleOf((figure.layout ?? {}).title)
-  const up = Math.max(hasText(title) ? 1.2 * fontSize(title.font, 12) : 0, tag ? 1.2 * 14 : 0)
+  const up = Math.max(hasText(title) ? 1.2 * fontSize(title.font, base) : 0, tag ? 1.2 * 14 : 0)
   return { up, left: tag ? textWidth(tag, 14) + 4 : 0 }
 }
 
@@ -84,7 +88,7 @@ const NOTHING_HIDDEN = { labels: false, title: false }
  */
 export function collectedGaps(
   cells: readonly RoomCell[], hidden: (cell: string, side: Side) => { labels: boolean; title: boolean },
-  gap: { x: number; y: number }, cols: number, rows: number, px: { width: number; height: number },
+  gap: { x: number; y: number }, cols: number, rows: number, px: { width: number; height: number }, base = 12,
 ): { x: number | number[]; y: number | number[] } {
   const along = (letter: 'x' | 'y') => {
     const count = letter === 'x' ? cols : rows, size = letter === 'x' ? px.width : px.height, g = letter === 'x' ? gap.x : gap.y
@@ -93,10 +97,10 @@ export function collectedGaps(
       const before = cells.filter(c => (letter === 'x' ? c.area.r : c.area.b) === k + 1)
       const after = cells.filter(c => (letter === 'x' ? c.area.l : c.area.t) === k + 2)
       if ([...before, ...after].some(c => c.kind === 'barrier' || c.figure === undefined)) return g
-      const out1 = (c: RoomCell, hide: { labels: boolean; title: boolean }) => edgeRoom(c.figure!, letter === 'x' ? 'right' : 'bottom', hide)
+      const out1 = (c: RoomCell, hide: { labels: boolean; title: boolean }) => edgeRoom(c.figure!, letter === 'x' ? 'right' : 'bottom', hide, base)
       const in1 = (c: RoomCell, hide: { labels: boolean; title: boolean }) => {
-        const own = edgeRoom(c.figure!, letter === 'x' ? 'left' : 'top', hide)
-        const heading = headingRoom(c.figure!, c.tag)
+        const own = edgeRoom(c.figure!, letter === 'x' ? 'left' : 'top', hide, base)
+        const heading = headingRoom(c.figure!, c.tag, base)
         return own === undefined ? undefined : Math.max(own, letter === 'x' ? heading.left : heading.up)
       }
       const need = (hiding: boolean) => {

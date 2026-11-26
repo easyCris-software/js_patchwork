@@ -4,7 +4,8 @@ import { keyFromAxisId } from '../../src/axes'
 import { compose, composeRecipe, createRecipe, linkAxes, replaceSource, setAxisCollection, wrap } from '../../src/index'
 import type { ComposeMeta, ComposeResult, Figure, Layout } from '../../src/types'
 import { recipeOf, tCol, tRow } from '../recipe/fixtures'
-import { categoryX, fixedX, formatted, hiddenX, logY, otherData, p1, p6, shaped, size, xDomain } from './fixtures'
+import { categoryX, fixedX, formatted, hiddenX, logY, otherData, p1, p5l, p6, shaped, size, xDomain } from './fixtures'
+import { edgeRoom } from '../../src/collect/room'
 
 const metaOf = (out: ComposeResult) => (out.layout.meta as { compose: ComposeMeta }).compose
 const isObj = (v: unknown): v is Layout => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -144,6 +145,39 @@ describe('collection in compose', () => {
     expect(x.title).toBe('native')
     expect((tight.layout[keyFromAxisId(x.kept.output)] as Layout).title).toEqual({ text: 'mpg' })
     expect(metaOf(tight).annotations.some(o => o.kind === 'axis-title' && o.run === x.id)).toBe(false)
+  })
+
+  it('an invisible axis never keeps a title run (M2 gate)', () => {
+    const invisible = { ...p1, layout: { ...p1.layout, xaxis: { ...(p1.layout!.xaxis as Layout), visible: false } } }
+    const out = compose(wrap([p1, invisible], { ncol: 1, axes: 'collect' }), size)
+    expect(metaOf(out).collectedAxes!.filter(r => r.kind === 'titles' && r.letter === 'x')).toEqual([])
+    expect((out.layout.xaxis as Layout).title).toEqual({ text: 'mpg' }) // the visible plot keeps its own title
+  })
+
+  it('a shared title clears the widest labels on its edge, not just the kept one\'s (M2 gate)', () => {
+    // A y title run down one column: p1 keeps it, but p5l's long labels stand on the same left edge.
+    const out = compose(wrap([p1, p5l], { ncol: 1, axisTitles: 'collect' }), { ...size, margin: { l: 300 } })
+    const run = metaOf(out).collectedAxes!.find(r => r.kind === 'titles' && r.letter === 'y')!
+    expect(run.title).toBe('annotation')
+    const note = (out.layout.annotations as Layout[])[metaOf(out).annotations.findIndex(o => o.kind === 'axis-title' && o.run === run.id)]!
+    expect(-(note.xshift as number)).toBeGreaterThanOrEqual(edgeRoom(p5l, 'left', { labels: false, title: true })! - 3)
+    // with the default 60 px margin the same title cannot clear p5l's labels, so it stays native
+    expect(metaOf(compose(wrap([p1, p5l], { ncol: 1, axisTitles: 'collect' }), size)).collectedAxes!.find(r => r.kind === 'titles' && r.letter === 'y')!.title).toBe('native')
+  })
+
+  it('room and shared titles follow the figure font (M2 gate)', () => {
+    const big = (f: Figure): Figure => ({ ...f, layout: { ...f.layout, font: { size: 16 } } })
+    const out = compose(wrap([big(p1), big(p1), big(p1), big(p1)], { ncol: 2, axes: 'collect' }), { ...size, margin: { l: 120, b: 120 } })
+    const notes = (out.layout.annotations as Layout[]).filter((_, i) => metaOf(out).annotations[i]!.kind === 'axis-title')
+    for (const note of notes) expect((note.font as Layout).size).toBe(19) // Plotly's axis title: round(1.2 × 16)
+    const disp = notes.find(n => n.text === 'disp')!
+    expect(-(disp.xshift as number)).toBeGreaterThanOrEqual(5 + 0.6 * 16 * 4) // ticks plus four 16 px characters
+  })
+
+  it('a missing source in the middle breaks the run (Review Focus 2)', () => {
+    const r = setAxisCollection(createRecipe(['a', 'gone', 'a'], { ncol: 1 }), 'g1', 'collect')
+    const out = composeRecipe(r, { a: p1 }, size)
+    expect(axisRunsOf(out).filter(r => r.letter === 'x')).toEqual([])
   })
 
   it('a source-hidden member keeps its settings and breaks the run; a null keeper end is skipped', () => {

@@ -23,7 +23,7 @@ import { effectiveCollection } from './collect/options'
 import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
 import type { AxisInput } from './collect/proof'
 import type { RunCell } from './collect/runs'
-import { collectedGaps, edgeRoom, type RoomCell } from './collect/room'
+import { collectedGaps, edgeRoom, titleSize, type RoomCell } from './collect/room'
 
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
@@ -405,6 +405,19 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   const groupPlans: { group: string; plan: GroupPlan; placedOf: Map<string, number> }[] = []
   // Tags by panel occurrence: pure in the tree, so the gap estimate (Task 8) can read them before the walk.
   const tags = assignTags(top, top.annotation)
+  // The figure font Plotly will draw axis text with (M2 gate): the composed `layout.font` is a source's, the first
+  // defined one in panel order (`mergeFigureSettings`), so its size is known before the walk; 12 px otherwise.
+  const baseFont = (() => {
+    const all = panelOccurrences(top)
+    const rank = (n: PanelNode) => { const k = n.id === undefined ? -1 : options.panelOrder?.indexOf(n.id) ?? -1; return k < 0 ? Infinity : k }
+    const ordered = options.panelOrder === undefined ? all : [...all].sort((a, b) => rank(a) - rank(b))
+    for (const n of ordered) {
+      const font = n.figure.layout?.font
+      if (isObj(font) && typeof font.size === 'number' && Number.isFinite(font.size)) return font.size
+      if (isObj(font)) break
+    }
+    return 12
+  })()
   const groupKeys = new Map<CompositionNode, string>([[top, top.id ?? 'root']])
   let collectionSet = false as boolean
   const linkOf = new Map<string, string>()
@@ -494,7 +507,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       for (const run of plan.axes) for (const m of run.members) if (m !== run.kept) hidden.add(`${m}|${run.side}|labels`)
       for (const run of plan.titles) for (const m of run.members) if (m !== run.kept) hidden.add(`${m}|${run.side}|title`)
       gaps = collectedGaps(rooms.map(c => (barrier(c) ? { ...c, kind: 'barrier' as const } : c)),
-        (c, side) => ({ labels: hidden.has(`${c}|${side}|labels`), title: hidden.has(`${c}|${side}|title`) }), gap, placement.ncol, placement.nrow, plotPx)
+        (c, side) => ({ labels: hidden.has(`${c}|${side}|labels`), title: hidden.has(`${c}|${side}|title`) }), gap, placement.ncol, placement.nrow, plotPx, baseFont)
     }
 
     // Track strips (guides plan, Task 5; aligned across nesting levels in Task 7). This group's own strips may take
@@ -946,9 +959,19 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     const p = placed[keptAt]!, title = axisAt(e.kept.output).title
     const own = isObj(title) ? title : typeof title === 'string' ? { text: title } : undefined
     if (own === undefined || typeof own.text !== 'string') return undefined
-    const room = edgeRoom(p.node.figure, run.side, { labels: axisAt(e.kept.output).showticklabels === false, title: true })
-    if (room === undefined) return undefined
-    const font = { size: 14, ...(isObj(own.font) ? own.font : {}) }
+    // It clears the widest tick labels on the kept edge: every member whose plot ends on that edge, with its labels as
+    // they will draw (M2 gate, both reviewers).
+    const onEdge = (q: Rect) => {
+      const r0 = p.rect, near = (a: number, b: number) => Math.abs(a - b) <= 1e-9
+      return run.side === 'bottom' ? near(q.y0, r0.y0) : run.side === 'top' ? near(q.y1, r0.y1) : run.side === 'left' ? near(q.x0, r0.x0) : near(q.x1, r0.x1)
+    }
+    const rooms = e.members.flatMap(m => {
+      const at = ids.indexOf(panelOfOutput(m.output))
+      return onEdge(placed[at]!.rect) ? [edgeRoom(placed[at]!.node.figure, run.side, { labels: axisAt(m.output).showticklabels === false, title: true }, baseFont)] : []
+    })
+    if (rooms.some(v => v === undefined)) return undefined
+    const room = Math.max(0, ...(rooms as number[]))
+    const font = { size: titleSize(baseFont), ...(isObj(own.font) ? own.font : {}) }
     // It sits 3 px past the tick labels (the room's 6 px padding less 3) and is one line of text tall (1.3 em, Plotly's
     // line height, plus its 1 px border padding each side); all of it must stay in the figure.
     const offset = Math.max(0, room - 3)
