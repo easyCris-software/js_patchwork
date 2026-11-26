@@ -23,7 +23,7 @@ import { effectiveCollection } from './collect/options'
 import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
 import { collectablePanel, type AxisInput } from './collect/proof'
 import type { RunCell } from './collect/runs'
-import { collectedGaps, edgeRoom, numberOf, severalLines, titleSize, type RoomCell } from './collect/room'
+import { collectedGaps, edgeRoom, numberOf, severalLines, titleSize, type RoomCell, type RoomContext } from './collect/room'
 
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
@@ -407,10 +407,12 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   const tags = assignTags(top, top.annotation)
   // The figure font Plotly will draw axis text with (M2 gate): the composed `layout.font` is a source's, the first
   // defined one in panel order (`mergeFigureSettings`), so its size is known before the walk; 12 px otherwise.
-  const baseFont = (() => {
+  const ordered = (() => {
     const all = panelOccurrences(top)
     const rank = (n: PanelNode) => { const k = n.id === undefined ? -1 : options.panelOrder?.indexOf(n.id) ?? -1; return k < 0 ? Infinity : k }
-    const ordered = options.panelOrder === undefined ? all : [...all].sort((a, b) => rank(a) - rank(b))
+    return options.panelOrder === undefined ? all : [...all].sort((a, b) => rank(a) - rank(b))
+  })()
+  const baseFont = (() => {
     for (const n of ordered) {
       const font = n.figure.layout?.font
       const size = isObj(font) ? numberOf(font.size) : undefined // text that reads as a number is one to Plotly
@@ -423,6 +425,16 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   // `layout.calendar` is one source's (`mergeFigureSettings`), so a world calendar any panel sets may become every
   // panel's. The first one found stands for them all; a proof only needs to know it is not Gregorian.
   const worldCalendar = panelOccurrences(top).map(n => n.figure.layout?.calendar).find(c => c !== undefined && c !== 'gregorian')
+  // How Plotly types numeric text on every axis that does not say (auto-margins plan, Task 1): the composed
+  // `layout.autotypenumbers` is the first one defined in panel order (`mergeFigureSettings`), read here as `baseFont` is.
+  const autotypenumbers = ordered.map(n => n.figure.layout?.autotypenumbers).find(v => v !== undefined)
+  /** Each panel occurrence's view for the label estimates, one object per node so its estimates are measured once. */
+  const contexts = new Map<PanelNode, RoomContext>()
+  const contextOf = (node: PanelNode): RoomContext => {
+    let c = contexts.get(node)
+    if (c === undefined) contexts.set(node, c = { autotypenumbers, visible: (i: number) => finalVisible(node.id, i, node.figure.data[i]!) })
+    return c
+  }
   const groupKeys = new Map<CompositionNode, string>([[top, top.id ?? 'root']])
   let collectionSet = false as boolean
   const linkOf = new Map<string, string>()
@@ -505,7 +517,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         if (area === undefined || child.kind === 'spacer') return
         cells.push({ id: `c${i}`, area, kind: child.kind === 'panel' ? 'panel' : 'barrier' })
         if (child.kind === 'panel') inputs.set(`c${i}`, axisInputsOf(child))
-        rooms.push({ id: `c${i}`, area, kind: child.kind === 'panel' ? 'panel' : 'barrier', ...(child.kind === 'panel' && { figure: child.figure, tag: tags[first] || undefined }) })
+        rooms.push({ id: `c${i}`, area, kind: child.kind === 'panel' ? 'panel' : 'barrier', ...(child.kind === 'panel' && { figure: child.figure, tag: tags[first] || undefined, context: contextOf(child) }) })
       })
       const barrier = (c: { id: string; area: Area }) => cells.some(o => o.id !== c.id && overlaps(o.area, c.area))
       const plan = planGroup(cells.map(c => (barrier(c) ? { ...c, kind: 'barrier' as const } : c)), inputs, settings,
@@ -984,7 +996,8 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     // member collection hid draws neither labels nor ticks; one its source hid still draws its ticks (review gate A4).
     const rooms = along.map(m => {
       const out = axisAt(m.output)
-      return edgeRoom(placed[ids.indexOf(panelOfOutput(m.output))]!.node.figure, run.side, { labels: out.showticklabels === false && out.ticks === '', title: true }, baseFont)
+      const node = placed[ids.indexOf(panelOfOutput(m.output))]!.node
+      return edgeRoom(node.figure, run.side, { labels: out.showticklabels === false && out.ticks === '', title: true }, baseFont, contextOf(node))
     })
     if (rooms.some(v => v === undefined)) return undefined
     const room = Math.max(0, ...(rooms as number[]))

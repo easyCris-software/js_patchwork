@@ -1,5 +1,5 @@
-import { layoutKeyFor } from '../axes'
-import { cachedFor, valueSummary } from '../data'
+import { layoutKeyFor, parseAxisRef } from '../axes'
+import { cachedFor, isNumeric, valueSummary } from '../data'
 import { CARTESIAN_TRACE_TYPES, discoverAxes } from '../remap'
 import { textWidth } from '../text'
 import type { Area, Figure, Trace } from '../types'
@@ -20,12 +20,14 @@ const hasText = (title: Obj) => typeof title.text === 'string' && title.text.tri
 /** The breathing space a shrunk gap keeps beyond what survives in it, about patchwork's 5.5 pt panel spacing. */
 export const BREATHING_PX = 8
 
-/** The axes of `figure` drawn on `side`. */
-function axesOn(figure: Figure, side: Side): Obj[] {
+/** The axes of `figure` drawn on `side`, with their ids. */
+function axesOn(figure: Figure, side: Side): Array<{ id: string; axis: Obj }> {
   const letter = side === 'bottom' || side === 'top' ? 'x' : 'y'
   const layout: Obj = figure.layout ?? {}
-  return discoverAxes(figure)[letter].map(id => layout[layoutKeyFor(layout, id)]).map(a => (isObj(a) ? a : {}))
-    .filter(a => (letter === 'x' ? (a.side === 'top' ? 'top' : 'bottom') : (a.side === 'right' ? 'right' : 'left')) === side)
+  return discoverAxes(figure)[letter].map(id => {
+    const a = layout[layoutKeyFor(layout, id)]
+    return { id, axis: isObj(a) ? a : {} }
+  }).filter(({ axis: a }) => (letter === 'x' ? (a.side === 'top' ? 'top' : 'bottom') : (a.side === 'right' ? 'right' : 'left')) === side)
 }
 
 /** Plotly's axis title size for a figure font of `base` px: round(1.2 × base), 14 for the default 12 (M2 gate). */
@@ -66,37 +68,111 @@ const stopFormats = (axis: Obj): unknown[] => (Array.isArray(axis.tickformatstop
 const aliases = (axis: Obj): unknown[] => (isObj(axis.labelalias) ? Object.values(axis.labelalias) : [])
 
 /**
- * The widest y tick label, in px: `ticktext` when given, category strings, else four characters at 0.6 em for plain
- * numbers. Undefined for dates (explicit, or inferred from the data), multicategory axes, formatted numbers, aliased
- * labels, labels with a prefix or suffix, and numbers drawn as categories, whose width the estimate cannot know.
+ * What a composition knows that one panel's source figure may not (auto-margins plan, Task 1): the composed figure's
+ * `layout.autotypenumbers`, which is the first one defined in panel order (`mergeFigureSettings`), and each trace's
+ * final visibility (a recipe's legend clicks). Without them, the source figure's own settings are read.
  */
-function yLabelWidth(figure: Figure, axis: Obj, base: number): number | undefined {
+export interface RoomContext {
+  autotypenumbers?: unknown
+  visible?: (index: number) => unknown
+}
+/** A y tick label width, in px, and whether it measured text Plotly draws or guessed the width of plain numbers. */
+export interface LabelEstimate { width: number; kind: 'measured' | 'guess' }
+
+/** A trace's axis on `letter`: Plotly reads a missing or invalid value as the first axis. */
+const traceAxis = (trace: Trace, letter: string) => {
+  const parsed = parseAxisRef(trace[`${letter}axis`])
+  return parsed && !parsed.domain && parsed.axis[0] === letter ? parsed.axis : letter
+}
+/** The data of the cartesian traces drawn on axis `id`, skipping those hidden at their final visibility, as Plotly draws no labels for them. */
+function dataOn(figure: Figure, id: string, context: RoomContext): unknown[][] {
+  const letter = id[0]!
+  const out: unknown[][] = []
+  figure.data.forEach((trace, i) => {
+    if (!CARTESIAN_TRACE_TYPES.includes(typeof trace.type === 'string' ? trace.type : 'scatter') || traceAxis(trace, letter) !== id) return
+    if ((context.visible === undefined ? trace.visible : context.visible(i)) === false) return
+    out.push(trace[letter] as unknown[])
+  })
+  return out
+}
+/** Whether some text in `values` reads as a number, and whether some does not (`isNumeric`), once per array per composition. */
+const textKinds = (values: unknown[]) => cachedFor('textKinds', values, () => {
+  const { strings } = valueSummary(values)
+  return { numeric: strings.some(s => isNumeric(s)), other: strings.some(s => !isNumeric(s)) }
+})
+
+/**
+ * The widest y tick label of axis `id`, in px, and how it was found (auto-margins plan, Task 1):
+ * - measured: `ticktext` on active array ticks, or the category text Plotly draws (the data's strings, with the
+ *   `categoryarray` levels where that array sets the order);
+ * - guessed: four characters at 0.6 em for plain numbers, numbers written as text included where Plotly reads them as
+ *   numbers (an explicit linear or log axis, or an inferred one unless `autotypenumbers` is `'strict'`), and an inferred
+ *   axis mixing numeric and other text, whose type Plotly picks by counting (the larger of the two widths).
+ *
+ * Undefined for dates (explicit, or inferred from the data), multicategory axes, formatted numbers, aliased labels,
+ * labels with a prefix or suffix, numbers drawn as categories, and `categoryarray` levels that are not text, whose
+ * width the estimate cannot know. Only the traces drawn on that axis count, at their final visibility; a legend-only
+ * trace counts, as a click can show it.
+ */
+export function yLabelEstimate(figure: Figure, id: string, base = 12, context: RoomContext = {}): LabelEstimate | undefined {
+  // Once per figure, context, axis and font in a composition: the gaps, a shared title and the margins all ask.
+  const byContext = cachedFor('yLabelEstimate', figure, () => new WeakMap<RoomContext, Map<string, LabelEstimate | undefined>>())
+  let memo = byContext.get(context)
+  if (memo === undefined) byContext.set(context, memo = new Map())
+  const key = `${id}|${base}`
+  if (memo.has(key)) return memo.get(key)
+  const out = estimateY(figure, id, base, context)
+  memo.set(key, out)
+  return out
+}
+function estimateY(figure: Figure, id: string, base: number, context: RoomContext): LabelEstimate | undefined {
+  const layout: Obj = figure.layout ?? {}
+  const raw = layout[layoutKeyFor(layout, id)]
+  const axis: Obj = isObj(raw) ? raw : {}
   const size = fontSize(axis.tickfont, base)
   if (aliases(axis).length > 0) return undefined
   if (Array.isArray(axis.ticktext)) {
     // Plotly uses its own formatter for automatic ticks and for array ticks without a corresponding label.
     if ((axis.tickmode !== undefined && axis.tickmode !== 'array') || !Array.isArray(axis.tickvals)) return undefined
     for (let i = 0; i < axis.tickvals.length; i++) if (typeof axis.ticktext[i] !== 'string' || axis.ticktext[i] === '') return undefined
-    return widest(axis.ticktext.length > axis.tickvals.length ? axis.ticktext.slice(0, axis.tickvals.length) : axis.ticktext, size)
+    return { width: widest(axis.ticktext.length > axis.tickvals.length ? axis.ticktext.slice(0, axis.tickvals.length) : axis.ticktext, size), kind: 'measured' }
   }
   if (axis.type === 'date' || axis.type === 'multicategory') return undefined
   // Plotly writes a prefix and suffix on every label but `ticktext`, category text included (second review gate).
   if (axis.tickprefix !== undefined || axis.ticksuffix !== undefined) return undefined
+  const data = dataOn(figure, id, context)
+  const arrays = data.filter((v): v is unknown[] => Array.isArray(v))
+  const inferred = axis.type === undefined || axis.type === '-'
   // Dates inferred from the data are drawn as Plotly formats them, not as written (as on x, `xLabelHeight`).
-  if ((axis.type === undefined || axis.type === '-') && dataSummaries(figure, 'y').some(s => s.dated)) return undefined
-  const strings = dataStrings(figure, 'y')
-  if (axis.type === 'category' || strings.length > 0) {
+  if (inferred && arrays.some(v => valueSummary(v).dated)) return undefined
+  const guess = formatted(axis) ? undefined : { width: 0.6 * size * 4, kind: 'guess' as const }
+  if (axis.type === 'linear' || axis.type === 'log') return guess
+  const strings = new Set<string>()
+  for (const v of arrays) for (const s of valueSummary(v).strings) strings.add(s)
+  // The axis's own setting wins; otherwise the composition's (the composed figure has one), else the source's.
+  const mode = axis.autotypenumbers ?? (context.autotypenumbers !== undefined ? context.autotypenumbers : layout.autotypenumbers)
+  if (inferred && mode !== 'strict' && arrays.some(v => textKinds(v).numeric)) {
+    // Plotly converts numeric text: all of it numeric draws formatted numbers; mixed with other text, Plotly counts.
+    if (guess === undefined) return undefined
+    if (!arrays.some(v => textKinds(v).other)) return guess
+    return { width: Math.max(guess.width, widest(strings, size)), kind: 'guess' }
+  }
+  if (axis.type === 'category' || strings.size > 0) {
     // Mixed categories can draw long numeric labels alongside short strings, including across different traces.
-    if (strings.length === 0) return undefined
-    for (const trace of figure.data) {
-      if (!CARTESIAN_TRACE_TYPES.includes(typeof trace.type === 'string' ? trace.type : 'scatter')) continue
-      const values = trace.y
+    if (strings.size === 0) return undefined
+    for (const values of data) {
       if (!Array.isArray(values) || !cachedFor('stringCategories', values, () => values.every(v => typeof v === 'string'))) return undefined
     }
-    return widest(strings, size)
+    // Levels the array lists are drawn in its order, data or not (release review); one that is not text is not dropped.
+    if (Array.isArray(axis.categoryarray) && (axis.categoryorder === undefined || axis.categoryorder === 'array')) {
+      for (const level of axis.categoryarray) {
+        if (typeof level !== 'string') return undefined
+        strings.add(level)
+      }
+    }
+    return { width: widest(strings, size), kind: 'measured' }
   }
-  if (formatted(axis)) return undefined
-  return 0.6 * size * 4
+  return guess
 }
 
 /** An explicit tick angle, read as Plotly reads it (a numeric string is a number, review gate A3). */
@@ -142,20 +218,20 @@ function xLabelHeight(figure: Figure, axis: Obj, base: number): number | undefin
  * the title (1.4 em at the title font plus 4 px) and 6 px of padding; 0 when nothing is drawn there. `hidden.labels`
  * drops the labels and their tick marks, as a collected axis does; `hidden.title` drops the title. Undefined when the
  * labels cannot be estimated (rotated labels, x labels that can draw taller than a line (`xLabelHeight`), or y labels
- * whose width is unknown (`yLabelWidth`)) or a shown title has several lines (second maintainer review P2), so the gap
+ * whose width is unknown (`yLabelEstimate`)) or a shown title has several lines (second maintainer review P2), so the gap
  * keeps its size. Fonts not set on the axis follow the figure font `base`
  * (12 px by default), as Plotly draws them: tick labels at `base`, titles at `titleSize(base)`.
  */
-export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; title: boolean }, base = 12): number | undefined {
+export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; title: boolean }, base = 12, context: RoomContext = {}): number | undefined {
   let room = 0
-  for (const axis of axesOn(figure, side)) {
+  for (const { id, axis } of axesOn(figure, side)) {
     if (axis.visible === false) continue
     const labelsShown = !hidden.labels && axis.showticklabels !== false
     const ticks = !hidden.labels && (axis.ticks === 'outside') ? finite(axis.ticklen, 5) : 0
     let labels = 0
     if (labelsShown) {
       if (rotated(axis)) return undefined
-      const width = side === 'bottom' || side === 'top' ? xLabelHeight(figure, axis, base) : yLabelWidth(figure, axis, base)
+      const width = side === 'bottom' || side === 'top' ? xLabelHeight(figure, axis, base) : yLabelEstimate(figure, id, base, context)?.width
       if (width === undefined) return undefined
       labels = width + Math.max(0, finite(axis.ticklabelstandoff, 0))
     }
@@ -179,7 +255,7 @@ export function headingRoom(figure: Figure, tag?: string, base = 12): { up: numb
 }
 
 /** A group's direct child as the gap estimate sees it: a panel with its figure and tag, or a barrier. */
-export interface RoomCell { id: string; area: Area; kind: 'panel' | 'barrier'; figure?: Figure; tag?: string }
+export interface RoomCell { id: string; area: Area; kind: 'panel' | 'barrier'; figure?: Figure; tag?: string; context?: RoomContext }
 const NOTHING_HIDDEN = { labels: false, title: false }
 
 /**
@@ -201,9 +277,9 @@ export function collectedGaps(
       const before = cells.filter(c => (letter === 'x' ? c.area.r : c.area.b) === k + 1)
       const after = cells.filter(c => (letter === 'x' ? c.area.l : c.area.t) === k + 2)
       if ([...before, ...after].some(c => c.kind === 'barrier' || c.figure === undefined)) return g
-      const out1 = (c: RoomCell, hide: { labels: boolean; title: boolean }) => edgeRoom(c.figure!, letter === 'x' ? 'right' : 'bottom', hide, base)
+      const out1 = (c: RoomCell, hide: { labels: boolean; title: boolean }) => edgeRoom(c.figure!, letter === 'x' ? 'right' : 'bottom', hide, base, c.context)
       const in1 = (c: RoomCell, hide: { labels: boolean; title: boolean }) => {
-        const own = edgeRoom(c.figure!, letter === 'x' ? 'left' : 'top', hide, base)
+        const own = edgeRoom(c.figure!, letter === 'x' ? 'left' : 'top', hide, base, c.context)
         const heading = headingRoom(c.figure!, c.tag, base)
         return own === undefined ? undefined : Math.max(own, letter === 'x' ? heading.left : heading.up)
       }
