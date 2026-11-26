@@ -51,7 +51,8 @@ const js = (tree: Tree, bw: number[] = []) => (plots: Plots, api: Api) => build(
 const pw = group([group([group(['p1', 'p2'], { ncol: 1 }), 'p3'], { nrow: 1 }), 'p4'], { ncol: 1 })
 const all4 = ['p1', 'p2', 'p3', 'p4'] as const
 const AXES = ['p*.xTicks', 'p*.yTicks', 'p*.xTitle', 'p*.yTitle'] as const
-const AXES_REASON = 'JS draws every panel\'s axes; axis collection is v0.3'
+/** R's `axes = "collect", axis_titles = "collect"` (axis-collection plan Task 14). */
+const COLLECT = { axes: 'collect', axisTitles: 'collect' } as const
 const unsupported = (id: string, group: Case['group'], mirrors: string, r: string, reason: string): Case =>
   ({ id, group, mirrors, r, required: [], expected: 'unsupported', reason })
 
@@ -74,17 +75,18 @@ export const CASES: ReadonlyArray<Case> = [
   {
     id: 'multi-cell-collect', group: 'collect', mirrors: 'multi-cell title and axis collection',
     r: 'wrap_plots(rep(list(p1), 8)) + plot_layout(design = "12345\\n62378", axes = "collect", axis_titles = "collect")',
-    js: js(group(Array.from({ length: 8 }, () => 'p1' as const), { design: '12345\n62378' })), required: AXES, expected: 'partial', reason: AXES_REASON,
+    js: js(group(Array.from({ length: 8 }, () => 'p1' as const), { design: '12345\n62378', ...COLLECT })), required: AXES, expected: 'match',
   },
   {
     id: 'long-axis-labels', group: 'collect', mirrors: 'corrected spacing for long axis labels',
     r: 'p5l + p5l + p5l + p6 + plot_layout(2, 2, axes = "collect", axis_titles = "collect")',
-    js: js(group(['p5l', 'p5l', 'p5l', 'p6'], { ncol: 2, nrow: 2 })), required: AXES, expected: 'partial', reason: AXES_REASON,
+    js: js(group(['p5l', 'p5l', 'p5l', 'p6'], { ncol: 2, nrow: 2, ...COLLECT })), required: AXES, expected: 'partial',
+    reason: 'JS margins are fixed and the long labels overflow the left one, so the shared y title has no room there and the top plot keeps its own',
   },
   {
     id: 'empty-areas-collect', group: 'collect', mirrors: 'Empty areas doesn\'t interfere with title collection',
     r: 'wrap_plots(rep(list(p1), 6)) + plot_layout(axes = "collect", axis_titles = "collect", design = "#AB\\nC#D\\nEF#")',
-    js: js(group(Array.from({ length: 6 }, () => 'p1' as const), { design: '#AB\nC#D\nEF#' })), required: AXES, expected: 'partial', reason: AXES_REASON,
+    js: js(group(Array.from({ length: 6 }, () => 'p1' as const), { design: '#AB\nC#D\nEF#', ...COLLECT })), required: AXES, expected: 'match',
   },
   {
     id: 'collect-normal', group: 'collect', mirrors: 'collect normal guides', r: 'wrap_plots(p1 + p3_bar, guides = "collect")',

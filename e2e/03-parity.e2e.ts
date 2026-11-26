@@ -35,7 +35,46 @@ async function measureJs(page: Page, figure: api.ComposeResult): Promise<Layout>
         yTitle: text(gd.querySelector(`.infolayer .g-${ya._id}title`)),
       }
     })
-    const owners = figure.layout.meta.compose.annotations as Array<{ kind: string }>
+    const owners = figure.layout.meta.compose.annotations as Array<{ kind: string; run?: string }>
+    // Shared axis titles (axis collection): each generated title, with its drawn text and centre. Its span is its run's
+    // member plots, as R's stretched title cell spans its columns or rows. Its drawn centre must sit at the middle of that
+    // span, or it is given to no plot.
+    type Run = { id: string; letter: 'x' | 'y'; side: string; members: Array<{ output: string }> }
+    const runs = ((figure.layout.meta.compose.collectedAxes ?? []) as Run[])
+    const axisOf = (output: string) => fl[`${output[0]}axis${output.slice(1)}`]
+    const drawn = owners.flatMap((o, i) => {
+      const run = o.kind === 'axis-title' ? runs.find(r => r.id === o.run) : undefined
+      const node = gd.querySelector(`.infolayer .annotation[data-index="${i}"]`)
+      const box = node?.querySelector('.annotation-text-g')?.getBoundingClientRect()
+      if (!run || !box || text(node.querySelector('.annotation-text')) === '') return []
+      const axes = run.members.map(m => axisOf(m.output))
+      const lo = Math.min(...axes.map(a => a._offset)), hi = Math.max(...axes.map(a => a._offset + a._length))
+      const cx = box.x - svg.x + box.width / 2, cy = box.y - svg.y + box.height / 2
+      return [{ text: text(node.querySelector('.annotation-text')), letter: run.letter, side: run.side, lo, hi, cx, cy, centred: Math.abs((run.letter === 'x' ? cx : cy) - (lo + hi) / 2) <= 2 }]
+    })
+    // A plot shows a shared title when the title spans its edge, lies beyond it, and no other plot overlapping it along
+    // that edge lies between them (bench/r/parity.R, `associate`).
+    const rects = panels.map(p => p.rect)
+    const sharedOf = (r: Rect, letter: 'x' | 'y') => drawn.filter(t => {
+      if (t.letter !== letter || !t.centred) return false
+      const [a0, a1] = letter === 'x' ? [r.x0, r.x1] : [r.y0, r.y1]
+      if (t.lo > a0 + 1 || t.hi < a1 - 1) return false
+      const along = (q: Rect) => (letter === 'x' ? q.x0 < r.x1 - 1 && q.x1 > r.x0 + 1 : q.y0 < r.y1 - 1 && q.y1 > r.y0 + 1)
+      const others = rects.filter(q => q !== r && along(q))
+      switch (t.side) {
+        case 'bottom': return t.cy > r.y1 && !others.some(q => q.y0 >= r.y1 - 1 && q.y0 < t.cy)
+        case 'top': return t.cy < r.y0 && !others.some(q => q.y1 <= r.y0 + 1 && q.y1 > t.cy)
+        case 'left': return t.cx < r.x0 && !others.some(q => q.x1 <= r.x0 + 1 && q.x1 > t.cx)
+        default: return t.cx > r.x1 && !others.some(q => q.x0 >= r.x1 - 1 && q.x0 < t.cx)
+      }
+    }).map(t => t.text)
+    // The titles drawn in all, native and generated, by letter.
+    const count = (letter: 'x' | 'y') => panels.filter(p => (letter === 'x' ? p.xTitle : p.yTitle) !== '').length + drawn.filter(t => t.letter === letter).length
+    const axisTitles = { x: count('x'), y: count('y') }
+    for (const p of panels) {
+      p.xTitle = [p.xTitle, ...sharedOf(p.rect, 'x')].filter(t => t !== '').join('|')
+      p.yTitle = [p.yTitle, ...sharedOf(p.rect, 'y')].filter(t => t !== '').join('|')
+    }
     const titles = owners.flatMap((o, i) => {
       if (o.kind !== 'panel-title') return []
       const box = gd.querySelector(`.infolayer .annotation[data-index="${i}"] .annotation-text-g`)?.getBoundingClientRect()
@@ -54,11 +93,11 @@ async function measureJs(page: Page, figure: api.ComposeResult): Promise<Layout>
     const cells = (figure.layout.meta as any).compose.panels.map((p: any) => ({
       x0: size.l + p.cell.x0 * size.w, x1: size.l + p.cell.x1 * size.w, y0: size.t + (1 - p.cell.y1) * size.h, y1: size.t + (1 - p.cell.y0) * size.h,
     }))
-    return { panels, titles, bars, legends, cells }
-  }, figure as any) as { panels: Measured[]; titles: Layout['titles']; bars: Rect[]; legends: Rect[]; cells: Rect[] }
+    return { panels, titles, bars, legends, cells, axisTitles }
+  }, figure as any) as { panels: Measured[]; titles: Layout['titles']; bars: Rect[]; legends: Rect[]; cells: Rect[]; axisTitles: { x: number; y: number } }
   const order = readingOrder(raw.panels.map(p => p.rect))
   const panels = order.map(i => raw.panels[i]!)
-  const observations: Layout['observations'] = { 'guides.colorbars': raw.bars.length }
+  const observations: Layout['observations'] = { 'guides.colorbars': raw.bars.length, 'axisTitles.x': raw.axisTitles.x, 'axisTitles.y': raw.axisTitles.y }
   panels.forEach((p, k) => {
     for (const key of ['grid', 'xTicks', 'yTicks', 'xTitle', 'yTitle'] as const) observations[`p${k + 1}.${key}`] = p[key]
   })
@@ -122,12 +161,73 @@ function rSelfChecks(r: Record<string, Layout>) {
   expect(each('long-axis-labels', 'xTicks')).toEqual([false, true, true, true])
   expect(each('long-axis-labels', 'yTicks')).toEqual([true, false, true, true])
   expect(each('long-axis-labels', 'longYTicks')).toEqual([true, false, true, false])
+  // Its one stretched x title shows along the bottom row and its one y title along the left column (spec §7.1).
+  expect(each('long-axis-labels', 'xTitle')).toEqual(['', '', 'mpg', 'mpg'])
+  expect(each('long-axis-labels', 'yTitle')).toEqual(['disp', '', 'disp', ''])
   const long = r['long-axis-labels']!
   const gutter = long.panels[1]!.x0 - long.panels[0]!.x1
   expect(Math.abs(gutter - Number(long.observations.shortLabelGutterPx))).toBeLessThan(1)
   expect(obs('collect-null-unit', 'guides.colorbars')).toBe(1)
   expect(obs('collect-multiple-null', 'guides.colorbars')).toBe(2)
   for (const c of CASES) if (c.js && !/p3_bar|p_guides/.test(c.r)) expect(obs(c.id, 'guides.colorbars'), `${c.id} colour bars`).toBe(0)
+}
+
+/**
+ * Renders a 2 × 2 composition and reads its interior gutter (the top row's second plot-area left less its first one's
+ * right) and every drawn y tick label of an interior plot that lies outside its gutter, between the plot area to its
+ * left and its own. The outer labels stand in the figure's fixed margin, which long labels can overflow (README,
+ * Differences), so they are not read.
+ */
+async function gutterOf(page: Page, built: { recipe: api.Recipe; sources: api.SourceMap }): Promise<{ gutter: number; outside: string[] }> {
+  const figure = api.composeRecipe(built.recipe, built.sources, { width: 960, height: 640 })
+  return await page.evaluate(async figure => {
+    const gd = document.getElementById('chart') as any
+    gd.style.width = '960px'; gd.style.height = '640px'
+    await (window as any).Plotly.react(gd, figure.data, figure.layout)
+    const fl = gd._fullLayout, svg = gd.querySelector('.main-svg').getBoundingClientRect()
+    const plots = Object.entries(fl._plots as Record<string, any>).filter(([, p]) => !p.mainplot).map(([id, p]) => ({
+      id, y: p.yaxis._id as string, x0: p.xaxis._offset, x1: p.xaxis._offset + p.xaxis._length, y0: p.yaxis._offset, y1: p.yaxis._offset + p.yaxis._length,
+    }))
+    const top = Math.min(...plots.map(p => p.y0))
+    const row = plots.filter(p => Math.abs(p.y0 - top) < 1).sort((a, b) => a.x0 - b.x0)
+    const outside: string[] = []
+    for (const p of plots) {
+      const beside = plots.filter(q => q.x1 <= p.x0 && q.y0 < p.y1 && q.y1 > p.y0)
+      if (beside.length === 0) continue
+      const left = Math.max(...beside.map(q => q.x1))
+      for (const t of Array.from(gd.querySelectorAll(`.yaxislayer-above .${p.y}tick text`)) as Element[]) {
+        if ((t.textContent ?? '').trim() === '') continue
+        const b = t.getBoundingClientRect(), x0 = b.x - svg.x, x1 = x0 + b.width
+        if (x0 < left - 0.5 || x1 > p.x0 + 0.5) outside.push(`${p.id} "${t.textContent}" at ${x0.toFixed(1)}–${x1.toFixed(1)}, gutter ${left.toFixed(1)}–${p.x0.toFixed(1)}`)
+      }
+    }
+    return { gutter: row[1]!.x0 - row[0]!.x1, outside }
+  }, figure as any) as { gutter: number; outside: string[] }
+}
+
+/**
+ * The JS self-checks of axis collection (axis-collection spec §7.1): the drawn titles, counted and read per plot as the
+ * R observer reads them, and the shortened-label control.
+ */
+async function jsSelfChecks(page: Page, js: Record<string, Layout | { failed: string }>, plots: ReturnType<typeof makePlots>) {
+  const layout = (id: string) => js[id] as Layout
+  const each = (id: string, key: string) => layout(id).panels.map((_, k) => layout(id).observations[`p${k + 1}.${key}`])
+  expect(each('long-axis-labels', 'xTitle')).toEqual(['', '', 'mpg', 'mpg'])
+  // R stretches its y title beside the long labels, in a margin sized to them. The JS margin is fixed and the long labels
+  // already overflow it, so a shared y title has no room and the kept plot keeps its own (spec §6.4; Task 14 ruling).
+  expect(each('long-axis-labels', 'yTitle')).toEqual(['disp', '', '', ''])
+  // Each collecting case draws one x and one y title in all: native ones and generated ones together.
+  for (const id of ['multi-cell-collect', 'long-axis-labels', 'empty-areas-collect']) {
+    expect([layout(id).observations['axisTitles.x'], layout(id).observations['axisTitles.y']], `${id} drawn axis titles`).toEqual([1, 1])
+  }
+  // The control, as R's (bench/r/parity.R): the same composition with every long tick label shortened. The labels
+  // collection hides take no room in the gutter, so it stays within 1 px, and the labels left fit their gutters.
+  const c = CASES.find(c => c.id === 'long-axis-labels')!
+  const yaxis = plots.p5l.layout!.yaxis as { tickvals: number[] }
+  const short = { ...plots.p5l, layout: { ...plots.p5l.layout, yaxis: { ...yaxis, ticktext: yaxis.tickvals.map(v => `a ${v}`) } } }
+  const long = await gutterOf(page, c.js!(plots, api)), control = await gutterOf(page, c.js!({ ...plots, p5l: short }, api))
+  expect(Math.abs(long.gutter - control.gutter), `gutter ${long.gutter.toFixed(1)} px with long labels, ${control.gutter.toFixed(1)} px shortened`).toBeLessThan(1)
+  expect([long.outside, control.outside]).toEqual([[], []])
 }
 
 it('benchmark-parity: 41 cases against R patchwork, each verdict equal to its declaration', () =>
@@ -165,6 +265,7 @@ it('benchmark-parity: 41 cases against R patchwork, each verdict equal to its de
     await writeFile(resolve(OUT, 'js-parity.json'), JSON.stringify(js, null, 1))
 
     rSelfChecks(r)
+    await jsSelfChecks(page, js, plots)
     for (const c of CASES.filter(c => c.js && /\b(p3|pw)\b/.test(c.r))) {
       expect(rAll[c.id]?.upstreamGuide?.observations['guides.colorbars'], c.id).toBeGreaterThan(0)
       expect(rows.find(row => row.id === c.id)?.upstreamGuide, c.id).toBeDefined()

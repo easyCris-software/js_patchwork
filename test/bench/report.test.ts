@@ -55,10 +55,12 @@ it('writes every section with one row per case', () => {
   expect(md).toMatch(/raster.*vector|vector.*raster/i) // fixture: dense output kinds differ
   expect(md).toContain('layout fixtures hide it on both engines except in the three guide-collection cases')
   expect(md).toContain('41 of 41 verdicts match their declarations')
+  expect(md.split('\n')[0]).toBe('# R patchwork vs js-patchwork (v0.3)') // axis-collection plan Task 14
+  expect(md).toContain('a plot shows a shared title when the title spans that plot\'s edge and no other plot lies between them')
   const withGuide = sampleInput()
   withGuide.parity[0] = { ...withGuide.parity[0]!, upstreamGuide: { verdict: 'partial', notes: ['guides.colorbars: R 1 vs JS 0'] } }
   const guideReport = renderReport(withGuide)
-  expect(guideReport).toContain('Upstream p3 guide enabled:** 17 match, 4 partial, 0 differs, 20 unsupported')
+  expect(guideReport).toContain('Upstream p3 guide enabled:** 19 match, 2 partial, 0 differs, 20 unsupported')
   expect(guideReport.split('\n').find(line => line.includes('| standard-addition |'))).toContain('guides.colorbars: R 1 vs JS 0')
   const off = sampleInput(); off.parity[0] = { ...off.parity[0]!, expected: 'match', verdict: 'partial' }
   const offMd = renderReport(off)
