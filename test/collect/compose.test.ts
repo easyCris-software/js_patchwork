@@ -300,7 +300,8 @@ describe('collection in compose', () => {
   })
 
   it('a stretched title with no room falls back to one native title per track (long-axis-labels, M4 gate)', () => {
-    const out = compose(wrap([p5l, p5l, p5l, p6], { ncol: 2, nrow: 2, axes: 'collect' }), size)
+    // At the fixed 60 px left margin: an automatic margin gives the title room (auto-margins plan, Task 4).
+    const out = compose(wrap([p5l, p5l, p5l, p6], { ncol: 2, nrow: 2, axes: 'collect' }), { ...size, margin: { l: 60 } })
     const yTitles = metaOf(out).panels.map(p => (out.layout[keyFromAxisId(p.axisMap.y!)] as Layout).title)
     expect(yTitles.map(t => (isObj(t) ? t.text : t))).toEqual(['disp', '', 'disp', ''])
     const runs = metaOf(out).collectedAxes!.filter(r => r.kind === 'titles' && r.letter === 'y')
@@ -324,8 +325,9 @@ describe('collection in compose', () => {
     expect(run.title).toBe('annotation')
     const note = (out.layout.annotations as Layout[])[metaOf(out).annotations.findIndex(o => o.kind === 'axis-title' && o.run === run.id)]!
     expect(-(note.xshift as number)).toBeGreaterThanOrEqual(edgeRoom(p5l, 'left', { labels: false, title: true })! - 3)
-    // with the default 60 px margin the same title cannot clear p5l's labels, so each row keeps its own (M4 gate)
-    const tight = compose(wrap([p1, p5l], { ncol: 1, axisTitles: 'collect' }), size)
+    // with a fixed 60 px margin the same title cannot clear p5l's labels, so each row keeps its own (M4 gate); an
+    // automatic margin would grow to give it room (auto-margins plan, Task 4)
+    const tight = compose(wrap([p1, p5l], { ncol: 1, axisTitles: 'collect' }), { ...size, margin: { l: 60 } })
     expect(metaOf(tight).collectedAxes!.find(r => r.kind === 'titles' && r.letter === 'y')).toBeUndefined()
     expect(metaOf(tight).panels.map(p => ((tight.layout[keyFromAxisId(p.axisMap.y!)] as Layout).title as Layout).text)).toEqual(['disp', 'disp'])
   })

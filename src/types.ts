@@ -51,7 +51,7 @@ export type Node = PanelNode | SpacerNode | CompositionNode
 export type ComposeWarningCode =
   | 'dropped-panels' | 'figure-key-conflict' | 'nested-annotation-ignored'
   | 'missing-source' | 'stale-override' | 'link-skipped' | 'sizes-not-equal' | 'tags-follow-order' | 'titles-differ' | 'render-failed'
-  | 'guides-crowded' | 'legends-merged' | 'axes-kept'
+  | 'guides-crowded' | 'legends-merged' | 'axes-kept' | 'margin-capped'
 export interface ComposeWarning { code: ComposeWarningCode; message: string; panels?: string[] }
 export interface ComposeOptions {
   gap?: { x?: number; y?: number }

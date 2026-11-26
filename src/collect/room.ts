@@ -20,11 +20,13 @@ const hasText = (title: Obj) => typeof title.text === 'string' && title.text.tri
 /** The breathing space a shrunk gap keeps beyond what survives in it, about patchwork's 5.5 pt panel spacing. */
 export const BREATHING_PX = 8
 
+/** A figure's axes, once per figure in a composition: the gaps, shared titles and margins all ask (Task 4). */
+const axesOf = (figure: Figure) => cachedFor('discoverAxes', figure, () => discoverAxes(figure))
 /** The axes of `figure` drawn on `side`, with their ids. */
 function axesOn(figure: Figure, side: Side): Array<{ id: string; axis: Obj }> {
   const letter = side === 'bottom' || side === 'top' ? 'x' : 'y'
   const layout: Obj = figure.layout ?? {}
-  return discoverAxes(figure)[letter].map(id => {
+  return axesOf(figure)[letter].map(id => {
     const a = layout[layoutKeyFor(layout, id)]
     return { id, axis: isObj(a) ? a : {} }
   }).filter(({ axis: a }) => (letter === 'x' ? (a.side === 'top' ? 'top' : 'bottom') : (a.side === 'right' ? 'right' : 'left')) === side)
@@ -286,7 +288,7 @@ export function edgeNeed(figure: Figure, side: 'left' | 'right', hidden: { label
   // drawn, so Plotly would place the y axis elsewhere; the estimate abstains rather than guess where.
   const layout: Obj = figure.layout ?? {}
   const drawn = (x: string) => isObj(layout[layoutKeyFor(layout, x)]) || figure.data.some(t => traceAxis(t, 'x') === x)
-  const xs = discoverAxes(figure).x.filter(drawn)
+  const xs = axesOf(figure).x.filter(drawn)
   // Unanchored, Plotly draws it against the first x axis a trace pairs it with (measured on both bundles), else the
   // first x axis drawn.
   const pairs = figure.data.filter(t => CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter') && traceAxis(t, 'y') === id).map(t => traceAxis(t, 'x'))

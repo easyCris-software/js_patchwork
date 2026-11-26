@@ -64,9 +64,12 @@ it('collected interior gaps shrink and every plotting area grows equally', () =>
 it('long-axis-labels: the interior gutter frees the long labels down to the surviving short ones', () => {
   const out = compose(wrap([p5l, p5l, p5l, p6], { ncol: 2, axes: 'collect' }), size)
   const [a, b] = panelsOf(out).map(p => p.rect)
+  // The plotting width at the margins compose sized (the outer long labels widen the left one: auto-margins, Task 4).
+  const margin = out.layout.margin as { l: number; r: number }, width = size.width - margin.l - margin.r
+  expect(margin.l).toBeGreaterThan(60)
   const before = Math.max(edgeRoom(p5l, 'left', { labels: false, title: false })!, edgeRoom(p6, 'left', { labels: false, title: false })!)
   const surviving = Math.max(edgeRoom(p5l, 'left', { labels: true, title: true })!, edgeRoom(p6, 'left', { labels: false, title: true })!)
-  expect((b!.x0 - a!.x1) * plotW).toBeCloseTo(shrunkGap(0.08 * plotW, before, surviving), 6)
+  expect((b!.x0 - a!.x1) * width).toBeCloseTo(shrunkGap(0.08 * width, before, surviving), 6)
 })
 
 it('nothing collected, nothing moves', () => {

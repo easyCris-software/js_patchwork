@@ -23,7 +23,8 @@ import { effectiveCollection } from './collect/options'
 import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
 import { collectablePanel, type AxisInput } from './collect/proof'
 import type { RunCell } from './collect/runs'
-import { collectedGaps, edgeRoom, numberOf, severalLines, titleClearance, titleSize, type RoomCell, type RoomContext } from './collect/room'
+import { collectedGaps, edgeNeed, edgeRoom, numberOf, severalLines, titleClearance, titleSize, type RoomCell, type RoomContext } from './collect/room'
+import { sizeMargins, type MarginCap, type MarginRequest, type SizedMargins } from './collect/margins'
 
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
@@ -76,6 +77,11 @@ export interface ComposeInternal {
    */
   drawnMargins?: { t: number; r: number; b: number; l: number }
   /**
+   * The automatic left and right margins `composeTree` sized for this pass (auto-margins plan, Task 4); a side the
+   * caller set in `ComposeOptions.margin` wins over it.
+   */
+  sizedMargins?: { l?: number; r?: number }
+  /**
    * Legend sizes, in px, the editor measured when it drew this recipe last (Task 18), by owner id: a panel (its own
    * legend) or the composition that starts a collect scope. A legend with one is planned at that size.
    */
@@ -110,10 +116,67 @@ export function placedPanelIds(top: CompositionNode): Set<string> {
 }
 
 export function composeTree(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal = {}): ComposeResult {
-  return withDataCache(() => composeTreeOnce(top, options, allowEmptyRoot, internal))
+  return withDataCache(() => {
+    // Automatic side margins (auto-margins plan, Task 4; design §5): compose at the caller's margins or the floors,
+    // size the sides the caller left open from what that layout's plots ask, and compose again only when a side
+    // changed. Each pass is a whole composition; only the returned one's warnings and metadata are kept.
+    const width = options.width ?? 700
+    const set = { l: options.margin?.l, r: options.margin?.r }
+    const solve = (requests: readonly MarginRequest[]) => sizeMargins(requests, { width, set, floors: DEFAULT_MARGIN })
+    const at = (pass: Pass) => pass.result.layout.margin as { l: number; r: number }
+    const differs = (sized: SizedMargins, pass: Pass) => sized.l !== at(pass).l || sized.r !== at(pass).r
+    const again = (sized: SizedMargins) => composeTreeOnce(top, options, allowEmptyRoot, { ...internal, sizedMargins: { l: sized.l, r: sized.r } })
+    const first = composeTreeOnce(top, options, allowEmptyRoot, internal)
+    let sized = solve(first.requests)
+    if (!differs(sized, first)) return withCaps(first.result, sized.capped)
+    let pass: Pass
+    try {
+      pass = again(sized)
+    } catch (error) {
+      // A valid layout stays usable: growth that leaves the tracks no room keeps the first one (design §5).
+      if (!exhausted(error)) throw error
+      return withCaps(first.result, exhaustion(first, sized))
+    }
+    // Checked against the final geometry: strips and gaps sized in pixels can move an inset edge. One conservative
+    // correction gives the requests left short no inset credit; either they fit then or the limits say why not.
+    const short = pass.requests.filter(q => (q.side === 'left' ? at(pass).l : at(pass).r) + q.inset * (width - at(pass).l - at(pass).r) < q.need - 1e-9)
+    if (short.length > 0) {
+      const next = solve(pass.requests.map(q => (short.includes(q) ? { ...q, inset: 0 } : q)))
+      if (differs(next, pass)) {
+        try { pass = again(next); sized = next } catch (error) { if (!exhausted(error)) throw error }
+      } else sized = next
+    }
+    return withCaps(pass.result, sized.capped)
+  })
 }
 
-function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal): ComposeResult {
+/** One composition pass: its figure and what its plots ask of the automatic side margins. */
+interface Pass { result: ComposeResult; requests: MarginRequest[] }
+/** Growth ran out of room for the tracks: the layout refused it (`invalid-size` from the track spans). */
+const exhausted = (error: unknown) => error instanceof ComposeError && error.code === 'invalid-size'
+/** The warnings when growth would leave the tracks no room: each side that wanted to grow keeps its first margin. */
+function exhaustion(first: Pass, sized: SizedMargins): MarginCap[] {
+  const kept = first.result.layout.margin as { l: number; r: number }
+  return (['left', 'right'] as const).flatMap(side => {
+    const wanted = side === 'left' ? sized.l : sized.r, applied = side === 'left' ? kept.l : kept.r
+    if (wanted === applied) return []
+    return [{ side, applied, requested: wanted, panels: [...new Set(first.requests.filter(q => q.side === side).map(q => q.id))], tracks: true }]
+  })
+}
+/** The figure with one `margin-capped` warning per automatic side growth could not satisfy. */
+function withCaps(result: ComposeResult, capped: ReadonlyArray<MarginCap & { tracks?: boolean }>): ComposeResult {
+  if (capped.length === 0) return result
+  const warnings: ComposeWarning[] = capped.map(c => ({
+    code: 'margin-capped',
+    message: c.tracks
+      ? `The ${c.side} margin stays at ${c.applied} px: the outer tick labels of ${c.panels.join(', ')} need ${c.requested} px, and a wider margin leaves the plots no room.`
+      : `The ${c.side} margin is capped at ${c.applied} px: the outer tick labels of ${c.panels.join(', ')} need ${c.requested} px.`,
+    panels: c.panels,
+  }))
+  return { ...result, warnings: [...result.warnings, ...warnings] }
+}
+
+function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmptyRoot: boolean, internal: ComposeInternal): Pass {
   const warnings: ComposeWarning[] = []
   const requestedGap = { x: options.gap?.x ?? DEFAULT_GAP.x, y: options.gap?.y ?? DEFAULT_GAP.y }
   const explicitGap = { x: options.gap?.x !== undefined, y: options.gap?.y !== undefined }
@@ -121,10 +184,14 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   // Guide strips (guides plan, Task 5): pixels become paper units of the plot area, which is what paper
   // coordinates measure. Legends stand in strips inside the plot area (M2), so nothing is taken from it for them.
   // The top margin's panel-title room is not known yet and is left out of the estimate.
+  // A side the caller sets wins; else the automatic size `composeTree` worked out for it (Task 4); else the default.
+  const marginOf = (side: 't' | 'r' | 'b' | 'l') => options.margin?.[side] ?? (side === 'l' || side === 'r' ? internal.sizedMargins?.[side] : undefined)
   const margin0 = (side: 't' | 'r' | 'b' | 'l') => {
-    const value = options.margin?.[side]
+    const value = marginOf(side)
     return value !== undefined && Number.isFinite(value) && value >= 0 ? value : DEFAULT_MARGIN[side]
   }
+  /** Reserved strips of collect scopes, in paper units: an axis beyond one does not face the figure's edge (Task 4). */
+  const scopeStrips: Rect[] = []
   const note0 = top.annotation ?? {}
   const plotPx = {
     width: Math.max(1, (options.width ?? 700) - margin0('l') - margin0('r')),
@@ -379,6 +446,9 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       warnings.push(crowd.warning); crowded.push(crowd); scopeCrowds.set(scope, crowd)
     }
     const area = { x0: container.x0, x1: container.x1 - r, y0: container.y0 + b, y1: container.y1 }
+    // A collect scope's strips are reserved: an axis beyond them does not stand in the margin (Task 4).
+    if (r > 0) scopeStrips.push({ x0: area.x1, x1: container.x1, y0: container.y0, y1: container.y1 })
+    if (b > 0) scopeStrips.push({ x0: container.x0, x1: container.x1, y0: container.y0, y1: area.y0 })
     // The guides stand beyond the axis labels of the scope's panels; a legend comes first, its bars below it.
     let frame: GuideFrame = {
       panel: area,
@@ -895,7 +965,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
 
   const base = { ...DEFAULT_MARGIN } as Record<keyof typeof DEFAULT_MARGIN, number>
   for (const side of ['t', 'r', 'b', 'l'] as const) {
-    const value = options.margin?.[side] ?? DEFAULT_MARGIN[side]
+    const value = marginOf(side) ?? DEFAULT_MARGIN[side]
     if (!Number.isFinite(value) || value < 0) throw new ComposeError('invalid-size', `Invalid ${side} margin: ${value}`)
     base[side] = value
   }
@@ -970,6 +1040,10 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     && Math.abs((a[0] as number) - (b[0] as number)) <= 1e-9 && Math.abs((a[1] as number) - (b[1] as number)) <= 1e-9
   const axisAt = (output: string) => (isObj(layout[keyFromAxisId(output)]) ? (layout[keyFromAxisId(output)] as Layout) : {})
   const plotW = Math.max(1, pageWidth - margin.l - margin.r), plotH = Math.max(1, pageHeight - margin.t - margin.b)
+  /** Shared side titles the automatic margins are sized for, by the kept member's placed index (Task 4). */
+  const titleNeeds: Array<{ placed: number; side: 'left' | 'right'; need: number; edge: number; span: [number, number] }> = []
+  /** `${placed index}|${side}` of every member a shared side title stands for. */
+  const sharedSides = new Set<string>()
   /**
    * The one annotation a wide title run draws (axis-collection spec §6.4): the kept axis's title, centred across the
    * members' plotting areas at the kept edge, clear of that edge's tick labels (`edgeRoom` without the title), in the
@@ -1008,6 +1082,12 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     const { offset, need, font } = clear
     const spans = e.members.map(m => drawnAxis(m.output, run.side).along)
     const mid = (Math.min(...spans.map(s => s[0])) + Math.max(...spans.map(s => s[1]))) / 2, edge = kept.edge
+    // The one title the margins are sized for (auto-margins plan, Task 4), kept even when it has no room yet: a wider
+    // automatic margin may give it one. Its members' native titles take no margin room of their own.
+    if (run.side === 'left' || run.side === 'right') {
+      titleNeeds.push({ placed: ids.indexOf(panelOfOutput(e.kept.output)), side: run.side, need, edge, span: [Math.min(...spans.map(s => s[0])), Math.max(...spans.map(s => s[1]))] })
+      for (const m of e.members) sharedSides.add(`${ids.indexOf(panelOfOutput(m.output))}|${run.side}`)
+    }
     const base = { text: own.text, xref: 'paper', yref: 'paper', showarrow: false, font }
     switch (run.side) {
       case 'bottom': return edge * plotH + margin.b < need ? undefined : { ...base, x: mid, y: edge, xanchor: 'center', yanchor: 'top', yshift: -offset }
@@ -1094,7 +1174,62 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   const writtenAxes = [...colourAxesOut.keys()].filter(id => !mergedAxes.has(id)).map(id => ({ id, ...axisOwners.get(id)! }))
   if (writtenAxes.length > 0) meta.colorAxes = writtenAxes
   layout.meta = { compose: meta }
-  return { data, layout, warnings }
+  return { result: { data, layout, warnings }, requests: outerRequests() }
+
+  /**
+   * What the automatic side margins must hold (auto-margins plan, Task 4; design §4): each placed plot whose drawn y
+   * axis on a side faces the figure's edge asks for the room its measured labels and native title need there, as
+   * the final axes draw them (labels collection hid take none; a title a shared one stands for takes none), and each
+   * shared side title asks for its clearance at its kept edge. An axis faces the edge when nothing of the figure lies
+   * between them over its whole span: no other plot's cell, spacer, collect-scope strip or (on the right) the plot's
+   * own guide strip. Empty design cells and an inset domain lend their room (`inset`).
+   */
+  function outerRequests(): MarginRequest[] {
+    const sides = (['left', 'right'] as const).filter(side => options.margin?.[side === 'left' ? 'l' : 'r'] === undefined)
+    if (sides.length === 0) return []
+    const spacers = slots.filter(s => s.kind === 'spacer').map(s => s.rect)
+    const EPS = 1e-9
+    const faces = (at: number, side: 'left' | 'right', edge: number, span: readonly [number, number], members: ReadonlySet<number>) => {
+      const own = placed[at]!
+      const blockers = [...placed.filter((_, j) => !members.has(j)).map(p => p.cell), ...spacers, ...scopeStrips]
+      if (side === 'right' && own.cell.x1 - own.rect.x1 > EPS) blockers.push({ x0: own.rect.x1, x1: own.cell.x1, y0: own.rect.y0, y1: own.rect.y1 })
+      return !blockers.some(b => b.y0 < span[1] - EPS && b.y1 > span[0] + EPS && (side === 'left' ? b.x0 < edge - EPS : b.x1 > edge + EPS))
+    }
+    const out: MarginRequest[] = []
+    const others = (i: number) => [...placed.filter((_, j) => j !== i).map(q => q.cell), ...spacers, ...scopeStrips]
+    /**
+     * The common grid case, without estimating anything: something covering the plot's whole height beside it on that
+     * side blocks any axis it draws there (an inset domain only moves the axis further in).
+     */
+    const interior = (i: number, side: 'left' | 'right') => {
+      const r = placed[i]!.rect
+      return others(i).some(b => b.y0 <= r.y0 + EPS && b.y1 >= r.y1 - EPS && (side === 'left' ? b.x0 < r.x0 - EPS : b.x1 > r.x1 + EPS))
+    }
+    placed.forEach((p, i) => {
+      for (const side of sides) {
+        if (interior(i, side)) continue
+        const probe = edgeNeed(p.node.figure, side, { labels: false, title: false }, baseFont, contextOf(p.node))
+        if (probe.kind !== 'measured' && probe.kind !== 'guess') continue
+        const outY = remapped[i]!.axisMap[probe.axis], outX = remapped[i]!.axisMap[probe.anchor]
+        if (outY === undefined || outX === undefined) continue
+        const drawn = axisAt(outY), title = drawn.title
+        const blanked = (isObj(title) ? title.text : title) === ''
+        const hidden = { labels: drawn.showticklabels === false && drawn.ticks === '', title: blanked || sharedSides.has(`${i}|${side}`) }
+        const need = edgeNeed(p.node.figure, side, hidden, baseFont, contextOf(p.node))
+        if (need.kind !== 'measured') continue
+        const x = domainOf(outX), edge = side === 'left' ? x[0] : x[1]
+        if (!faces(i, side, edge, domainOf(outY), new Set([i]))) continue
+        out.push({ id: ids[i]!, side, need: need.room, inset: side === 'left' ? edge : 1 - edge })
+      }
+    })
+    for (const t of titleNeeds) {
+      if (!sides.includes(t.side)) continue
+      const members = new Set([...sharedSides].filter(k => k.endsWith(`|${t.side}`)).map(k => Number(k.split('|')[0])))
+      if (!faces(t.placed, t.side, t.edge, t.span, members)) continue
+      out.push({ id: ids[t.placed]!, side: t.side, need: t.need, inset: t.side === 'left' ? t.edge : 1 - t.edge })
+    }
+    return out
+  }
 }
 
 const isObj = (v: unknown): v is Layout => typeof v === 'object' && v !== null && !Array.isArray(v)

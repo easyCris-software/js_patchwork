@@ -1,6 +1,10 @@
-// Sizing the left and right margins together from measured outer-label requests (auto-margins plan, Task 3).
+// Sizing the left and right margins together from measured outer-label requests (auto-margins plan, Tasks 3-4).
 import { describe, expect, it } from 'vitest'
 import { sizeMargins, type MarginRequest } from '../../src/collect/margins'
+import { edgeNeed, edgeRoom, titleClearance } from '../../src/collect/room'
+import { column, compose, composeRecipe, createRecipe, row, setAxisCollection, spacer, wrap, type ComposeResult } from '../../src/index'
+import type { Figure, Layout } from '../../src/types'
+import { p1, p5l, p6, size as figureSize } from './fixtures'
 
 const W = 960, floors = { l: 60, r: 20 }
 const size = (requests: MarginRequest[], set: { l?: number; r?: number } = {}, width = W) => sizeMargins(requests, { width, set, floors })
@@ -67,5 +71,153 @@ describe('sizeMargins: limits, fixed sides and the cap', () => {
   })
   it('an inset of 1 or more is no request a margin can meet', () => {
     expect(size([left('a', 210, 1)])).toEqual({ l: 60, r: 20, capped: [] })
+  })
+})
+
+// ---- Task 4: compose sizes its automatic side margins from the plots that face them.
+const marginOf = (out: ComposeResult) => out.layout.margin as { l: number; r: number; t: number; b: number }
+const titled = (out: ComposeResult, text: string) => ((out.layout.annotations ?? []) as Layout[]).filter(a => a.text === text)
+const nativeTitles = (out: ComposeResult, text: string) => Object.entries(out.layout)
+  .filter(([k, v]) => /^yaxis\d*$/.test(k) && typeof v === 'object' && ((v as Layout).title as Layout | undefined)?.text === text).length
+const COLLECT = { axes: 'collect', axisTitles: 'collect' } as const
+const longLabels = (options: Record<string, unknown> = {}) => compose(wrap([p5l, p5l, p5l, p6], { ncol: 2, nrow: 2, ...COLLECT }), { ...figureSize, ...options })
+const withY = (figure: Figure, extra: Layout): Figure => ({ ...figure, layout: { ...figure.layout, yaxis: { ...(figure.layout!.yaxis as Layout), ...extra } } })
+const withX = (figure: Figure, extra: Layout): Figure => ({ ...figure, layout: { ...figure.layout, xaxis: { ...(figure.layout!.xaxis as Layout), ...extra } } })
+/** p5l's left need: its tick labels plus its title's clearance, independently of compose. */
+const p5lNeed = () => {
+  const yaxis = p5l.layout!.yaxis as Layout
+  return titleClearance(edgeRoom(p5l, 'left', { labels: false, title: true })!, yaxis.title as Layout, 12)!.need
+}
+const domainOf = (out: ComposeResult, key: string) => ((out.layout[key] as Layout).domain as number[])
+
+describe('compose sizes the automatic side margins (Task 4)', () => {
+  it('long-axis-labels draws one shared y title at the default margin, sized from its labels and title', () => {
+    const out = longLabels()
+    expect(marginOf(out).l).toBe(Math.ceil(p5lNeed()))
+    expect(marginOf(out).r).toBe(20)
+    expect(titled(out, 'disp')).toHaveLength(1)
+    expect(nativeTitles(out, 'disp')).toBe(0)
+    expect(out.warnings.map(w => w.code)).not.toContain('margin-capped')
+  })
+  it('a margin the caller set is kept: 60 falls back to a native title per row, 260 shares one', () => {
+    const sixty = longLabels({ margin: { l: 60 } })
+    expect(marginOf(sixty).l).toBe(60)
+    expect(titled(sixty, 'disp')).toHaveLength(0)
+    expect(nativeTitles(sixty, 'disp')).toBe(2)
+    const wide = longLabels({ margin: { l: 260 } })
+    expect(marginOf(wide).l).toBe(260)
+    expect(titled(wide, 'disp')).toHaveLength(1)
+    expect(marginOf(longLabels({ margin: { l: 0 } })).l).toBe(0)
+  })
+  it('composeRecipe sizes the same margins, and a recipe margin wins per side over the host option', () => {
+    const recipe = setAxisCollection(createRecipe(['a', 'a', 'a', 'b'], { ncol: 2, nrow: 2 }), 'g1', 'collect', 'collect')
+    expect(marginOf(composeRecipe(recipe, { a: p5l, b: p6 }, figureSize))).toEqual(marginOf(longLabels()))
+    const right = withY(p5l, { side: 'right' })
+    const own = { ...createRecipe(['a']), options: { margin: { l: 70 } } }
+    expect(marginOf(composeRecipe(own, { a: right }, figureSize))).toMatchObject({ l: 70 })
+    expect(marginOf(composeRecipe(own, { a: right }, figureSize)).r).toBeGreaterThan(20)
+    const both = composeRecipe(own, { a: p5l }, { ...figureSize, margin: { l: 80, r: 30 } })
+    expect(marginOf(both)).toMatchObject({ l: 70, r: 30 })
+  })
+  it('labels that fit keep the floors: plain numbers, short tick text, pies, an empty recipe', () => {
+    const short = withY(p1, { tickvals: [100, 200], ticktext: ['a', 'b'] })
+    const pie: Figure = { data: [{ type: 'pie', labels: ['a', 'b'], values: [1, 2] }] }
+    for (const out of [compose(p1, figureSize), compose(wrap([p1, p1, p1, p6], { ncol: 2, ...COLLECT }), figureSize), compose(short, figureSize), compose(wrap([pie, pie]), figureSize)])
+      expect(marginOf(out)).toMatchObject({ l: 60, r: 20 })
+    expect(marginOf(composeRecipe(createRecipe([]), {}, figureSize))).toMatchObject({ l: 60, r: 20 })
+  })
+  it('a lone long-label plot grows to its labels and native title', () => {
+    const need = edgeNeed(p5l, 'left', { labels: false, title: false })
+    expect(need.kind).toBe('measured')
+    expect(marginOf(compose(p5l, figureSize)).l).toBe(Math.ceil((need as { room: number }).room))
+  })
+})
+
+describe('which plots face a side (Task 4)', () => {
+  it('an empty design cell lends its room; a spacer or a plot of the same width blocks', () => {
+    const empty = compose(wrap([p5l], { design: '#A', widths: [1, 20] }), figureSize)
+    const m = marginOf(empty), inset = domainOf(empty, 'xaxis')[0]!
+    expect(m.l).toBeGreaterThan(60)
+    expect(m.l).toBeLessThan(Math.ceil(p5lNeed()))
+    expect(m.l + inset * (figureSize.width - m.l - m.r)).toBeGreaterThanOrEqual(p5lNeed() - 1e-6)
+    expect(marginOf(compose(wrap([spacer(), p5l], { ncol: 2, widths: [1, 20] }), figureSize)).l).toBe(60)
+    expect(marginOf(compose(wrap([p1, p5l], { ncol: 2, widths: [1, 20] }), figureSize)).l).toBe(60)
+  })
+  it('a plot spanning rows is blocked by a neighbour along part of its edge; free along all of it, it grows', () => {
+    // Design letters follow the children: A is the long-label plot spanning both rows, B the neighbour in row 1.
+    expect(marginOf(compose(wrap([p5l, p1], { design: 'BA\n#A', widths: [1, 20] }), figureSize)).l).toBe(60)
+    expect(marginOf(compose(wrap([p5l], { design: '#A\n#A', widths: [1, 20] }), figureSize)).l).toBeGreaterThan(60)
+  })
+  it('a nested plot at the edge asks; a dropped plot asks nothing', () => {
+    expect(marginOf(compose(column(row(p5l, p1), p1), figureSize)).l).toBeGreaterThan(60)
+    const dropped = compose(wrap([p1, p5l], { design: 'A' }), figureSize)
+    expect(dropped.warnings.map(w => w.code)).toContain('dropped-panels')
+    expect(marginOf(dropped).l).toBe(60)
+  })
+  it('an inset domain lends its room: the margin plus the inset share fits the need', () => {
+    // 0.05 of the plotting width: too little alone at the 60 px floor (60 + 44 px), so the margin grows by the rest.
+    const out = compose(withX(p5l, { domain: [0.05, 1] }), figureSize)
+    const m = marginOf(out), inset = domainOf(out, 'xaxis')[0]!
+    expect(m.l).toBeGreaterThan(60)
+    expect(m.l).toBeLessThan(Math.ceil(p5lNeed()))
+    expect(m.l + inset * (figureSize.width - m.l - m.r)).toBeGreaterThanOrEqual(p5lNeed() - 1e-6)
+  })
+  it('the right side: a bare right axis grows; its own legend strip or a collected one blocks; a bottom legend does not', () => {
+    const right = withY(p5l, { side: 'right' })
+    expect(marginOf(compose(right, figureSize)).r).toBeGreaterThan(20)
+    // The bench plots turn their legends off; these show one.
+    const named = (figure: Figure, layout: Layout = {}): Figure => ({
+      data: ['a', 'b'].map(name => ({ ...figure.data[0]!, name, showlegend: true })), layout: { ...figure.layout, showlegend: true, ...layout },
+    })
+    const legendX = (out: ComposeResult) => Object.entries(out.layout).filter(([k]) => /^legend\d*$/.test(k)).map(([, v]) => v as Layout)
+    // Its own vertical legend stands in a strip right of the plot: shown by the legend's place past the domain.
+    const strip = compose(named(right), figureSize)
+    expect(legendX(strip).some(l => (l.x as number) >= domainOf(strip, 'xaxis')[1]! - 1e-9)).toBe(true)
+    expect(marginOf(strip).r).toBe(20)
+    // A horizontal legend stands below the plot, so the right side is still open.
+    const below = compose(named(right, { legend: { orientation: 'h' } }), figureSize)
+    expect(legendX(below).some(l => (l.y as number) < domainOf(below, 'yaxis')[0]!)).toBe(true)
+    expect(marginOf(below).r).toBeGreaterThan(20)
+    // A collected legend's strip stands right of the whole group.
+    const pooled = compose(wrap([named(p1), right], { ncol: 2, guides: 'collect' }), figureSize)
+    expect(legendX(pooled).some(l => (l.x as number) >= domainOf(pooled, 'xaxis2')[1]! - 1e-9)).toBe(true)
+    expect(marginOf(pooled).r).toBe(20)
+  })
+  it('both sides grow together (Review Focus 1)', () => {
+    const out = compose(row(p5l, withY(p5l, { side: 'right' })), figureSize)
+    expect(marginOf(out).l).toBeGreaterThan(60)
+    expect(marginOf(out).r).toBeGreaterThan(20)
+  })
+})
+
+describe('limits on automatic growth (Task 4)', () => {
+  it('caps a side at a third of the width and warns with the side, the applied and requested room, and the plots', () => {
+    const huge = withY(p5l, { tickvals: [100], ticktext: ['x'.repeat(400)] })
+    const out = compose(huge, figureSize)
+    expect(marginOf(out).l).toBe(320)
+    const capped = out.warnings.filter(w => w.code === 'margin-capped')
+    expect(capped).toHaveLength(1)
+    expect(capped[0]!.panels).toEqual(['panel-1'])
+    expect(capped[0]!.message).toMatch(/left margin.*320 px.*need/i)
+  })
+  it('a grown figure is one coherent pass: warnings appear once, and invalid caller margins still throw', () => {
+    // Two passes here (the margin grows): the dropped-panel warning is the returned pass's alone.
+    const out = compose(wrap([p5l, p1], { design: 'A' }), figureSize)
+    expect(marginOf(out).l).toBeGreaterThan(60)
+    expect(out.warnings.filter(w => w.code === 'dropped-panels')).toHaveLength(1)
+    expect(() => compose(p5l, { ...figureSize, margin: { l: -5 } })).toThrow(/Invalid l margin/)
+  })
+  it('growth that would leave no room for the tracks keeps the layout that fits, and warns', () => {
+    const scatter: Figure = { data: [{ type: 'scatter', mode: 'markers', x: [1, 2], y: [1, 2] }] }
+    const legend: Figure = { data: ['a', 'b'].map((c, i) => ({ type: 'scatter', mode: 'markers', name: c.repeat(13), x: [1, 2], y: [i, 2 - i] })) }
+    const at = (l: number | undefined, first = scatter) => compose(row(first, legend), { width: 700, gap: { x: 0.65 }, ...(l !== undefined && { margin: { l } }) })
+    // The fixture: 60 px fits; 220 px leaves the tracks no room (measured at f8e95bf).
+    expect(() => at(60)).not.toThrow()
+    expect(() => at(220)).toThrow(/leave no room/)
+    // Automatic growth for long labels on the scatter would need more: compose keeps the 60 px layout and warns.
+    const long = withY(p1, { tickvals: [100], ticktext: ['x'.repeat(40)] })
+    const out = at(undefined, long)
+    expect(marginOf(out).l).toBe(60)
+    expect(out.warnings.filter(w => w.code === 'margin-capped')).toHaveLength(1)
   })
 })
