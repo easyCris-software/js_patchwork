@@ -231,6 +231,14 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
         revert = true
         if (text !== undefined) warnings.push({ code: 'tags-follow-order', message: 'Tags follow panel order; edit tagLevels to change them.', panels: [owner.panel] })
         break
+      case 'axis-title': {
+        // A collected run's shared title (axis collection, Task 12): it is placed by compose, so a move snaps back;
+        // its text is every member's axis title, edited as one step.
+        if (moved) revert = true
+        const run = (meta.collectedAxes ?? []).find(c => c.id === owner.run)
+        if (text !== undefined && run) { note('axis-title'); ops.push(r => run.members.reduce((acc, m) => setAxisTitle(acc, m.panel, m.axis, textOrNull), r)) }
+        break
+      }
     }
   }
 
@@ -243,7 +251,11 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     const title = edit['title.text'] ?? (typeof edit.title === 'string' ? edit.title : undefined)
     if (title !== undefined) {
       note('axis-title')
-      ops.push(r => setAxisTitle(r, owner.panel, owner.axis, typeof title === 'string' && title !== '' ? title : null))
+      // The kept title of a collected title run stands for every member: an edit sets them all (Task 12).
+      const run = (meta.collectedAxes ?? []).find(c => c.kind === 'titles' && c.kept.panel === owner.panel && c.kept.axis === owner.axis)
+      const members = run ? run.members : [owner]
+      const value = typeof title === 'string' && title !== '' ? title : null
+      ops.push(r => members.reduce((acc, m) => setAxisTitle(acc, m.panel, m.axis, value), r))
     }
     const shown = isObj(ctx.figure.layout[axisKey]) ? (ctx.figure.layout[axisKey] as Obj) : {}
     const previous = Array.isArray(shown.range) ? shown.range : undefined

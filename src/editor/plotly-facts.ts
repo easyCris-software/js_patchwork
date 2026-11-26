@@ -61,8 +61,16 @@ export function liveAxisFacts(gd: HTMLElement, axisKey: string): AxisFacts | und
   // The title comes from the input layout: Plotly fills `_fullLayout` titles with its "Click to enter …" placeholder.
   const input = (gd as GraphDiv).layout?.[axisKey]?.title
   const title = typeof input === 'string' ? input : input?.text
-  if (typeof title === 'string' && title.trim() !== '') facts.title = title
+  if (!blankTitle(title)) facts.title = title as string
   return facts
+}
+
+/**
+ * Whether a title shows no text: missing, empty, whitespace, or the zero-width space the render copy gives a title a
+ * collected run blanked, so Plotly draws no "Click to enter …" placeholder there (axis collection, Task 12).
+ */
+export function blankTitle(text: unknown): boolean {
+  return typeof text !== 'string' || text.replace(/​/g, '').trim() === ''
 }
 
 /** The size annotation `index` was drawn at (its text box on the page), as fractions of the plotting area. */

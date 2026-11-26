@@ -1,9 +1,15 @@
 import { expect, it } from 'vitest'
-import { liveAnnotationSize, liveAxisFacts, liveRange } from '../../src/editor/plotly-facts'
+import { blankTitle, liveAnnotationSize, liveAxisFacts, liveRange } from '../../src/editor/plotly-facts'
 
 /** A graph div as Plotly leaves it: `_fullLayout` carries the placeholder title of an untitled axis. */
 const gd = (full: Record<string, unknown>, layout: Record<string, unknown> = {}) =>
   ({ _fullLayout: full, layout } as unknown as HTMLElement)
+
+it('a zero-width or blank title is no title (axis collection, Task 12)', () => {
+  expect([blankTitle('​'), blankTitle(' '), blankTitle(undefined), blankTitle(''), blankTitle('mpg')]).toEqual([true, true, true, true, false])
+  const blanked = gd({ xaxis: { type: 'linear', title: { text: '​' } } }, { xaxis: { title: { text: '​' } } })
+  expect(liveAxisFacts(blanked, 'xaxis')).toEqual({ type: 'linear' })
+})
 
 it("M3 fix: never reports Plotly's placeholder as an axis title", () => {
   const untitled = gd({ xaxis: { type: 'linear', title: { text: 'Click to enter X axis title' } } }, { xaxis: {} })

@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
-import { afterRender } from '../serve'
-import { applyOp, command, dragZoom, recipeJson, saveAndReopen } from './helpers'
+import { afterRender, clickText } from '../serve'
+import { applyOp, command, dragZoom, exportSvg, recipeJson, saveAndReopen, textCentre, typeInto } from './helpers'
 
 /** Each panel's saved x and y ranges. */
 type Saved = Record<'p2' | 'p3' | 'p4' | 'p5', { x?: unknown[]; y?: unknown[] }>
@@ -146,4 +146,28 @@ export async function editorCollectCommand(page: Page) {
   expect(await page.evaluate(() => __editor.recipe.root.layout.axes)).toBeUndefined()
   await afterRender(page, () => page.evaluate(() => (window as any).__gate.release()))
   expect(await page.evaluate(() => __editor.collectAxes('collect'))).toEqual({ ok: true, warnings: [] })
+}
+
+/**
+ * The shared title stands for every member: editing it sets all four titles in one undo step, a drag snaps it back,
+ * and no blanked member shows a "Click to enter" placeholder, in the page or the export (axis-collection plan,
+ * Task 12).
+ */
+export async function editorCollectTitles(page: Page) {
+  await collectAll(page)
+  const titles = () => page.evaluate(() => ['p2', 'p3', 'p4', 'p5'].map(p => __api.findPanel(__editor.recipe, p).axes?.x?.title))
+  await clickText(page, 'mpg')
+  await typeInto(page, 'Miles')
+  expect(await titles()).toEqual(['Miles', 'Miles', 'Miles', 'Miles'])
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  expect(await titles()).toEqual([undefined, undefined, undefined, undefined])
+  const before = (await textCentre(page, 'mpg'))!
+  await afterRender(page, async () => {
+    await page.mouse.move(before.x, before.y); await page.mouse.down()
+    await page.mouse.move(before.x + 40, before.y - 60, { steps: 8 }); await page.mouse.up()
+  })
+  const after = (await textCentre(page, 'mpg'))!
+  expect(Math.abs(after.x - before.x) + Math.abs(after.y - before.y), 'the shared title snaps back').toBeLessThan(1)
+  expect(await page.evaluate(() => Array.from(document.querySelectorAll('.jsp-plot svg text')).map(t => t.textContent).filter(t => t?.startsWith('Click to enter') && t.includes('axis title')))).toEqual([]) // the figure's own title placeholder is the editor's, not collection's
+  expect(await exportSvg(page)).not.toContain('Click to enter')
 }

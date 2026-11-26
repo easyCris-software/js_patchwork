@@ -84,6 +84,19 @@ export function renderCopy(figure: ComposeResult, recipe: Recipe, sources: Sourc
     const own = typeof title === 'object' && title !== null ? (title as Record<string, unknown>) : typeof title === 'string' ? { text: title } : {}
     layout.title = { ...own, subtitle: { text: '\u200b' } }
   }
+  // An axis title a collected run blanked (axis collection, Task 12) gets the same zero-width space, so the edit
+  // config draws no "Click to enter \u2026 axis title" placeholder there: every member of a shared title, every member
+  // but the kept one of a native one. Only the drawn copy changes.
+  for (const run of meta.collectedAxes ?? []) {
+    if (run.kind !== 'titles') continue
+    for (const m of run.members) {
+      if (run.title === 'native' && m === run.kept) continue
+      const key = keyFromAxisId(m.output), axis = layout[key]
+      if (typeof axis !== 'object' || axis === null) continue
+      const title = (axis as Record<string, unknown>).title
+      layout[key] = { ...(axis as Layout), title: { ...(typeof title === 'object' && title !== null ? title : {}), text: '\u200b' } }
+    }
+  }
   layout.uirevision = state.document
   layout.selectionrevision = `${state.document}|${state.selectionEpoch}`
   layout.editrevision = state.generation

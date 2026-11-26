@@ -1,8 +1,22 @@
 import { expect, it } from 'vitest'
 import { arrangeLayout, copyOptions, exportCopy, renderCopy, traceUid } from '../../src/editor/render-copy'
-import { composeRecipe, createRecipe, swapNodes } from '../../src/index'
+import { composeRecipe, createRecipe, setAxisCollection, swapNodes } from '../../src/index'
 import { deepFreeze } from '../helpers'
 import { sources } from '../recipe/fixtures'
+import { p1 } from '../collect/fixtures'
+
+it('a blanked member title is a zero-width space in the drawn copy only (axis collection, Task 12)', () => {
+  const both = setAxisCollection(createRecipe(['a', 'a', 'a', 'a'], { ncol: 2 }), 'g1', 'collect')
+  const keepTitles = setAxisCollection(createRecipe(['a', 'a'], { ncol: 1 }), 'g1', 'collect', 'collect')
+  const s = { a: p1 }
+  const shared = composeRecipe(both, s), copy = renderCopy(shared, both, s, { document: 'd', selectionEpoch: 0, generation: 1 })
+  const keys = ['xaxis', 'xaxis2', 'xaxis3', 'xaxis4', 'yaxis', 'yaxis2', 'yaxis3', 'yaxis4']
+  for (const k of keys) expect((copy.layout[k] as any).title.text).toBe('​') // every member of a shared title
+  for (const k of keys) expect((shared.layout[k] as any).title.text).toBe('') // the canonical figure stays blank
+  const native = composeRecipe(keepTitles, s), drawn = renderCopy(native, keepTitles, s, { document: 'd', selectionEpoch: 0, generation: 1 })
+  expect((drawn.layout.xaxis as any).title.text).toBe('​') // the blanked upper plot
+  expect((drawn.layout.xaxis2 as any).title.text).toBe('mpg') // the kept native title
+})
 
 it('shares trace coordinates and owns mutable options on both copy paths', () => {
   const x = [1,2], y = new Float64Array([3,4]), range = [0,10], colors = ['red','blue']

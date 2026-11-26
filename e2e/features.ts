@@ -57,6 +57,7 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-collect-command', area: 'editor', title: 'Collect axes on the selected group in one step' },
   { id: 'editor-collect-zoom', area: 'editor', title: 'A zoom on any collected plot moves its whole run, in one undo step' },
   { id: 'editor-collect-lifecycle', area: 'editor', title: 'Collected runs re-decide after edits, refreshes and copies' },
+  { id: 'editor-collect-titles', area: 'editor', title: 'A shared axis title edits every plot it stands for' },
   { id: 'editor-colour-axis-drag', area: 'editor', title: "Drag a shared colour axis's bar" },
   { id: 'editor-undo-redo', area: 'editor', title: 'Undo and redo' },
   { id: 'editor-save-reopen', area: 'editor', title: 'Save and reopen' },

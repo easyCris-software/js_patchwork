@@ -5,7 +5,7 @@ import { useBrowser, withEditor } from './serve'
 
 useBrowser()
 
-const IDS = ['editor-collect-command', 'editor-collect-zoom', 'editor-collect-lifecycle']
+const IDS = ['editor-collect-command', 'editor-collect-zoom', 'editor-collect-lifecycle', 'editor-collect-titles']
 
 describe.each(['plotly2', 'plotly4'])('axis collection in the editor with %s', bundle => {
   for (const id of IDS) it(id, () => withEditor(bundle, EDITOR_CHECKS[id]!.run, EDITOR_CHECKS[id]!.opts))

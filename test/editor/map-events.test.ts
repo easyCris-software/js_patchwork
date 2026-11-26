@@ -7,6 +7,7 @@ import {
 import type { AnnotationOwner, ComposeMeta } from '../../src/types'
 import { fig } from '../helpers'
 import { collectedBarsRecipe, collectedBarsSources, sources } from '../recipe/fixtures'
+import { p1 } from '../collect/fixtures'
 
 const context = (recipe: Recipe, s: SourceMap = sources()): MapContext => ({ recipe, figure: composeRecipe(recipe, s), sources: s, facts: () => undefined })
 const meta = (ctx: MapContext) => (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
@@ -42,6 +43,27 @@ it('autoscale decides per member: a fixed source gets auto, an automatic one is 
   const ctx = context(zoomed, s)
   const edit = mapEvent(relayout({ 'xaxis.autorange': true }), ctx)
   expect(rangesOf(edit.apply!(zoomed), ['p2', 'p3'])).toEqual({ 'p2|x': undefined, 'p3|x': 'auto' })
+})
+
+const titlesOf = (r: Recipe, panels: string[]) => Object.fromEntries(panels.map(id => [`${id}|x`, findPanel(r, id).axes?.x?.title]))
+
+it('editing the shared x title sets all four title overrides, in one step (axis collection, Task 12)', () => {
+  const r = setAxisCollection(createRecipe(['a', 'a', 'a', 'a'], { ncol: 2 }), 'g1', 'collect')
+  const ctx = context(r, { a: p1 })
+  const i = meta(ctx).annotations.findIndex((o, k) => o.kind === 'axis-title' && (ctx.figure.layout.annotations as any[])[k].text === 'mpg')
+  const edit = mapEvent(relayout({ [`annotations[${i}].text`]: 'Miles per gallon' }), ctx)
+  expect(titlesOf(edit.apply!(r), ['p2', 'p3', 'p4', 'p5'])).toEqual({ 'p2|x': 'Miles per gallon', 'p3|x': 'Miles per gallon', 'p4|x': 'Miles per gallon', 'p5|x': 'Miles per gallon' })
+  expect(mapEvent(relayout({ [`annotations[${i}].x`]: 0.3 }), ctx)).toMatchObject({ apply: null, revert: true }) // a shared title does not move
+})
+
+it('editing a kept native title sets its run, and another run with the same text is not touched', () => {
+  const bold = { ...p1, layout: { ...p1.layout, xaxis: { ...(p1.layout!.xaxis as object), title: { text: 'mpg', font: { size: 16 } } } } }
+  const r = setAxisCollection(createRecipe(['a', 'b', 'a', 'b'], { ncol: 2 }), 'g1', 'keep', 'collect')
+  const ctx = context(r, { a: p1, b: bold })
+  const run = meta(ctx).collectedAxes!.find(c => c.kind === 'titles' && c.letter === 'x' && c.kept.panel === 'p4')!
+  expect(run.title).toBe('native')
+  const edit = mapEvent(relayout({ [`${keyFromAxisId(run.kept.output)}.title.text`]: 'km' }), ctx)
+  expect(titlesOf(edit.apply!(r), ['p2', 'p3', 'p4', 'p5'])).toEqual({ 'p2|x': 'km', 'p3|x': undefined, 'p4|x': 'km', 'p5|x': undefined })
 })
 
 it('maps note text, note drags in panel-local coordinates, and an emptied note to a removal', () => {
