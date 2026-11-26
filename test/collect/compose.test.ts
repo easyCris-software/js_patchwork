@@ -11,6 +11,9 @@ const metaOf = (out: ComposeResult) => (out.layout.meta as { compose: ComposeMet
 const isObj = (v: unknown): v is Layout => typeof v === 'object' && v !== null && !Array.isArray(v)
 const tied = (out: ComposeResult) => Object.entries(out.layout).filter(([k, v]) => /^[xy]axis\d*$/.test(k) && isObj(v) && 'matches' in v)
 const axisRunsOf = (out: ComposeResult) => metaOf(out).collectedAxes!.filter(r => r.kind === 'axes')
+/** The figure with extra settings on its x and y axes. */
+const withXY = (figure: Figure, x: Layout, y: Layout): Figure =>
+  ({ ...figure, layout: { ...figure.layout, xaxis: { ...(figure.layout?.xaxis as Layout), ...x }, yaxis: { ...(figure.layout?.yaxis as Layout), ...y } } })
 
 describe('collection in compose', () => {
   it('a collected 2 × 2 hides interior labels, ties each run and records it', () => {
@@ -137,6 +140,45 @@ describe('collection in compose', () => {
     const titleRuns = metaOf(out).collectedAxes!.filter(r => r.kind === 'titles')
     expect(titleRuns.map(r => r.title)).toEqual(['annotation', 'annotation'])
     expect(shared.map(s => (s.owner as { run: string }).run).sort()).toEqual(titleRuns.map(r => r.id).sort())
+  })
+
+  it('a shared title stands at the drawn axes: the members\' domains, not their cells (review P2)', () => {
+    const inset = withXY(p1, { domain: [0.3, 0.9] }, { domain: [0.25, 1] })
+    const out = compose(wrap([inset, inset, inset, inset], { ncol: 2, axisTitles: 'collect' }), size)
+    const notes = out.layout.annotations as Layout[]
+    const note = (text: string) => notes[metaOf(out).annotations.findIndex((o, i) => o.kind === 'axis-title' && notes[i]!.text === text)]!
+    const domain = (panel: number, letter: 'x' | 'y') => (out.layout[keyFromAxisId(metaOf(out).panels[panel]!.axisMap[letter]!)] as Layout).domain as [number, number]
+    expect(note('mpg').x).toBeCloseTo((domain(2, 'x')[0] + domain(3, 'x')[1]) / 2, 12)
+    expect(note('mpg').y).toBeCloseTo(domain(2, 'y')[0], 12)
+    expect(note('disp').y).toBeCloseTo((domain(2, 'y')[0] + domain(0, 'y')[1]) / 2, 12)
+    expect(note('disp').x).toBeCloseTo(domain(0, 'x')[0], 12)
+  })
+
+  it('an explicit title standoff sets the shared title\'s distance past the labels, as it does natively (review P2)', () => {
+    const shift = (standoff?: number) => {
+      const p = standoff === undefined ? p1 : withXY(p1, { title: { text: 'mpg', standoff } }, {})
+      const out = compose(wrap([p, p], { ncol: 2, axisTitles: 'collect' }), { ...size, margin: { b: 160 } })
+      const notes = out.layout.annotations as Layout[]
+      return -(notes[metaOf(out).annotations.findIndex((o, i) => o.kind === 'axis-title' && notes[i]!.text === 'mpg')]!.yshift as number)
+    }
+    const labels = edgeRoom(p1, 'bottom', { labels: false, title: true })! - 6
+    expect([shift(0), shift(75)]).toEqual([labels, labels + 75])
+    expect(shift()).toBe(labels + 3)
+  })
+
+  it('labels whose size cannot be estimated keep titles native and the gap as it was (review P2)', () => {
+    for (const [name, x] of [
+      ['rotated', { tickangle: 45 }], ['multi-line', { tickvals: [15, 25], ticktext: ['fifteen<br>mpg', '25'] }],
+      ['strings Plotly may rotate', { type: 'category' }], ['default date labels', { type: 'date' }],
+    ] as const) {
+      const p = withXY(p1, x, {})
+      expect(edgeRoom(p, 'bottom', { labels: false, title: true }), name).toBeUndefined()
+      const out = compose(wrap([p, p, p, p], { ncol: 2, axisTitles: 'collect' }), size)
+      expect(metaOf(out).collectedAxes!.filter(r => r.letter === 'x').map(r => r.title), name).toEqual(['native', 'native'])
+    }
+    expect(edgeRoom(withXY(p1, { tickangle: 0 }, {}), 'bottom', { labels: false, title: true })).toBeDefined()
+    expect(edgeRoom(withXY(p1, { type: 'date', tickformat: '%Y' }, {}), 'bottom', { labels: false, title: true })).toBeDefined()
+    expect(edgeRoom(withXY(p1, {}, { tickangle: -30 }), 'left', { labels: false, title: true })).toBeUndefined()
   })
 
   it('a shared title that would leave the figure stays native: one plot per column keeps its own (Task 9, M4 gate)', () => {

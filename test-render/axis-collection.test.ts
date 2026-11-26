@@ -237,6 +237,41 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
     }
   }))
 
+  it('shared titles stand at the drawn axes, honour standoff, and never meet tick labels (review P2)', () => open(async page => {
+    const measure = (out: ComposeResult) => page.evaluate(async f => {
+      const gd = document.getElementById('chart') as any
+      await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+      const g = gd.getBoundingClientRect(), fl = gd._fullLayout
+      const box = (el: Element) => { const r = el.getBoundingClientRect(); return { l: r.left - g.left, t: r.top - g.top, r: r.right - g.left, b: r.bottom - g.top } }
+      const titles = Array.from(gd.querySelectorAll('.infolayer .annotation')).filter((el: any) => el.textContent === 'mpg').map(el => box(el as Element))
+      const natives = Array.from(gd.querySelectorAll('.infolayer [class*="xtitle"]')).filter((el: any) => el.textContent === 'mpg').map(el => box(el as Element))
+      const labels = Array.from(gd.querySelectorAll('.xaxislayer-above [class*="tick"] text')).filter((t: any) => t.textContent !== '').map(t => box(t as Element))
+      const plots = Object.values(fl._plots as Record<string, any>).map(p => ({ l: p.xaxis._offset, r: p.xaxis._offset + p.xaxis._length, b: p.yaxis._offset + p.yaxis._length }))
+      ;(window as any).Plotly.purge(gd)
+      return { titles, natives, labels, plots }
+    }, out as any)
+    // Inset domains: centred on the drawn span, just past the drawn edge's labels (3 px), not the cell's.
+    const inset = withAxes(p1, { domain: [0.3, 0.9] }, { domain: [0.25, 1] })
+    const a = await measure(compose(wrap([inset, inset, inset, inset], { ncol: 2, axisTitles: 'collect' }), size))
+    expect(a.titles).toHaveLength(1)
+    const span = { l: Math.min(...a.plots.map(p => p.l)), r: Math.max(...a.plots.map(p => p.r)), b: Math.max(...a.plots.map(p => p.b)) }
+    expect(Math.abs(centreX(a.titles[0]!) - (span.l + span.r) / 2), 'centred on the drawn axes').toBeLessThan(1)
+    const below = a.labels.filter(l => l.t >= span.b - 1)
+    expect(a.titles[0]!.t - Math.max(...below.map(l => l.b)), 'just past the labels').toBeGreaterThanOrEqual(0)
+    expect(a.titles[0]!.t - Math.max(...below.map(l => l.b)), 'just past the labels').toBeLessThan(8)
+    // standoff 0 and 75 differ by 75 px, as native titles do.
+    const at = async (standoff: number) => {
+      const p = withAxes(p1, { title: { text: 'mpg', standoff } }, {})
+      return (await measure(compose(wrap([p, p], { ncol: 2, axisTitles: 'collect' }), { ...size, margin: { b: 160 } }))).titles[0]!.t
+    }
+    expect((await at(75)) - (await at(0)), 'standoff moves the title').toBeCloseTo(75, 0)
+    // Rotated labels, with room to spare: the title stays native, as Plotly places it, clear of every label.
+    const turned = withAxes(p1, { tickangle: 60 }, {})
+    const c = await measure(compose(wrap([turned, turned, turned, turned], { ncol: 2, axisTitles: 'collect' }), { ...size, margin: { b: 200 } }))
+    expect(c.titles, 'no generated title beside rotated labels').toEqual([])
+    for (const t of c.natives) expect(c.labels.filter(l => overlaps(t, l)), 'a title meets a tick label').toEqual([])
+  }))
+
   // ---- Topology (spec §7.2; Task 15). Each case is decided from what the DOM draws.
   it('top and right axes keep the topmost and rightmost labels, and their titles stand on those edges', () => open(async page => {
     const p = withAxes(p1, { side: 'top' }, { side: 'right' })

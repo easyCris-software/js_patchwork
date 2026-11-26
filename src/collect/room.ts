@@ -1,4 +1,5 @@
 import { layoutKeyFor } from '../axes'
+import { cachedFor } from '../data'
 import { CARTESIAN_TRACE_TYPES, discoverAxes } from '../remap'
 import { textWidth } from '../text'
 import type { Area, Figure, Trace } from '../types'
@@ -35,18 +36,52 @@ function widest(labels: Iterable<string>, size: number): number {
   return max
 }
 
+/** The distinct strings among an array's values, read once per array in a composition (review: no repeated scans). */
+const stringsIn = (values: unknown[]) => cachedFor('strings', values, () => {
+  const found = new Set<string>()
+  for (const v of values) if (typeof v === 'string') found.add(v)
+  return [...found]
+})
+/** The distinct strings among a figure's cartesian traces' `x` or `y` data. */
+function dataStrings(figure: Figure, key: 'x' | 'y'): string[] {
+  const all = new Set<string>()
+  for (const t of figure.data) {
+    const values = (t as Trace)[key]
+    if (!CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter') || !Array.isArray(values)) continue
+    for (const s of stringsIn(values as unknown[])) all.add(s)
+  }
+  return [...all]
+}
+
 /** The widest y tick label, in px: `ticktext` when given, category strings, else four characters at 0.6 em. */
 function yLabelWidth(figure: Figure, axis: Obj, base: number): number | undefined {
   const size = fontSize(axis.tickfont, base)
   if (Array.isArray(axis.ticktext)) return widest(axis.ticktext.map(t => String(t)), size)
   if (axis.type === 'date' || axis.type === 'multicategory') return undefined
-  const strings = new Set<string>()
-  for (const t of figure.data) {
-    if (!CARTESIAN_TRACE_TYPES.includes(typeof t.type === 'string' ? t.type : 'scatter') || !Array.isArray((t as Trace).y)) continue
-    for (const v of (t as Trace).y as unknown[]) if (typeof v === 'string') strings.add(v)
-  }
-  if (axis.type === 'category' || strings.size > 0) return widest(strings, size)
+  const strings = dataStrings(figure, 'y')
+  if (axis.type === 'category' || strings.length > 0) return widest(strings, size)
   return 0.6 * size * 4
+}
+
+/** Labels Plotly draws rotated: an explicit angle off the horizontal. */
+const rotated = (axis: Obj) => typeof axis.tickangle === 'number' && axis.tickangle % 180 !== 0
+const autoAngle = (axis: Obj) => axis.tickangle === undefined || axis.tickangle === 'auto'
+const BREAK = /<br\s*\/?>|\n/i
+
+/**
+ * The height of x tick labels, in px, when it can be estimated: one line of 1.5 em. Undefined for labels that can draw
+ * taller (review P2): several lines, strings Plotly may rotate to fit (`ticktext`, a category axis or string data at the
+ * automatic angle), and date labels without a `tickformat`, which Plotly can draw on two lines.
+ */
+function xLabelHeight(figure: Figure, axis: Obj, base: number): number | undefined {
+  const lines = [...(Array.isArray(axis.ticktext) ? axis.ticktext : []), axis.tickformat]
+  if (lines.some(t => typeof t === 'string' && BREAK.test(t))) return undefined
+  if (axis.type === 'date' && typeof axis.tickformat !== 'string') return undefined
+  if (autoAngle(axis)) {
+    if (Array.isArray(axis.ticktext) || axis.type === 'category' || axis.type === 'multicategory') return undefined
+    if (dataStrings(figure, 'x').length > 0) return undefined
+  }
+  return 1.5 * fontSize(axis.tickfont, base)
 }
 
 /**
@@ -54,7 +89,8 @@ function yLabelWidth(figure: Figure, axis: Obj, base: number): number | undefine
  * outside tick marks (their `ticklen`, 5 by default), tick labels (a line of 1.5 em for x; for y the widest label,
  * from `ticktext`, category strings or four characters at 0.6 em), the title (1.4 em at the title font plus 4 px) and
  * 6 px of padding; 0 when nothing is drawn there. `hidden.labels` drops the labels and their tick marks, as a collected
- * axis does; `hidden.title` drops the title. Undefined when the labels cannot be estimated (a date or multicategory
+ * axis does; `hidden.title` drops the title. Undefined when the labels cannot be estimated (rotated labels, x labels
+ * that can draw taller than a line (`xLabelHeight`), or a date or multicategory
  * y axis without `ticktext`), so the gap keeps its size. Fonts not set on the axis follow the figure font `base`
  * (12 px by default), as Plotly draws them: tick labels at `base`, titles at `titleSize(base)`.
  */
@@ -66,7 +102,8 @@ export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; 
     const ticks = !hidden.labels && (axis.ticks === 'outside') ? finite(axis.ticklen, 5) : 0
     let labels = 0
     if (labelsShown) {
-      const width = side === 'bottom' || side === 'top' ? 1.5 * fontSize(axis.tickfont, base) : yLabelWidth(figure, axis, base)
+      if (rotated(axis)) return undefined
+      const width = side === 'bottom' || side === 'top' ? xLabelHeight(figure, axis, base) : yLabelWidth(figure, axis, base)
       if (width === undefined) return undefined
       labels = width
     }

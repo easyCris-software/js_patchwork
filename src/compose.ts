@@ -959,37 +959,50 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
    * title's own font (14 px by default, as Plotly's axis titles). Undefined, so the title stays native, when the tick
    * room cannot be estimated or the title would leave the figure.
    */
-  const sharedTitle = (run: PlannedTitleRun, e: { kept: { output: string }; members: { output: string }[] }, keptAt: number): Layout | undefined => {
-    const p = placed[keptAt]!, title = axisAt(e.kept.output).title
+  const sharedTitle = (run: PlannedTitleRun, e: { kept: { output: string }; members: { output: string }[] }): Layout | undefined => {
+    const title = axisAt(e.kept.output).title
     const own = isObj(title) ? title : typeof title === 'string' ? { text: title } : undefined
     if (own === undefined || typeof own.text !== 'string') return undefined
-    // It clears the widest tick labels on the kept edge: every member whose plot ends on that edge, with its labels as
-    // they will draw (M2 gate, both reviewers).
-    const onEdge = (q: Rect) => {
-      const r0 = p.rect, near = (a: number, b: number) => Math.abs(a - b) <= 1e-9
-      return run.side === 'bottom' ? near(q.y0, r0.y0) : run.side === 'top' ? near(q.y1, r0.y1) : run.side === 'left' ? near(q.x0, r0.x0) : near(q.x1, r0.x1)
-    }
-    const rooms = e.members.flatMap(m => {
-      const at = ids.indexOf(panelOfOutput(m.output))
-      return onEdge(placed[at]!.rect) ? [edgeRoom(placed[at]!.node.figure, run.side, { labels: axisAt(m.output).showticklabels === false, title: true }, baseFont)] : []
-    })
+    // Where the axes are drawn (review P2): each member's span along the run and its edge on the run's side, from its
+    // remapped axis domains, so an inset domain moves the title with the plot.
+    const kept = drawnAxis(e.kept.output, run.side)
+    // It clears the widest tick labels on the kept edge: every member drawn on that edge, with its labels as they will
+    // draw (M2 gate, both reviewers).
+    const rooms = e.members.flatMap(m => (Math.abs(drawnAxis(m.output, run.side).edge - kept.edge) <= 1e-9
+      ? [edgeRoom(placed[ids.indexOf(panelOfOutput(m.output))]!.node.figure, run.side, { labels: axisAt(m.output).showticklabels === false, title: true }, baseFont)]
+      : []))
     if (rooms.some(v => v === undefined)) return undefined
     const room = Math.max(0, ...(rooms as number[]))
     const font = { size: titleSize(baseFont), ...(isObj(own.font) ? own.font : {}) }
-    // It sits 3 px past the tick labels (the room's 6 px padding less 3) and is one line of text tall (1.3 em, Plotly's
-    // line height, plus its 1 px border padding each side); all of it must stay in the figure.
-    const offset = Math.max(0, room - 3)
+    // It sits 3 px past the tick labels (the room's 6 px padding less 3), or an explicit `standoff` past them as a native
+    // title does (review P2), and is one line of text tall (1.3 em, Plotly's line height, plus its 1 px border padding
+    // each side); all of it must stay in the figure.
+    const standoff = typeof own.standoff === 'number' && Number.isFinite(own.standoff) ? own.standoff : undefined
+    const offset = standoff === undefined ? Math.max(0, room - 3) : Math.max(0, room - 6) + standoff
     const need = offset + 1.3 * (font.size as number) + 2
-    const rects = e.members.map(m => placed[ids.indexOf(panelOfOutput(m.output))]!.rect)
-    const r = p.rect, cx = (Math.min(...rects.map(q => q.x0)) + Math.max(...rects.map(q => q.x1))) / 2
-    const cy = (Math.min(...rects.map(q => q.y0)) + Math.max(...rects.map(q => q.y1))) / 2
+    const spans = e.members.map(m => drawnAxis(m.output, run.side).along)
+    const mid = (Math.min(...spans.map(s => s[0])) + Math.max(...spans.map(s => s[1]))) / 2, edge = kept.edge
     const base = { text: own.text, xref: 'paper', yref: 'paper', showarrow: false, font }
     switch (run.side) {
-      case 'bottom': return r.y0 * plotH + margin.b < need ? undefined : { ...base, x: cx, y: r.y0, xanchor: 'center', yanchor: 'top', yshift: -offset }
-      case 'top': return (1 - r.y1) * plotH + margin.t < need ? undefined : { ...base, x: cx, y: r.y1, xanchor: 'center', yanchor: 'bottom', yshift: offset }
-      case 'left': return r.x0 * plotW + margin.l < need ? undefined : { ...base, x: r.x0, y: cy, xanchor: 'right', yanchor: 'middle', xshift: -offset, textangle: -90 }
-      case 'right': return (1 - r.x1) * plotW + margin.r < need ? undefined : { ...base, x: r.x1, y: cy, xanchor: 'left', yanchor: 'middle', xshift: offset, textangle: -90 }
+      case 'bottom': return edge * plotH + margin.b < need ? undefined : { ...base, x: mid, y: edge, xanchor: 'center', yanchor: 'top', yshift: -offset }
+      case 'top': return (1 - edge) * plotH + margin.t < need ? undefined : { ...base, x: mid, y: edge, xanchor: 'center', yanchor: 'bottom', yshift: offset }
+      case 'left': return edge * plotW + margin.l < need ? undefined : { ...base, x: edge, y: mid, xanchor: 'right', yanchor: 'middle', xshift: -offset, textangle: -90 }
+      case 'right': return (1 - edge) * plotW + margin.r < need ? undefined : { ...base, x: edge, y: mid, xanchor: 'left', yanchor: 'middle', xshift: offset, textangle: -90 }
     }
+  }
+  /** An output axis's domain, in paper units. */
+  const domainOf = (id: string | undefined): [number, number] => {
+    const d = id === undefined ? undefined : axisAt(id).domain
+    return Array.isArray(d) && d.length === 2 ? [Number(d[0]), Number(d[1])] : [0, 1]
+  }
+  /**
+   * Where a run member's axis is drawn: its span along the run (its own domain) and its edge on `side` (the domain of
+   * its panel's axis of the other letter; a collecting panel has one of each).
+   */
+  const drawnAxis = (output: string, side: string) => {
+    const at = ids.indexOf(panelOfOutput(output))
+    const across = domainOf(Object.values(remapped[at]!.axisMap).find(o => o[0] !== output[0]))
+    return { along: domainOf(output), edge: side === 'bottom' || side === 'left' ? across[0] : across[1] }
   }
   /** The panel id that owns an output axis. */
   const panelOfOutput = (output: string) => ids[remapped.findIndex(r => Object.values(r.axisMap).includes(output))] as string
@@ -1018,7 +1031,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       }
       // A run wider (x) or taller (y) than one track draws its title once, centred across its members (Task 9). With
       // no room for that, each of its tracks keeps one native title, so no track loses its title (M4 gate).
-      const shared = run.tracks.first === run.tracks.last ? undefined : sharedTitle(run, e, g.placedOf.get(run.kept)!)
+      const shared = run.tracks.first === run.tracks.last ? undefined : sharedTitle(run, e)
       if (shared === undefined) {
         for (const native of run.tracks.first === run.tracks.last ? [run] : run.fallback ?? []) {
           const n = entry('titles', native)
