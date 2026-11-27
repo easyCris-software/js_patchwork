@@ -92,6 +92,11 @@ export interface ComposeInternal {
    * link's members to its first and lists the ids in `meta.compose.activeLinkIds`.
    */
   links?: readonly LinkInput[]
+  /**
+   * Dragged panel titles by panel id (editor usability §4): each title's left-bottom anchor relative to its plotting
+   * rectangle. Compose draws the anchor there, kept inside the panel's cell; the title room above the top row stays.
+   */
+  titles?: ReadonlyMap<string, { x: number; y: number }>
   /** Each panel's source axis facts at its current revision, by panel id and source axis id (axis collection). */
   axisFacts?: ReadonlyMap<string, Readonly<Record<string, AxisFacts>>>
 }
@@ -997,10 +1002,20 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       ...(r.shapeSourceIndices && { shapeSourceIndices: r.shapeSourceIndices }), ...(Object.keys(r.colorAxes).length > 0 && { colorAxes: r.colorAxes }), meta: r.meta }
   })
   const corner = (rect: Rect) => ({ x: rect.x0, y: rect.y1, xref: 'paper', yref: 'paper', yanchor: 'bottom', showarrow: false })
+  // A dragged title's anchor converts with its plotting area and stays inside its cell (editor usability §4): at
+  // another size the anchor is kept in again, and the recipe keeps what was stored. Long text may run past an anchor
+  // at the edge; nothing here measures it.
+  const within = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+  const titleAt = (p: { rect: Rect; cell: Rect }, at: { x: number; y: number } | undefined) => at === undefined ? corner(p.rect) : {
+    ...corner(p.rect),
+    x: within(p.rect.x0 + at.x * (p.rect.x1 - p.rect.x0), p.cell.x0, p.cell.x1),
+    y: within(p.rect.y0 + at.y * (p.rect.y1 - p.rect.y0), p.cell.y0, p.cell.y1),
+  }
   placed.forEach((p, i) => {
     const { title, titleFont } = remapped[i]!
     if (title === undefined) return
-    annotations.push({ text: title, ...corner(p.rect), xanchor: 'left', ...(titleFont && { font: titleFont }) })
+    const id = ids[i]
+    annotations.push({ text: title, ...titleAt(p, id === undefined ? undefined : internal.titles?.get(id)), xanchor: 'left', ...(titleFont && { font: titleFont }) })
     owners.push({ kind: 'panel-title', panel: ids[i] as string })
   })
   placed.forEach((p, i) => {
