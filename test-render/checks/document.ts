@@ -3,7 +3,7 @@ import { expect } from 'vitest'
 import { composeRecipe } from '../../src/index'
 import { afterRender, clickText, dragHandle } from '../serve'
 import {
-  addTextAt, cardBox, clickLegend, countInSvg, dragZoom, exportSvg, modebar, recipeJson, recordWarnings, saveAndReopen, typeInto, warnings,
+  addTextAt, cardBox, clickLegend, countInSvg, dragZoom, exportFile, exportSvg, modebar, recipeJson, recordWarnings, saveAndReopen, typeInto, warnings,
 } from './helpers'
 
 /** Edits, undo and redo emit change events; a drag swap is one undo step. */
@@ -81,6 +81,102 @@ export async function editorExport(page: Page) {
   const selected = await exportSvg(page)
   expect(selected).not.toMatch(/opacity: ?0\.2/) // Plotly's unselected-point styling stays on screen only
   expect(await snapshot()).toBe(before)
+}
+
+/** A PNG's width and height from its IHDR chunk, after checking its signature. */
+const pngSize = (bytes: Buffer) => {
+  expect([...bytes.subarray(0, 8)], 'PNG signature').toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  expect(bytes.subarray(12, 16).toString('latin1'), 'IHDR first').toBe('IHDR')
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+}
+const fromDataUrl = (url: string) => Buffer.from(url.slice(url.indexOf(',') + 1), 'base64')
+const status = async (page: Page) => ((await page.getByRole('status').textContent()) ?? '').trim()
+
+/**
+ * Export PNG downloads the figure at its size (the demo's 960 × 640) at scale 1 and says the export started once the
+ * file has downloaded; the API draws the same figure at scale 2 as 1920 × 1280 (editor usability §5, Task 17).
+ */
+export async function editorExportPng(page: Page) {
+  const png = await exportFile(page, 'png')
+  expect(pngSize(png)).toEqual({ width: 960, height: 640 })
+  expect(await status(page)).toBe('Export started: figure.png.')
+  const doubled = fromDataUrl(await page.evaluate(() => __editor.exportImage({ format: 'png', scale: 2 })))
+  expect(pngSize(doubled)).toEqual({ width: 1920, height: 1280 })
+}
+
+/**
+ * An export shows the recipe's hidden series hidden and never a point selection: after a box select in Explore fades
+ * the unselected points on screen, the exported PNG is pixel for pixel the one exported before, and an unselected
+ * marker keeps its full colour (Task 17).
+ */
+export async function editorExportSelection(page: Page) {
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.setTraceVisibility(r, 'p4', 'uid:c2', 'legendonly'), 'setup')))
+  const clean = await exportFile(page, 'png')
+  // The last of A's four points (x 4, y 5): the box below takes the first two only.
+  const marker = await page.evaluate(() => {
+    const gd = document.querySelector('.jsp-plot') as any, g = gd.getBoundingClientRect()
+    const points = Array.from(gd.querySelectorAll('.scatterlayer .trace')).find((t: any) => t.__data__?.[0]?.trace?.uid?.startsWith('p2_')) as Element
+    const r = Array.from(points.querySelectorAll('path.point')).at(-1)!.getBoundingClientRect()
+    return { x: Math.round(r.x + r.width / 2 - g.x), y: Math.round(r.y + r.height / 2 - g.y) }
+  })
+  await modebar(page, 'Box Select')
+  const a = await cardBox(page, 'p2')
+  await page.mouse.move(a.x + a.width * 0.02, a.y + a.height * 0.02); await page.mouse.down()
+  await page.mouse.move(a.x + a.width * 0.45, a.y + a.height * 0.98, { steps: 8 }); await page.mouse.up()
+  await page.waitForTimeout(500)
+  const onScreen = await page.evaluate(() => {
+    const gd = document.querySelector('.jsp-plot') as any
+    const trace = gd.data.find((t: any) => String(t.uid).startsWith('p2_'))
+    const points = Array.from(gd.querySelectorAll('.scatterlayer .trace')).find((t: any) => t.__data__?.[0]?.trace?.uid?.startsWith('p2_')) as Element
+    return { selected: trace.selectedpoints?.length ?? 0, lastOpacity: getComputedStyle(Array.from(points.querySelectorAll('path.point')).at(-1)!).opacity }
+  })
+  expect(onScreen.selected, 'some points are selected').toBeGreaterThan(0)
+  expect(Number(onScreen.lastOpacity), 'the unselected point is faded on screen').toBeLessThan(0.5)
+  const selected = await exportFile(page, 'png')
+  const compared = await page.evaluate(async ({ a, b, at }) => {
+    const pixels = async (base64: string) => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob())
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), g = canvas.getContext('2d')!
+      g.drawImage(bitmap, 0, 0)
+      return g.getImageData(0, 0, bitmap.width, bitmap.height).data
+    }
+    const [p, q] = [await pixels(a), await pixels(b)]
+    let differing = 0
+    for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) differing++
+    const k = (at.y * 960 + at.x) * 4
+    return { differing, marker: [q[k], q[k + 1], q[k + 2]] }
+  }, { a: clean.toString('base64'), b: selected.toString('base64'), at: marker })
+  expect(compared.differing, 'the export ignores the selection').toBe(0)
+  // Plotly's first trace colour, #1f77b4; faded to opacity 0.2 over white it would be about (210, 228, 240).
+  for (const [i, channel] of [31, 119, 180].entries()) expect(Math.abs(compared.marker[i]! - channel), `marker channel ${i}`).toBeLessThanOrEqual(12)
+}
+
+/**
+ * A failed export says so and leaves the session as it was, and the next export works; an empty figure says to add
+ * a plot. Neither downloads anything (Task 17).
+ */
+export async function editorExportFailure(page: Page) {
+  let downloads = 0
+  page.on('download', () => { downloads++ })
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.setPanelTitle(r, 'p2', 'Kept'), 'title')))
+  const session = () => page.evaluate(() => JSON.stringify([__editor.recipe, __editor.canUndo, __editor.canRedo, __editor.selection]))
+  const before = await session()
+  await page.evaluate(() => {
+    const plotly = (window as any).Plotly, real = plotly.toImage
+    plotly.toImage = () => { plotly.toImage = real; return Promise.reject(new Error('the drawing could not be read')) }
+  })
+  await page.getByRole('button', { name: 'Export PNG', exact: true }).click()
+  await page.waitForFunction(() => /^Export failed/.test(document.querySelector('[role="status"]')?.textContent ?? ''))
+  expect(await status(page)).toBe('Export failed: the drawing could not be read')
+  expect(await session(), 'the session is as it was').toBe(before)
+  expect(pngSize(await exportFile(page, 'png'))).toEqual({ width: 960, height: 640 })
+  expect(downloads, 'only the export that worked downloaded').toBe(1)
+
+  await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe([]))))
+  await page.getByRole('button', { name: 'Export SVG', exact: true }).click()
+  await page.waitForFunction(() => (document.querySelector('[role="status"]')?.textContent ?? '') === 'Add a plot to export.')
+  await page.waitForTimeout(300)
+  expect(downloads, 'an empty figure downloads nothing').toBe(1)
 }
 
 /** Exporting an editor with no panels rejects with empty-figure, while saving still works. */

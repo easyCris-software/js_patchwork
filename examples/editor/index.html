@@ -7,7 +7,8 @@
   <title>js-patchwork editor</title>
   <style>
     body { margin: 0; font-family: system-ui, sans-serif; background: #fff; }
-    #toolbar { display: flex; gap: 6px; padding: 6px 8px; }
+    /* Wraps rather than running off a narrow window (Task 17: with Export PNG the row outgrew 1000 px). */
+    #toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
     /* A fixed height: a message that appears or clears never moves the figure under the pointer mid-click (M1 gate). */
     #toolbar button[aria-pressed="true"] { background: #e8f0fe; border: 1px solid #1a73e8; }
     #status { margin: 0 8px 6px; height: 2.6em; overflow-y: auto; font: 13px/1.3 system-ui, sans-serif; color: #333; }
@@ -228,18 +229,24 @@
         show('Reopened the saved figure.')
       })
       reopenButton.disabled = true // nothing saved yet
-      button('Export SVG', async () => {
+      // The editor's one publication export (editor usability §5): exportImage draws the canonical figure, without
+      // editor chrome or a point selection, as a data URL; the demo downloads it through a link. A host with its own
+      // save dialog uses the data URL instead. A failure is reported and changes nothing else.
+      const download = async format => {
+        const name = `figure.${format}`
         try {
-          const url = await ed().exportImage({ format: 'svg' })
+          const url = await ed().exportImage({ format })
           const link = document.createElement('a')
           link.href = url
-          link.download = 'figure.svg'
+          link.download = name
           link.click()
-          show('Export started: figure.svg.') // a requested download, not yet a saved file
+          show(`Export started: ${name}.`) // a requested download, not yet a saved file
         } catch (error) {
           show(error?.code === 'empty-figure' ? 'Add a plot to export.' : `Export failed: ${error?.message ?? error}`)
         }
-      })
+      }
+      button('Export PNG', () => download('png'))
+      button('Export SVG', () => download('svg'))
 
       if (params.get('delay') === '1') {
         window.__holdNextRender = () => {

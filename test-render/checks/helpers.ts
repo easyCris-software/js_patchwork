@@ -104,18 +104,20 @@ export async function saveAndReopen(page: Page) {
 /** Counts elements matching `selector` in an exported SVG, parsed in the page. */
 export const countInSvg = (page: Page, svg: string, selector: string) =>
   page.evaluate(({ svg, selector }) => new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll(selector).length, { svg, selector })
-export async function exportSvg(page: Page) {
+/** Clicks the demo's Export PNG or Export SVG and returns the downloaded file's bytes, once the download completes. */
+export async function exportFile(page: Page, format: 'png' | 'svg'): Promise<Buffer> {
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Export SVG', exact: true }).click(),
+    page.getByRole('button', { name: `Export ${format.toUpperCase()}`, exact: true }).click(),
   ])
-  expect(download.suggestedFilename()).toBe('figure.svg')
+  expect(download.suggestedFilename()).toBe(`figure.${format}`)
   const stream = await download.createReadStream()
-  if (!stream) throw new Error('SVG download has no readable content')
+  if (!stream) throw new Error(`${format} download has no readable content`)
   const chunks: Buffer[] = []
   for await (const chunk of stream) chunks.push(Buffer.from(chunk))
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
 }
+export const exportSvg = async (page: Page) => (await exportFile(page, 'svg')).toString('utf8')
 
 /** Applies an operation through the editor and waits for its render. */
 export const applyOp = (page: Page, op: string, ...args: unknown[]) =>
