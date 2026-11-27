@@ -74,7 +74,7 @@ export function renderReport(input: { parity: ParityRow[]; rPerf: PerfFile; jsPe
 
   out.push('## Usability', '',
     'R patchwork composes figures in code. js-patchwork v0.3 also edits them in the browser; these editor features have no R equivalent. The current run verified each listed interaction on plotly.js 2 and 4.', '',
-    ...FEATURES.filter(f => f.area === 'editor').map(f => `- \`${f.id}\`: ${f.title}`), '')
+    ...FEATURES.filter(f => f.area === 'editor' || f.area === 'workflow').map(f => `- \`${f.id}\`: ${f.title}`), '')
 
   out.push('## Environment', '',
     ...Object.entries(environment).map(([k, v]) => `- **${k}:** ${v}`),

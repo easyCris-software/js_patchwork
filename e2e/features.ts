@@ -1,5 +1,5 @@
 /** Every feature the headed suite must walk through. The coverage test fails until each has a passing walkthrough. */
-export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 'benchmark'; title: string }> = [
+export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 'workflow' | 'benchmark'; title: string }> = [
   // Composition (v0.1).
   { id: 'compose-grid-defaults', area: 'compose', title: 'Default grid for 1–9 panels' },
   { id: 'compose-nrow-ncol-byrow', area: 'compose', title: 'nrow, ncol and byrow' },
@@ -107,6 +107,8 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-missing-source', area: 'editor', title: 'A missing source warns' },
   { id: 'editor-view-state', area: 'editor', title: 'Zoom and selection survive re-renders' },
   { id: 'editor-selection-isolation', area: 'editor', title: 'Point selections stay with their panel' },
+  // The release gate (editor usability spec §7): a person, from the reader, with visible controls only.
+  { id: 'workflow-arrange-example', area: 'workflow', title: 'A person edits the example from its reader: swap, remove, refill, move a title and legend, undo, reopen, export' },
   // Benchmark against R patchwork.
   { id: 'benchmark-parity', area: 'benchmark', title: 'Layout parity with R patchwork' },
   { id: 'benchmark-performance', area: 'benchmark', title: 'Input-to-SVG time against R patchwork' },

@@ -30,10 +30,13 @@ const cards = (page: Page) => page.evaluate(() => Array.from(document.querySelec
 const inside = (p: { x: number; y: number }, r: Rect) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 const disabled = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).isDisabled()
-/** Titles of the placed plots in reading order: top to bottom, then left to right. */
+/**
+ * Titles of the placed plots column by column: left to right, then top to bottom within a column. The example is a
+ * column of two beside one tall plot, whose top lines up with the first, so row order would interleave them.
+ */
 async function visibleOrder(page: Page) {
   const placed = (await cards(page)).filter(c => c.title !== undefined)
-  return placed.sort((a, b) => Math.round(a.y - b.y) || Math.round(a.x - b.x)).map(c => c.title)
+  return placed.sort((a, b) => (Math.abs(a.x - b.x) > 2 ? a.x - b.x : a.y - b.y)).map(c => c.title)
 }
 async function cardOf(page: Page, title: string) {
   const card = (await cards(page)).find(c => c.title === title)
@@ -62,6 +65,15 @@ const rangesOf = (page: Page, title: string) => page.evaluate(title => {
   const owner = meta.annotations.findIndex((o: any, i: number) => o.kind === 'panel-title' && annotations[i]?.text === title)
   const panel = meta.panels.find((p: any) => p.id === meta.annotations[owner]?.panel)
   return [...panel.axes.x, ...panel.axes.y].map((id: string) => gd._fullLayout[`${id[0]}axis${id.slice(1)}`].range.slice())
+}, title)
+/** The plotting area of the plot titled `title`, in page px, from its first axes as Plotly drew them (read-only). */
+const plotOf = (page: Page, title: string) => page.evaluate(title => {
+  const gd = document.querySelector('.jsp-plot') as any, g = gd.getBoundingClientRect(), fl = gd._fullLayout
+  const meta = gd.layout.meta.compose, annotations = gd.layout.annotations ?? []
+  const owner = meta.annotations.findIndex((o: any, i: number) => o.kind === 'panel-title' && annotations[i]?.text === title)
+  const panel = meta.panels.find((p: any) => p.id === meta.annotations[owner]?.panel)
+  const xa = fl[`xaxis${panel.axes.x[0].slice(1)}`], ya = fl[`yaxis${panel.axes.y[0].slice(1)}`]
+  return { x: g.left + xa._offset, y: g.top + ya._offset, width: xa._length, height: ya._length }
 }, title)
 /** Invariant: no plot gained a saved zoom; the example sets none. */
 const expectNoZoomOverrides = async (page: Page) => expect(await page.evaluate(() =>
@@ -112,6 +124,7 @@ export async function arrangeExampleWithVisibleControls(page: Page) {
   expect(await page.locator('#chart g.legend').count(), 'the reader draws the Counts legend').toBe(1)
   await editThisFigure(page)
   expect(await statusText(page)).toBe('Drag a plot to move it. Drag legends, panel titles and notes to place them.')
+  expect(await page.getByRole('button', { name: 'Arrange', exact: true }).getAttribute('aria-pressed'), 'the editor opens arranging').toBe('true')
   expect(await visibleOrder(page)).toEqual(['Growth', 'Decline', 'Counts'])
   expect(await legendRect(page), 'the editor draws the Counts legend').not.toBeNull()
 
@@ -140,11 +153,13 @@ export async function arrangeExampleWithVisibleControls(page: Page) {
   expect(blanks.some(b => overlaps(b, countsBefore)), 'Counts left a blank where it was').toBe(true)
   expect(await visibleOrder(page)).toEqual(['Decline', 'Counts'])
   await expectNoZoomOverrides(page)
+  // Decline's own explicit ranges (its source sets x 0–5 and y 0–6) are drawn as saved after the plots moved around it.
+  expect(await rangesOf(page, 'Decline'), "Decline's explicit ranges").toEqual([[0, 5], [0, 6]])
 
   // Move Counts' title by a deliberate displacement; the plot does not swap.
   const t0 = (await textRect(page, 'Counts'))!
   await afterRender(page, () => drag(page, centre(t0), { x: centre(t0).x + 60, y: centre(t0).y + 30 }))
-  const t1 = (await textRect(page, 'Counts'))!
+  const t1 = (await textRect(page, 'Counts'))!, plotAtDrop = await plotOf(page, 'Counts')
   expectNear(t1, { x: t0.x + 60, y: t0.y + 30 }, 'the moved title')
   expect(await visibleOrder(page)).toEqual(['Decline', 'Counts'])
 
@@ -166,6 +181,11 @@ export async function arrangeExampleWithVisibleControls(page: Page) {
   expect(await disabled(page, 'Redo')).toBe(true)
 
   // Save and Reopen: a fresh history, the same recipe, and the title and legend where they were dropped.
+  // The title keeps its place relative to Counts' plot through the legend move: the dragged legend gave back its strip,
+  // so the plot widened and the title moved with it (spec §4). Reopen and the export are judged from here.
+  const plotNow = await plotOf(page, 'Counts')
+  const t2 = (await textRect(page, 'Counts'))!
+  expect(Math.abs((t2.x - plotNow.x) / plotNow.width - (t1.x - plotAtDrop.x) / plotAtDrop.width) * plotNow.width, 'the title keeps its place in its plot').toBeLessThanOrEqual(TOLERANCE)
   const saved = await page.evaluate(() => JSON.stringify((window as any).__editor.recipe))
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   expect(await statusText(page)).toBe('Saved.')
@@ -173,7 +193,7 @@ export async function arrangeExampleWithVisibleControls(page: Page) {
   expect(await statusText(page)).toBe('Reopened the saved figure.')
   expect(await disabled(page, 'Undo'), 'Reopen starts a fresh history').toBe(true)
   expect(await page.evaluate(() => JSON.stringify((window as any).__editor.recipe))).toBe(saved)
-  expectNear((await textRect(page, 'Counts'))!, t1, 'the title after Reopen')
+  expectNear((await textRect(page, 'Counts'))!, t2, 'the title after Reopen')
   expectNear((await legendRect(page))!, l1, 'the legend after Reopen')
 
   // Export SVG: the download shows the title and legend where the screen does, without editor chrome.
@@ -182,7 +202,7 @@ export async function arrangeExampleWithVisibleControls(page: Page) {
   expect(svg).not.toContain('Click to enter'); expect(svg).not.toContain('jsp-')
   const exported = await svgRects(page, svg, 'Counts'), origin = await plotOrigin(page)
   expect(exported.title, 'the exported title').not.toBeNull(); expect(exported.legend, 'the exported legend').not.toBeNull()
-  expectNear(exported.title!, { x: t1.x - origin.x, y: t1.y - origin.y }, 'the exported title')
+  expectNear(exported.title!, { x: t2.x - origin.x, y: t2.y - origin.y }, 'the exported title')
   expectNear(exported.legend!, { x: l1.x - origin.x, y: l1.y - origin.y }, 'the exported legend')
 
   // A 5 px nudge on a legend entry in Arrange hides no data and swaps nothing. Plotly decides a click only after its

@@ -85,7 +85,8 @@ export async function feature(
   bundle: 'plotly2' | 'plotly4',
   page: 'compose' | 'editor',
   run: (page: Page) => Promise<void>,
-  opts: { recipe?: DemoRecipe; delay?: boolean } = {},
+  /** `variant`: one demo variant of the reader page, such as `example=counts-legend` (editor usability, Task 19). */
+  opts: { recipe?: DemoRecipe; delay?: boolean; variant?: string } = {},
 ): Promise<void> {
   if (!FEATURES.some(f => f.id === id)) throw new Error(`"${id}" is not a registered feature`)
   if (!state.browser) throw new Error('call useHarness() in this file first')
@@ -101,7 +102,8 @@ export async function feature(
   tab.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()}: ${response.url()}`) })
   try {
     if (page === 'compose') {
-      await tab.goto(`${state.base}/examples/browser/index.html?plotly=${bundle}`)
+      // The walkthrough clicks the reader's link only after its first draw is done (it sets __composeReady last).
+      await tab.goto(`${state.base}/examples/browser/index.html?plotly=${bundle}${opts.variant ? `&${opts.variant}` : ''}`)
       await tab.waitForFunction(() => (window as any).__composeReady || (window as any).__composeError, undefined, { timeout: 20000 })
       expect(await tab.evaluate(() => (window as any).__composeError ?? null)).toBeNull()
     } else {
