@@ -16,6 +16,8 @@ export const plotBox = (page: Page, id: string) => page.evaluate(id => {
   return { x: g.left + xa._offset, y: g.top + ya._offset, width: xa._length, height: ya._length }
 }, id)
 export const editorBox = async (page: Page) => (await page.locator('#editor').boundingBox())!
+/** The demo's visible status line (`role="status"`), trimmed: what a person reads after an action. */
+export const statusText = async (page: Page) => ((await page.getByRole('status').textContent()) ?? '').trim()
 export const recipeJson = (page: Page) => page.evaluate(() => JSON.stringify(__editor.recipe))
 
 /** Reloads the demo page and waits for the editor's first render. */
