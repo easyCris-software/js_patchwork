@@ -102,6 +102,40 @@ export function addPanel(r: Recipe, source: string, at: { into?: string; at?: nu
 }
 
 /**
+ * Moves a panel into an empty cell and leaves a blank where it was (editor usability, Task 10). The cell is slot `at`
+ * of composition `into`: an existing spacer is swapped with the panel; a vacant slot past the children of a
+ * fixed-capacity group is padded with spacers as `addPanel` pads, then swapped; an empty flowing group admits its
+ * only slot, 0. The panel node keeps its id, edits, notes and links. Everything is checked before an id is allocated.
+ */
+export function movePanel(r: Recipe, id: string, to: { into: string; at: number }): Recipe {
+  const found = findNode(r, id)
+  if (!found) throw new RecipeError('unknown-id', `no panel "${id}"`)
+  if (found.node.kind !== 'panel') throw new RecipeError('bad-value', `"${id}" is not a panel; only panels move into empty cells`)
+  const { node: comp, path } = composition(r, to.into)
+  const index = to.at
+  if (!Number.isSafeInteger(index) || index < 0) throw new RecipeError('bad-value', `invalid slot ${String(index)}`)
+  if (index < comp.children.length) {
+    const there = comp.children[index]!
+    if (there.kind !== 'spacer') throw new RecipeError('slot-occupied', `slot ${index} of "${comp.id}" is occupied`)
+    return swapNodes(r, id, there.id)
+  }
+  const cap = capacity(comp)
+  if (cap === undefined ? !(comp.children.length === 0 && index === 0) : index >= cap) {
+    throw new RecipeError('bad-value', cap === undefined ? `"${comp.id}" has no empty slot ${index}` : `"${comp.id}" has ${cap} slots; there is no slot ${index}`)
+  }
+  let recipe = r
+  const children: RecipeNode[] = comp.children.slice()
+  let target = ''
+  while (children.length <= index) {
+    const allocated = allocateId(recipe, 's')
+    recipe = allocated.recipe
+    children.push({ kind: 'spacer', id: allocated.id })
+    target = allocated.id
+  }
+  return swapNodes(replaceAt(recipe, path, { ...comp, children }), id, target)
+}
+
+/**
  * Removes a panel with its notes and link memberships. In a design, or with
  * `keepSlot` (editor usability, Task 9), the panel becomes a spacer in its own
  * group so the others keep their places and a plot can be dropped into the

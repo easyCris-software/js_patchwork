@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { createRecipe } from '../../src/recipe/create'
 import { parseRecipe } from '../../src/recipe/parse'
-import { addPanel, removePanel, replaceSource, setAxisCollection, setMergeLegends, setTrackSizes, swapNodes } from '../../src/recipe/structure'
+import { addPanel, movePanel, removePanel, replaceSource, setAxisCollection, setMergeLegends, setTrackSizes, swapNodes } from '../../src/recipe/structure'
 import { allPanels, findNode, findPanel, updatePanel } from '../../src/recipe/tree'
 import type { RecipePanel } from '../../src/recipe/types'
 import { deepFreeze } from '../helpers'
@@ -75,6 +75,34 @@ it('with keepSlot, removes a panel but keeps its slot as a blank in its own grou
   expect(kinds(refilled)).toEqual(['panel', 'panel', 'panel']); expect(refilled.root.children[1]).toMatchObject({ source: 'd' })
   // Without keepSlot a flowing grid still reflows.
   expect(ids(removePanel(flowing, 'p3'))).toEqual(['p2', 'p4'])
+})
+
+it('movePanel puts a plot into an empty cell and leaves a blank behind (editor usability, Task 10)', () => {
+  // A four-area design holding [p2, p3]: moving p2 to the vacant slot 3 pads blanks and swaps it in.
+  const design = deepFreeze({ ...recipeOf(tDesign('AB\nCD', 'p2', 'p3')), links: [{ id: 'l9', members: [m('p2'), m('p3')] }], nextId: 10 })
+  const withTitle = deepFreeze(updatePanel(design, 'p2', p => ({ ...p, title: 'Kept', notes: [note('n8')] })))
+  const moved = movePanel(withTitle, 'p2', { into: withTitle.root.id, at: 3 })
+  expect(kinds(moved)).toEqual(['spacer', 'panel', 'spacer', 'panel'])
+  expect(moved.root.children[3]).toMatchObject({ id: 'p2', title: 'Kept', notes: [{ id: 'n8' }] })
+  expect(moved.links).toEqual(design.links) // the link stays intact
+  // Onto an existing blank: a swap.
+  const blank = deepFreeze(recipeOf(tRow('p2', 's3', 'p4')))
+  expect(movePanel(blank, 'p4', { into: blank.root.id, at: 1 })).toEqual(swapNodes(blank, 'p4', 's3'))
+  // Into an empty nested flowing group's only slot, and back out to the ancestor's blank.
+  const nested = deepFreeze(recipeOf(tRow('p2', tCol())))
+  const group = nested.root.children[1]!.id
+  const inside = movePanel(nested, 'p2', { into: group, at: 0 })
+  expect(inside.root.children.map(c => c.kind)).toEqual(['spacer', 'composition'])
+  expect(inside.root.children[1]).toMatchObject({ children: [{ id: 'p2' }] })
+  const out = movePanel(inside, 'p2', { into: inside.root.id, at: 0 })
+  expect(out.root.children[0]).toMatchObject({ id: 'p2' }); expect(out.root.children[1]).toMatchObject({ children: [{ kind: 'spacer' }] })
+  // Refusals, with the input untouched.
+  expect(() => movePanel(withTitle, 'p9', { into: withTitle.root.id, at: 3 })).toThrow(expect.objectContaining({ code: 'unknown-id' }))
+  expect(() => movePanel(withTitle, 'p2', { into: withTitle.root.id, at: 1 })).toThrow(expect.objectContaining({ code: 'slot-occupied' }))
+  for (const at of [-1, 1.5, 4]) expect(() => movePanel(withTitle, 'p2', { into: withTitle.root.id, at }), String(at)).toThrow(expect.objectContaining({ code: 'bad-value' }))
+  expect(() => movePanel(blank, 's3', { into: blank.root.id, at: 0 })).toThrow(expect.objectContaining({ code: 'bad-value' }))
+  expect(() => movePanel(blank, 'p2', { into: blank.root.id, at: 3 }), 'no invisible padding in a flowing group').toThrow(expect.objectContaining({ code: 'bad-value' }))
+  expect(withTitle.nextId).toBe(10)
 })
 
 it('never reuses an id after a removal', () => {

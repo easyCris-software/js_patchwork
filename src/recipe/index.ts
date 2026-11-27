@@ -9,7 +9,7 @@ export { checkAxisCompatibility, type Problem, type ProblemCode } from './facts'
 export { linkAxes, unlinkAxes } from './links'
 export { parseRecipe } from './parse'
 export { equalSizes } from './sizes'
-export { addPanel, removePanel, replaceSource, setAxisCollection, setMergeLegends, setTrackSizes, swapNodes } from './structure'
+export { addPanel, movePanel, removePanel, replaceSource, setAxisCollection, setMergeLegends, setTrackSizes, swapNodes } from './structure'
 export { matchAppearance, setAxisStyle } from './style'
 export { allPanels, findPanel } from './tree'
 export {
