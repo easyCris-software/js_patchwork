@@ -51,9 +51,10 @@ it('traces Plotly bins or groups across matched axes keep the axis out, whatever
   expect(eligibleAxis({ data: [{ type: 'bar', x: [1, 2], y: [3, 4], offsetgroup: '' }], layout: fixed }, 'x')).toBe(true)
 })
 
-it('an incoming constraint is read as Plotly reads its reference: x1 is x (review P1)', () => {
+it('matches accepts the first-axis alias while scaleanchor requires the canonical id', () => {
   const scatter: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }
-  for (const ref of ['x', 'x1']) expect(eligibleAxis({ data: [scatter], layout: { yaxis: { scaleanchor: ref } } }, 'x'), ref).toBe(false)
+  for (const ref of ['x', 'x1']) expect(eligibleAxis({ data: [scatter], layout: { yaxis: { scaleanchor: ref } } }, 'x'), ref).toBe(ref === 'x1')
+  expect(eligibleAxis({ data: [scatter], layout: { xaxis: { scaleanchor: 'y01' } } }, 'x')).toBe(true)
   expect(eligibleAxis({ data: [scatter], layout: { yaxis: { matches: 'y1' } } }, 'y')).toBe(false)
 })
 
@@ -66,10 +67,10 @@ it('a zero-padded incoming constraint or arrow reference names no axis, as Plotl
   expect(arrow('x').kind).toBe('none')
 })
 
-it('a constraint written with a domain suffix still names its axis, as Plotly honours it (second maintainer review P1)', () => {
+it('only matches honours the domain suffix on an axis constraint', () => {
   const scatter: Trace = { type: 'scatter', mode: 'markers', x: [1, 2], y: [3, 4] }
   for (const key of ['matches', 'scaleanchor']) for (const ref of ['x domain', 'x1 domain'])
-    expect(eligibleAxis({ data: [scatter], layout: { yaxis: { [key]: ref } } }, 'x'), `${key} ${ref}`).toBe(false)
+    expect(eligibleAxis({ data: [scatter], layout: { yaxis: { [key]: ref } } }, 'x'), `${key} ${ref}`).toBe(key === 'scaleanchor')
 })
 
 it('date range ends prove a scale only when they are dates the package can read (review P1)', () => {
@@ -226,6 +227,7 @@ it('title keys read a string as { text } and compare font and standoff', () => {
   expect(titleKey({ title: 'mpg' })).toBe(titleKey({ title: { text: 'mpg' } }))
   expect(titleKey({ title: { text: 'mpg', font: { size: 16 } } })).not.toBe(titleKey({ title: { text: 'mpg' } }))
   expect(titleKey({ title: { text: 'mpg', standoff: 4 } })).not.toBe(titleKey({ title: { text: 'mpg' } }))
+  expect(titleKey({ title: { text: 'mpg' }, titlefont: { color: 'red' } })).toBeNull()
   expect(titleKey({ title: { text: '' } })).toBeNull()
   expect(titleKey({ title: { text: '  ' } })).toBeNull()
   expect(titleKey({})).toBeNull()

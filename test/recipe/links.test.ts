@@ -27,7 +27,7 @@ it('validateLinks judges members before compose: placed, facts, source constrain
   const pointed = new Map([...figures, ['p3', fig({}, { yaxis: { scaleanchor: 'x' } })]])
   expect(validateLinks(r, sources(), pointed, all).warnings[0]!.message).toContain('another axis already points at p3 x')
   // Plotly rejects a zero-padded constraint, so it constrains nothing and the link stays active.
-  for (const layout of [{ xaxis: { scaleanchor: 'y01' } }, { yaxis: { scaleanchor: 'x01' } }])
+  for (const layout of [{ xaxis: { scaleanchor: 'y01' } }, { yaxis: { scaleanchor: 'x01' } }, { yaxis: { scaleanchor: 'x1' } }, { xaxis: { scaleanchor: 'y domain' } }])
     expect(validateLinks(r, sources(), new Map([...figures, ['p3', fig({}, layout)]]), all).warnings, JSON.stringify(layout)).toEqual([])
   const noAxis = new Map([...figures, ['p3', { data: [{ type: 'pie', values: [1] }] }]])
   expect(validateLinks(r, sources(), noAxis, all).warnings[0]!.message).toContain('p3 has no x axis')

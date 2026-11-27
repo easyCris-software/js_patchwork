@@ -1,5 +1,5 @@
 import { layoutKeyFor, parseAxisRef } from '../axes'
-import { cachedFor, isNumeric, valueSummary } from '../data'
+import { axisNumber, cachedFor, extent, valueSummary } from '../data'
 import { CARTESIAN_TRACE_TYPES, discoverAxes } from '../remap'
 import { textWidth } from '../text'
 import type { Area, Figure, Trace } from '../types'
@@ -104,7 +104,7 @@ const textKinds = (values: unknown[]) => cachedFor('textKinds', values, () => {
   let numeric = false, other = false
   for (const text of strings) {
     // Plotly's category count also reads formatted numeric strings (clean_number.js).
-    if (isNumeric(text.replace(/^['"%,$#\s]+|[, ]|['"%,$#\s]+$/g, ''))) numeric = true
+    if (Number.isFinite(axisNumber(text))) numeric = true
     else other = true
     if (numeric && other) break
   }
@@ -188,6 +188,26 @@ function estimateY(figure: Figure, id: string, base: number, context: RoomContex
   return guess
 }
 
+/** Keep a numeric title native when Plotly may need more space than our four-character estimate.
+ * This screens the coordinate span and tick density only when placing a shared title. Axis ranges stay untouched. */
+function shortNumericTicks(figure: Figure, id: string, axis: Obj, spanPx: number, context: RoomContext): boolean {
+  if (axis.dtick != null || Array.isArray(axis.tickvals) || axis.type === 'log' || (id[0] === 'x' && (numberOf(axis.nticks) ?? 0) > 0)) return false
+  const fixed = Array.isArray(axis.range) && axis.range.length === 2 && axis.autorange !== true && typeof axis.autorange !== 'string'
+  const ranges = fixed ? [extent(axis.range, true)] : dataOn(figure, id, context).map(values => extent(values, true))
+  let low = Infinity, high = -Infinity
+  for (const range of ranges) {
+    if (!range) return false
+    low = Math.min(low, range[0]); high = Math.max(high, range[1])
+  }
+  if (!(low < high)) return false
+  // Plotly normally asks for about one tick per 40 vertical or 80 horizontal pixels, with a minimum of four.
+  const ticks = numberOf(axis.nticks) || Math.max(4, Math.ceil(spanPx / (id[0] === 'y' ? 40 : 80)))
+  const step = (high - low) / Math.max(1, ticks)
+  const decimals = Math.max(0, -Math.floor(Math.log10(step)))
+  const digits = Math.max(1, 1 + Math.floor(Math.log10(Math.max(Math.abs(low), Math.abs(high)))))
+  return digits + (low < 0 ? 1 : 0) + (decimals ? decimals + 1 : 0) <= 4
+}
+
 /** An explicit tick angle, read as Plotly reads it (a numeric string is a number, review gate A3). */
 const angleOf = (axis: Obj) => {
   const a = axis.tickangle
@@ -235,7 +255,7 @@ function xLabelHeight(figure: Figure, axis: Obj, base: number): number | undefin
  * keeps its size. Fonts not set on the axis follow the figure font `base`
  * (12 px by default), as Plotly draws them: tick labels at `base`, titles at `titleSize(base)`.
  */
-export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; title: boolean }, base = 12, context: RoomContext = {}): number | undefined {
+export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; title: boolean }, base = 12, context: RoomContext = {}, titleSpanPx?: number): number | undefined {
   let room = 0
   for (const { id, axis } of axesOn(figure, side)) {
     if (axis.visible === false) continue
@@ -244,8 +264,12 @@ export function edgeRoom(figure: Figure, side: Side, hidden: { labels: boolean; 
     let labels = 0
     if (labelsShown) {
       if (rotated(axis)) return undefined
-      const width = side === 'bottom' || side === 'top' ? xLabelHeight(figure, axis, base) : yLabelEstimate(figure, id, base, context)?.width
+      const x = id[0] === 'x'
+      const estimate = x ? undefined : yLabelEstimate(figure, id, base, context)
+      const width = x ? xLabelHeight(figure, axis, base) : estimate?.width
       if (width === undefined) return undefined
+      const needsNumericCheck = x ? autoAngle(axis) && axis.type !== 'date' && axis.type !== 'category' : estimate?.kind === 'guess'
+      if (titleSpanPx !== undefined && needsNumericCheck && !shortNumericTicks(figure, id, axis, titleSpanPx, context)) return undefined
       labels = width + Math.max(0, finite(axis.ticklabelstandoff, 0))
     }
     const title = titleOf(axis.title)

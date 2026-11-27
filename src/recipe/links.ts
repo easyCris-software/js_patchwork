@@ -100,9 +100,9 @@ export function validateLinks(recipe: Recipe, sources: SourceMap, figures: Reado
       const layout: Obj = figure.layout ?? {}
       const axis = layout[layoutKeyFor(layout, m.axis)]
       // Plotly rejects a zero-padded constraint, so it constrains nothing (`parseAxisLink`).
-      if (isObj(axis) && (parseAxisLink(axis.matches) || parseAxisLink(axis.scaleanchor))) return `${m.panel} ${m.axis} already has a source constraint`
+      if (isObj(axis) && (parseAxisLink(axis.matches, 'matches') || parseAxisLink(axis.scaleanchor, 'scaleanchor'))) return `${m.panel} ${m.axis} already has a source constraint`
       const pointsAt = Object.entries(layout).some(([key, value]) => axisIdFromKey(key) !== null && axisIdFromKey(key) !== m.axis && isObj(value)
-        && ['matches', 'scaleanchor'].some(c => parseAxisLink(value[c])?.axis === m.axis))
+        && (['matches', 'scaleanchor'] as const).some(c => parseAxisLink(value[c], c)?.axis === m.axis))
       if (pointsAt) return `another axis already points at ${m.panel} ${m.axis}`
       return undefined
     }, undefined)

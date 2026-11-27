@@ -18,11 +18,16 @@ it('parses axis references and ignores everything else', () => {
 it('parses links Plotly checks strictly: matches, scaleanchor, axref and ayref never take a zero-padded number', () => {
   // Measured on 2.35.2 and 4.3.0: matches 'y', 'y1' and 'y domain' link; 'y01' and 'y001' link nothing, and
   // axref 'x01' falls back to 'pixel'.
-  expect(parseAxisLink('y')).toEqual({ axis: 'y', domain: false })
-  expect(parseAxisLink('y1')).toEqual({ axis: 'y', domain: false })
-  expect(parseAxisLink('y2 domain')).toEqual({ axis: 'y2', domain: true })
-  expect(parseAxisLink('x12')).toEqual({ axis: 'x12', domain: false })
-  for (const ref of ['y0', 'y01', 'y001', 'x02 domain', 'paper', 'pixel', undefined, 3]) expect(parseAxisLink(ref), String(ref)).toBeNull()
+  expect(parseAxisLink('y', 'matches')).toEqual({ axis: 'y', domain: false })
+  expect(parseAxisLink('y1', 'matches')).toEqual({ axis: 'y', domain: false })
+  expect(parseAxisLink('y2 domain', 'matches')).toEqual({ axis: 'y2', domain: true })
+  expect(parseAxisLink('x12', 'matches')).toEqual({ axis: 'x12', domain: false })
+  for (const ref of ['y0', 'y01', 'y001', 'x02 domain', 'paper', 'pixel', undefined, 3]) expect(parseAxisLink(ref, 'matches'), String(ref)).toBeNull()
+  expect(parseAxisLink('x1', 'scaleanchor')).toBeNull()
+  expect(parseAxisLink('x domain', 'scaleanchor')).toBeNull()
+  expect(parseAxisLink('x1', 'axref')).toBeNull()
+  expect(parseAxisLink('x2 domain', 'axref')).toEqual({ axis: 'x2', domain: true })
+  expect(parseAxisLink('y2', 'axref')).toBeNull()
 })
 it('allocates axis ids per letter', () => {
   const alloc = new AxisAllocator()

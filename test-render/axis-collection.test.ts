@@ -124,7 +124,7 @@ const SCALE_CASES: Array<[string, Build, number, 'noisy'?]> = (() => {
   const row = (figures: Figure[]): Build => axes => compose(wrap(figures, { nrow: 1, axes }), size)
   return [
     ['a second x axis in one panel, y collected', row([stacked(false), stacked(true)]), 0],
-    ['scaleanchor written as x1', column([withAxes(tall, {}, { scaleanchor: 'x1' }), tall]), 0],
+    ['inert scaleanchor written as x1', column([withAxes(tall, {}, { scaleanchor: 'x1' }), tall]), 1],
     // Plotly honours the domain spelling: the y axis's range pools the x axis's (second maintainer review P1).
     ['y matches written as x domain', column([withAxes(tall, {}, { matches: 'x domain' }), tall]), 0, 'noisy'],
     ['an image trace beside a scatter, both fixed at [0, 10]', column([{ data: [{ type: 'image', z: rgb }], layout: ranged }, { ...scatterOf([1, 9], [1, 9]), layout: ranged }]), 0],
@@ -203,6 +203,29 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
     }
   }))
 
+  it('preserves the native scale constraint and arrow units when the input uses a first-axis alias', () => open(async page => {
+    // The keep-vs-collect oracle composes both inputs. Here the control must bypass compose to catch remapping bugs.
+    for (const [ref, scale, arrow] of [['x1', false, 'pixel'], ['x1 domain', false, 'pixel'], ['x', true, 'x']] as const) {
+      const raw: Figure = {
+        data: [{ type: 'scatter', x: [0, 100], y: [0, 1] }],
+        layout: { ...size, margin: { l: 60, r: 20, b: 50, t: 40 }, yaxis: { scaleanchor: ref },
+          annotations: [{ text: 'note', x: 0, y: 0, xref: 'x', yref: 'y', axref: ref, ax: 20, ay: -10, showarrow: true }] },
+      }
+      const projected = compose(raw, { ...size, margin: { l: 60, r: 20, b: 50, t: 40 } })
+      const read = (f: Figure) => page.evaluate(async fig => {
+        const gd = document.getElementById('chart') as any
+        await Plotly.newPlot(gd, fig.data, fig.layout)
+        const { yaxis, annotations } = gd._fullLayout
+        const result = { linked: yaxis.scaleanchor === 'x', arrow: annotations[0].axref, range: yaxis.range.slice() }
+        Plotly.purge(gd)
+        return result
+      }, f)
+      const native = await read(raw)
+      expect(native, ref).toMatchObject({ linked: scale, arrow })
+      expect(await read(projected), ref).toEqual(native)
+    }
+  }))
+
   it('scale acceptance rule: collected and independent draw every axis with the same range and domain (review P1)', () => open(async page => {
     const changes: string[] = []
     for (const [label, build] of [
@@ -222,6 +245,29 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
     for (const [label, build] of SCALE_CASES.filter(c => c[3] === 'noisy')) changes.push(...await scaleChanges(page, build, label))
     expect(changes).toEqual([])
   }, { allow: PLOTLY_COMPLAINS }))
+
+  it('collects titles only when their drawn colours agree', () => open(async page => {
+    const panel = (color: string, font?: Layout): Figure => ({
+      data: [{ x: [1, 2], y: [1, 2] }],
+      layout: { font: { color: 'green' }, yaxis: { color, title: { text: 'Response', font } } },
+    })
+    for (const [a, b, colors] of [
+      [panel('red'), panel('red'), ['rgb(255, 0, 0)']],
+      [panel('red'), panel('blue'), ['rgb(255, 0, 0)', 'rgb(0, 0, 255)']],
+      [panel('red', { color: 'purple' }), panel('blue', { color: 'purple' }), ['rgb(128, 0, 128)']],
+      [panel('#444'), panel('#444'), ['rgb(0, 128, 0)']],
+    ] as const) {
+      const figure = compose(wrap([a, b], { ncol: 1, axisTitles: 'collect_y' }), size)
+      const fills = await page.evaluate(async f => {
+        const gd = document.getElementById('chart')!
+        await (window as any).Plotly.newPlot(gd, f.data, f.layout)
+        const result = Array.from(gd.querySelectorAll('.infolayer text')).filter(el => el.textContent === 'Response').map(el => getComputedStyle(el).fill)
+        ;(window as any).Plotly.purge(gd)
+        return result
+      }, figure as any)
+      expect(fills.sort()).toEqual([...colors].sort())
+    }
+  }))
 
   it('shared titles stand at the drawn axes, honour standoff, and never meet tick labels (review P2)', () => open(async page => {
     const measure = (out: ComposeResult, text = 'mpg', axis: 'x' | 'y' = 'x') => page.evaluate(async ([f, text, axis]) => {
@@ -269,6 +315,21 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
         expect(t.b, `${text}: inside the figure`).toBeLessThanOrEqual(d.height)
       }
     }
+    const denseX = [10001, 10002, 10003, 10004, 10005, 10006, 10007, 10008, 10009]
+    const narrow: Figure = { data: [{ x: denseX, y: denseX.map((_, i) => i) }], layout: { xaxis: { tickvals: denseX, title: { text: 'Elapsed time across sites' } } } }
+    const dense = await measure(compose(wrap([narrow, narrow], { ncol: 2, axisTitles: 'collect_x' }), { width: 360, height: 360, margin: { b: 140 } }), 'Elapsed time across sites')
+    expect(dense.labels.length).toBeGreaterThan(2)
+    expect(dense.titles.length + dense.natives.length).toBeGreaterThan(0)
+    for (const t of [...dense.titles, ...dense.natives]) expect(dense.labels.filter(label => overlaps(t, label)), 'dense ticks cross title').toEqual([])
+    // Native ticks in a narrow numeric interval can be much wider than four characters.
+    for (const axis of [{}, { type: 'linear', range: [-0.0251, -0.0249] }]) {
+      const title = 'Measured response across consecutive sites'
+      const p = { data: [{ x: [1, 2], y: [-0.0251, -0.0249] }], layout: { yaxis: { ...axis, title: { text: title } } } }
+      const d = await measure(compose(wrap([p, p], { ncol: 1, axisTitles: 'collect_y' }), { width: 800, height: 500, margin: { l: 150 } }), title, 'y')
+      expect(d.labels.length).toBeGreaterThan(2)
+      expect(d.titles.length + d.natives.length).toBeGreaterThan(0)
+      for (const t of [...d.titles, ...d.natives]) expect(d.labels.filter(label => overlaps(t, label)), 'numeric tick crosses title').toEqual([])
+    }
     const text = 'Response across sites and observations'
     for (const [y, axis] of [
       [[123456789012345, 'q', 987654321012345], { type: 'category' }],
@@ -285,6 +346,48 @@ describe.each(['plotly2', 'plotly4'])('axis collection drawn with %s', bundle =>
   }))
 
   // ---- Topology (spec §7.2; Task 15). Each case is decided from what the DOM draws.
+  it('an interior shared title clears the next plots when only one member still draws ticks', () => open(async page => {
+    const name = 'Shared across the upper panels'
+    const panel = (title: string, end: number): Figure => scatterOf([1, 2], [1, 2], {
+      xaxis: { type: 'linear', range: [0, end], ticks: 'outside', title: { text: title } },
+    })
+    const f = compose(wrap([panel(name, 4), panel(name, 4), panel('Lower left', 4), panel('Lower right', 8)],
+      { ncol: 2, axes: 'collect_x', axisTitles: 'collect_x' }), size)
+    const seen = await look(page, f)
+    const top = seen.plots.slice(0, 2), bottom = seen.plots.slice(2)
+    expect(top[0]!.xTicks).toBe(0)
+    expect(top[1]!.xTicks).toBeGreaterThan(0)
+    const shared = seen.annotations.filter(a => a.text === name)
+    expect(shared).toHaveLength(1)
+    expect(bottom).toHaveLength(2)
+    expect(shared[0]!.box.b).toBeLessThanOrEqual(Math.min(...bottom.map(p => p.t)))
+
+    const sideTitle = 'Shared beside the right panels'
+    const side = (title: string, end: number): Figure => scatterOf([1, 2], [1, 2], {
+      yaxis: { type: 'linear', range: [0, end], ticks: 'outside', title: { text: title } },
+    })
+    const beside = await look(page, compose(wrap([side('Top left', 4), side(sideTitle, 4), side('Bottom left', 8), side(sideTitle, 4)],
+      { ncol: 2, axes: 'collect_y', axisTitles: 'collect_y' }), size))
+    expect(beside.plots[1]!.yTicks).toBe(0)
+    expect(beside.plots[3]!.yTicks).toBeGreaterThan(0)
+    const sideShared = beside.annotations.filter(a => a.text === sideTitle)
+    expect(sideShared).toHaveLength(1)
+    expect(sideShared[0]!.box.l).toBeGreaterThanOrEqual(Math.max(beside.plots[0]!.r, beside.plots[2]!.r))
+  }))
+
+  it('keeps separate titles when the centred title would enter another plot', () => open(async page => {
+    const upper = scatterOf([1, 2], [1, 2], { xaxis: { title: { text: 'Measure', standoff: 70 } } })
+    const middle = scatterOf([1, 2], [1, 2])
+    const grid = wrap([upper, upper, middle], { design: 'AAAABBBB\n###CC###', axisTitles: 'collect_x' })
+    const wide = await look(page, compose(grid, { ...size, gap: { x: 0.02, y: 0.28 } }))
+    expect(wide.annotations.filter(a => a.text === 'Measure')).toHaveLength(1)
+    const tight = await look(page, compose(grid, { ...size, gap: { x: 0.02, y: 0.10 } }))
+    expect(tight.plots).toHaveLength(3)
+    const titles = drawnTitles(tight, 'Measure')
+    expect(titles).toHaveLength(2)
+    for (const title of titles) expect(overlaps(title, tight.plots[2]!)).toBe(false)
+  }))
+
   it('top and right axes keep the topmost and rightmost labels, and their titles stand on those edges', () => open(async page => {
     const p = withAxes(p1, { side: 'top' }, { side: 'right' })
     const seen = await look(page, compose(wrap([p, p, p, p], { ncol: 2, axes: 'collect' }), size))

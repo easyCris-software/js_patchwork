@@ -2,6 +2,7 @@ import { emitTies, type LinkInput } from './collect/ties'
 import { AxisAllocator, keyFromAxisId } from './axes'
 import { ComposeError } from './errors'
 import { areaRects, FULL_RECT, resolveGap, TrackSpaceError, type GapSpec } from './geometry'
+import { textWidth } from './text'
 import {
   axisRoom, barIdentity, barOf, colourAxisIdentity, drawnColourAxes, guideStrip, isSourcePositioned, LEGEND_GAP, legendEntries, legendSize, listsEntry, normalizeBar, PIE_LIKE, placeColourBars, placeLegend,
   showsLegend, visibleColourBars,
@@ -21,7 +22,7 @@ import type {
 import type { AxisFacts } from './recipe/types'
 import { effectiveCollection } from './collect/options'
 import { planGroup, type GroupPlan, type PlannedAxisRun, type PlannedTitleRun } from './collect/plan'
-import { collectablePanel, type AxisInput } from './collect/proof'
+import { collectablePanel, collectableTitle, type AxisInput } from './collect/proof'
 import type { RunCell } from './collect/runs'
 import { collectedGaps, edgeNeed, edgeRoom, numberOf, severalLines, titleClearance, titleSize, type RoomCell, type RoomContext } from './collect/room'
 import { sizeMargins, type MarginCap, type MarginRequest, type SizedMargins } from './collect/margins'
@@ -658,7 +659,15 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       groupPlans.push({ group: groupKeys.get(node) ?? node.id ?? 'root', ...collection })
       const hidden = new Set<string>()
       for (const run of plan.axes) for (const m of run.members) if (m !== run.kept) hidden.add(`${m}|${run.side}|labels`)
-      for (const run of plan.titles) for (const m of run.members) if (m !== run.kept) hidden.add(`${m}|${run.side}|title`)
+      const areas = new Map(cells.map(c => [c.id, c.area]))
+      for (const run of plan.titles) {
+        const edge = ({ bottom: 'b', top: 't', left: 'l', right: 'r' } as const)[run.side]
+        for (const m of run.members) {
+          // A stretched title clears the widest surviving ticks along its entire outer edge.
+          const onSharedEdge = run.tracks.first !== run.tracks.last && areas.get(m)![edge] === areas.get(run.kept)![edge]
+          if (m !== run.kept && !onSharedEdge) hidden.add(`${m}|${run.side}|title`)
+        }
+      }
       gaps = collectedGaps(rooms.map(c => (barrier(c) ? { ...c, kind: 'barrier' as const } : c)),
         (c, side) => ({ labels: hidden.has(`${c}|${side}|labels`), title: hidden.has(`${c}|${side}|title`) }), gap, placement.ncol, placement.nrow, plotPx, baseFont)
     }
@@ -1105,8 +1114,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
    * room cannot be estimated or the title would leave the figure.
    */
   const sharedTitle = (run: PlannedTitleRun, e: { kept: { output: string }; members: { output: string }[] }): Layout | undefined => {
-    const title = axisAt(e.kept.output).title
-    const own = isObj(title) ? title : typeof title === 'string' ? { text: title } : undefined
+    const own = collectableTitle(axisAt(e.kept.output))
     // A title of several lines needs a clearance the placement below does not work out (second maintainer review P2).
     if (own === undefined || typeof own.text !== 'string' || severalLines(own.text)) return undefined
     // Where the axes are drawn (review P2): each member's span along the run and its edge on the run's side, from its
@@ -1125,7 +1133,9 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     const rooms = along.map(m => {
       const out = axisAt(m.output)
       const node = placed[ids.indexOf(panelOfOutput(m.output))]!.node
-      return edgeRoom(node.figure, run.side, { labels: out.showticklabels === false && out.ticks === '', title: true }, baseFont, contextOf(node))
+      const [lo, hi] = domainOf(m.output)
+      const spanPx = (hi - lo) * (run.letter === 'x' ? plotW : plotH)
+      return edgeRoom(node.figure, run.side, { labels: out.showticklabels === false && out.ticks === '', title: true }, baseFont, contextOf(node), spanPx)
     })
     if (rooms.some(v => v === undefined)) return undefined
     const room = Math.max(0, ...(rooms as number[]))
@@ -1152,6 +1162,19 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         members: along.map(m => ids.indexOf(panelOfOutput(m.output))),
       })
     }
+    // Interior titles also need room before the next plot. A centred title can cover a panel in a slot
+    // between its members even when each member's native title has a clear line of its own.
+    const horizontal = run.letter === 'x'
+    const halfLength = (textWidth(own.text, Number(font.size)) / 2 + 2) / (horizontal ? plotW : plotH)
+    const members = new Set(e.members.map(m => panelOfOutput(m.output)))
+    if (placed.some(({ rect }, i) => {
+      if (members.has(ids[i]!)) return false
+      const start = horizontal ? rect.x0 : rect.y0, end = horizontal ? rect.x1 : rect.y1
+      if (end <= mid - halfLength || start >= mid + halfLength) return false
+      const gap = side === 'bottom' ? edge - rect.y1 : side === 'top' ? rect.y0 - edge
+        : side === 'left' ? edge - rect.x1 : rect.x0 - edge
+      return gap >= -1e-9 && gap * (horizontal ? plotH : plotW) < need
+    })) return undefined
     const base = { text: own.text, xref: 'paper', yref: 'paper', showarrow: false, font }
     switch (run.side) {
       case 'bottom': return edge * plotH + margin.b < need ? undefined : { ...base, x: mid, y: edge, xanchor: 'center', yanchor: 'top', yshift: -offset }

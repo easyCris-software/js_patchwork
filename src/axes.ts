@@ -39,14 +39,16 @@ export function parseAxisRef(ref: unknown): { axis: string; domain: boolean } | 
 }
 
 /**
- * An axis reference in a field Plotly checks strictly instead: `matches`, `scaleanchor`, an annotation's `axref` and
- * `ayref`. It takes `x`, `x1`, `x2`, … with an optional `' domain'`, never a zero-padded number (measured on 2.35.2
- * and 4.3.0: `matches: 'y01'` links nothing, and `axref: 'x01'` falls back to `'pixel'`). Null otherwise.
+ * Plotly honours the first-axis alias in matches only. Scale anchors use canonical ids, and arrow tails
+ * accept canonical ids of the corresponding letter with an optional domain suffix. None cleans padded ids.
  */
-export function parseAxisLink(ref: unknown): { axis: string; domain: boolean } | null {
+export function parseAxisLink(ref: unknown, field: 'matches' | 'scaleanchor' | 'axref' | 'ayref'): { axis: string; domain: boolean } | null {
   if (typeof ref !== 'string') return null
-  const match = /^([xy])(|[1-9]\d*)( domain)?$/.exec(ref)
-  return match ? { axis: normalize(match[1] as string, match[2] as string), domain: match[3] !== undefined } : null
+  const match = /^([xy])([1-9]\d*)?( domain)?$/.exec(ref)
+  if (!match || (match[2] === '1' && field !== 'matches')) return null
+  if (field === 'scaleanchor' && match[3]) return null
+  if ((field === 'axref' && match[1] !== 'x') || (field === 'ayref' && match[1] !== 'y')) return null
+  return { axis: normalize(match[1]!, match[2] ?? ''), domain: match[3] !== undefined }
 }
 
 /** Hands out fresh axis ids per letter: x, x2, x3, … */

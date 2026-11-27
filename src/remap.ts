@@ -122,7 +122,7 @@ function discover(figure: Figure) {
     if (isObj(value)) {
       for (const ref of ['anchor', 'overlaying']) add(value[ref])
       // Plotly checks links strictly: a zero-padded one names no axis (`parseAxisLink`).
-      for (const link of ['matches', 'scaleanchor']) if (parseAxisLink(value[link])) add(value[link])
+      for (const link of ['matches', 'scaleanchor'] as const) if (parseAxisLink(value[link], link)) add(value[link])
     }
   }
   const annotations = list(layout.annotations), shapes = list(layout.shapes)
@@ -130,7 +130,7 @@ function discover(figure: Figure) {
   const decorations = [...annotations, ...shapes, ...images, ...selections]
   for (const item of decorations) {
     for (const k of ['xref', 'yref']) add(item[k])
-    for (const k of ['axref', 'ayref']) if (parseAxisLink(item[k])) add(item[k])
+    for (const k of ['axref', 'ayref'] as const) if (parseAxisLink(item[k], k)) add(item[k])
   }
   if (figure.data.length === 0 && ids.x.size === 0 && ids.y.size === 0) { ids.x.add('x'); ids.y.add('y') }
   if (ids.x.size > 0 && ids.y.size === 0) ids.y.add('y')
@@ -239,7 +239,7 @@ export function remapPanel(
       }
       if (parseAxisRef(source.overlaying)) axis.overlaying = remapRef(source.overlaying)
       // A link Plotly would reject stays as written, so Plotly ignores it here too (`parseAxisLink`).
-      for (const link of ['matches', 'scaleanchor']) if (parseAxisLink(source[link])) axis[link] = remapRef(source[link])
+      for (const link of ['matches', 'scaleanchor'] as const) if (parseAxisLink(source[link], link)) axis[link] = remapRef(source[link])
       if (!parseAxisRef(source.overlaying)) axis.domain = mapRange(letter, source.domain)
       if (axis.anchor === 'free') {
         axis.position = along[counter](position ?? 0)
@@ -345,7 +345,7 @@ export function remapPanel(
         out[`${letter}ref`] = remapRef(ref)
       }
     }
-    for (const key of ['axref', 'ayref']) if (parseAxisLink(item[key])) out[key] = remapRef(item[key])
+    for (const key of ['axref', 'ayref'] as const) if (parseAxisLink(item[key], key)) out[key] = remapRef(item[key])
     return out
   }
   const outAnnotations = resolvedAnnotations.map(a => pinAutoAnchors(a, placeDecoration(a, { x: 0.5, y: 0.5 })))

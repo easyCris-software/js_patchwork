@@ -72,11 +72,9 @@ const BINNED_ACROSS: ReadonlySet<string> = new Set(['histogram', 'histogram2d', 
 const grouped = (v: unknown) => (typeof v === 'string' || typeof v === 'number') && String(v) !== ''
 
 /**
- * The axis a constraint names, read as Plotly reads it: `x1` is `x`, and `x domain` is `x` too, since Plotly accepts
- * and honours the domain spelling in `matches` and `scaleanchor` (second maintainer review P1). A zero-padded number
- * names no axis there (`parseAxisLink`); `overlaying` is cleaned like a trace reference. Undefined for anything else.
+ * Identify the target using the field's own Plotly rules. Only matches accepts the first-axis alias and domain suffix together.
  */
-const constraintOf = (link: 'matches' | 'scaleanchor' | 'overlaying', ref: unknown) => (link === 'overlaying' ? parseAxisRef(ref) : parseAxisLink(ref))?.axis
+const constraintOf = (link: 'matches' | 'scaleanchor' | 'overlaying', ref: unknown) => (link === 'overlaying' ? parseAxisRef(ref) : parseAxisLink(ref, link))?.axis
 
 /**
  * Whether `axis` can take part in collection at all (spec §6.1). It cannot when its panel cannot (`collectablePanel`:
@@ -89,7 +87,7 @@ export function eligibleAxis(figure: Figure, axis: string): boolean {
   const ids = discoverAxes(figure)
   if (!collectablePanel(figure) || ids[letter][0] !== axis) return false
   const a = axisOf(figure, axis)
-  if (a.overlaying !== undefined || a.matches !== undefined || a.scaleanchor !== undefined) return false
+  if (a.overlaying !== undefined || constraintOf('matches', a.matches) || constraintOf('scaleanchor', a.scaleanchor)) return false
   for (const other of [...ids.x, ...ids.y]) {
     if (other === axis) continue
     const o = axisOf(figure, other)
@@ -165,8 +163,8 @@ function decorated(figure: Figure, axis: string) {
       const valid = raw === 'paper' || (parsed !== null && parsed.axis[0] === letter)
       if (!valid && onFirstAxis) return true
       if (parsed && !parsed.domain && parsed.axis === axis) return true
-      for (const arrow of ['axref', 'ayref']) {
-        const ref = parseAxisLink(item[arrow])
+      for (const arrow of ['axref', 'ayref'] as const) {
+        const ref = parseAxisLink(item[arrow], arrow)
         if (ref && !ref.domain && ref.axis === axis) return true
       }
     }
@@ -289,9 +287,17 @@ export function sameScale(a: RangeProof, b: RangeProof): boolean {
  * and every other setting must match. `null` when there is no title text.
  */
 export function titleKey(axisObject: unknown): string | null {
-  if (!isObj(axisObject)) return null
+  const title = collectableTitle(axisObject)
+  return title ? stableJson(title) ?? null : null
+}
+
+/** The font a native title inherits. Plotly 2 and 4 differ on legacy titlefont, so leave those titles native. */
+export function collectableTitle(axisObject: unknown): Obj | undefined {
+  if (!isObj(axisObject) || axisObject.titlefont != null) return undefined
   const raw = axisObject.title
   const title = typeof raw === 'string' ? { text: raw } : isObj(raw) ? raw : undefined
-  if (title === undefined || typeof title.text !== 'string' || title.text.trim() === '') return null
-  return stableJson(title) ?? null
+  if (title === undefined || typeof title.text !== 'string' || title.text.trim() === '') return undefined
+  const font = isObj(title.font) ? title.font : {}
+  if (font.color != null || typeof axisObject.color !== 'string' || axisObject.color === '#444') return title
+  return { ...title, font: { ...font, color: axisObject.color } }
 }

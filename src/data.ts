@@ -195,6 +195,38 @@ export function dataValues(v: unknown): ArrayLike<unknown> | undefined {
   if (Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView))) return v as ArrayLike<unknown>
   return decodeTypedArraySpec(v)
 }
+/**
+ * The [min, max] of a value's finite numbers (nested and typed arrays included; nulls are gaps), in one pass
+ * without copying or spreading (data can hold millions of values), or undefined when any entry is not a finite
+ * number or there are none.
+ */
+export function extent(spec: unknown, numericText = false): [number, number] | undefined {
+  return typeof spec === 'object' && spec !== null ? cachedFor(numericText ? 'axisExtent' : 'extent', spec, () => extentOf(spec, numericText)) : extentOf(spec, numericText)
+}
+function extentOf(spec: unknown, numericText: boolean): [number, number] | undefined {
+  const value = decodeTypedArraySpec(spec) ?? spec // a base64 typed-array spec is data (M4 gate)
+  let min = Infinity, max = -Infinity
+  const take = (n: number) => { if (!Number.isFinite(n)) return false; if (n < min) min = n; if (n > max) max = n; return true }
+  const visit = (v: unknown): boolean => {
+    if (Array.isArray(v)) { for (const item of v) if (!visit(item)) return false; return true }
+    if (ArrayBuffer.isView(v) && !(v instanceof DataView)) {
+      const view = v as unknown as ArrayLike<number | bigint>
+      for (let i = 0; i < view.length; i++) if (!take(Number(view[i]))) return false
+      return true
+    }
+    if (typeof v === 'number') return take(v)
+    if (numericText && typeof v === 'string') return take(axisNumber(v))
+    return v === null
+  }
+  return visit(value) && min <= max ? [min, max] : undefined
+}
+
+/** Plotly strips common currency, grouping and percent characters before typing numeric text on an axis. */
+export function axisNumber(text: string): number {
+  const value = text.replace(/^['"%,$#\s]+|[, ]|['"%,$#\s]+$/g, '')
+  return isNumeric(value) ? Number(value) : NaN
+}
+
 /** Plotly's `fast-isnumeric`: a finite number, or text that reads as one. */
 export const isNumeric = (v: unknown) => (typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)))
 

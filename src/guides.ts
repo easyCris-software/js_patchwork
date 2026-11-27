@@ -1,4 +1,4 @@
-import { cachedFor, dataLength, dataValues, decodeTypedArraySpec, dropsForNoData, isNumeric, pieLength } from './data'
+import { cachedFor, dataLength, dataValues, decodeTypedArraySpec, extent, dropsForNoData, isNumeric, pieLength } from './data'
 import { groupId, legendKey } from './legend'
 import { textWidth } from './text'
 import type { GuidePosition, Rect, Trace } from './types'
@@ -504,30 +504,6 @@ export function placeLegend(
   }
 }
 
-/**
- * The [min, max] of a value's finite numbers (nested and typed arrays included; nulls are gaps), in one pass
- * without copying or spreading (data can hold millions of values), or undefined when any entry is not a finite
- * number or there are none.
- */
-function extent(spec: unknown): [number, number] | undefined {
-  return typeof spec === 'object' && spec !== null ? cachedFor('extent', spec, () => extentOf(spec)) : extentOf(spec)
-}
-function extentOf(spec: unknown): [number, number] | undefined {
-  const value = decodeTypedArraySpec(spec) ?? spec // a base64 typed-array spec is data (M4 gate)
-  let min = Infinity, max = -Infinity
-  const take = (n: number) => { if (!Number.isFinite(n)) return false; if (n < min) min = n; if (n > max) max = n; return true }
-  const visit = (v: unknown): boolean => {
-    if (Array.isArray(v)) { for (const item of v) if (!visit(item)) return false; return true }
-    if (ArrayBuffer.isView(v) && !(v instanceof DataView)) {
-      const view = v as unknown as ArrayLike<number | bigint>
-      for (let i = 0; i < view.length; i++) if (!take(Number(view[i]))) return false
-      return true
-    }
-    if (typeof v === 'number') return take(v)
-    return v === null
-  }
-  return visit(value) && min <= max ? [min, max] : undefined
-}
 const TICK_KEYS = ['tickmode', 'tickvals', 'ticktext', 'tickformat', 'tickprefix', 'ticksuffix', 'nticks', 'dtick', 'tick0', 'exponentformat', 'showticklabels', 'tickangle']
 /** A bar's own styling that changes how it looks (M1 gate, reviewer A8). */
 const STYLE_KEYS = ['tickfont', 'ticklen', 'tickwidth', 'tickcolor', 'ticks', 'ticklabelposition', 'xpad', 'ypad', 'outlinewidth', 'outlinecolor', 'bgcolor', 'bordercolor', 'borderwidth']
