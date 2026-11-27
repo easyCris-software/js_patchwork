@@ -142,6 +142,9 @@ declare global {
   var __renderCount: number
   var __createEditor: (element: HTMLElement, options: any) => any
   var __lastAdd: { into: string; at: number } | undefined
+  /** Turns off the demo's own answer to `add` for the open editor (examples/editor/index.html). */
+  var __offDemoAdd: (() => void) | undefined
+  var __offFixtureAdd: (() => void) | undefined
 }
 
 /** Presses on `from`'s handle, moves in `steps` real pointer moves to the centre of `to`'s card, and releases; waits for the swap's render. */
@@ -165,7 +168,7 @@ export async function dragHandle(page: Page, from: string, to: string, opts: { s
 
 export type VacancyFixture = 'empty-root' | 'vacant-B' | 'empty-nested-group'
 
-/** Loads a recipe with a blank destination, adds a source `new`, and lets every `add` event fill its address. */
+/** Loads a recipe with a blank destination, adds a source `new`, and lets every `add` event fill its address with it. */
 export function showVacancyFixture(page: Page, which: VacancyFixture) {
   return page.evaluate(async which => {
     const api = window.__api, editor = window.__editor
@@ -179,7 +182,10 @@ export function showVacancyFixture(page: Page, which: VacancyFixture) {
     const rendered = new Promise<void>(done => { const off = editor.on('render', () => { off(); done() }) })
     editor.setRecipe(recipes[which]())
     editor.setSources({ ...window.__sources, new: JSON.parse(JSON.stringify(window.__sources.a)) })
-    editor.on('add', (e: { into: string; at: number }) => { window.__lastAdd = e; editor.apply((r: any) => api.addPanel(r, 'new', e).recipe, 'add') })
+    // The fixture's handler is the only one: the demo's own Add answer is turned off, so one click fills one slot.
+    window.__offDemoAdd?.()
+    window.__offFixtureAdd?.()
+    window.__offFixtureAdd = editor.on('add', (e: { into: string; at: number }) => { window.__lastAdd = e; editor.apply((r: any) => api.addPanel(r, 'new', e).recipe, 'add') })
     await rendered
     return { ...expected[which], panelIdsBefore: api.allPanels(editor.recipe).map((p: any) => p.id) as string[] }
   }, which)

@@ -126,10 +126,44 @@
       /** Undo and Redo are disabled when there is nothing to undo or redo. */
       const showHistory = () => { undoButton.disabled = !ed().canUndo; redoButton.disabled = !ed().canRedo }
 
+      /** What the status line calls a plot just added: its tag, else its source's title, else its source key. */
+      const nameOf = (editor, id, source, key) => {
+        const figure = editor.figure
+        const i = figure.layout.meta.compose.annotations.findIndex(o => o.kind === 'tag' && o.panel === id)
+        if (i >= 0) return figure.layout.annotations[i].text
+        const title = source.layout?.title
+        return `“${(typeof title === 'string' ? title : title?.text) || key}”`
+      }
+      /**
+       * "Add a plot here": the host picks the source (spec §3). The demo fills the clicked slot with the first source of
+       * the open document that no plot shows, else its first source, and says what it added, or why it added nothing.
+       */
+      const addInto = (editor, sourceMap, target) => {
+        const keys = Object.keys(sourceMap)
+        if (keys.length === 0) { show('No plot to add: this figure has no sources.'); return }
+        const placed = new Set(api.allPanels(editor.recipe).map(p => p.source))
+        const key = keys.find(k => !placed.has(k)) ?? keys[0]
+        let id
+        try {
+          editor.apply(r => { const out = api.addPanel(r, key, target); id = out.id; return out.recipe }, 'add')
+        } catch (error) {
+          show(`Could not add a plot: ${error?.message ?? error}`)
+          return
+        }
+        show(`Added ${nameOf(editor, id, sourceMap[key], key)}.`)
+      }
+
+      /** The open document's sources: Reopen and Add use these, never another document's. */
+      let openSources
       /** Opens an editor on #editor and wires the demo's hooks, status and history buttons to it, once per open. */
       window.__open = (recipe, sourceMap) => {
         const editor = createEditor(element, { plotly, recipe, sources: sourceMap })
         window.__editor = editor
+        openSources = sourceMap
+        // A test that answers `add` itself turns the demo's answer off first, so one click never fills a slot twice.
+        window.__offDemoAdd = editor.on('add', target => addInto(editor, sourceMap, target))
+        // Removals from a plot's own × or Delete key report like the toolbar's.
+        editor.on('command', ({ result }) => report(result))
         editor.on('render', () => {
           window.__renderCount++
           window.__lastRender = { width: editor.figure.layout.width }
@@ -143,6 +177,7 @@
       }
       window.__open(recipe, frozen)
       button('Add text', () => { ed().startText(); show('Click where the note goes.') })
+      button('Remove', () => report(ed().removeSelected()))
       button('Match appearance', () => report(ed().matchAppearance()))
       button('Equal widths', () => report(ed().equalSizes('width')))
       button('Make uniform', () => report(ed().makeUniform()))
@@ -188,7 +223,7 @@
       const reopenButton = button('Reopen', () => {
         if (!window.__saved) return
         ed().destroy()
-        window.__open(api.parseRecipe(JSON.parse(window.__saved)), frozen)
+        window.__open(api.parseRecipe(JSON.parse(window.__saved)), openSources)
         showMode() // a reopened editor arranges
         show('Reopened the saved figure.')
       })

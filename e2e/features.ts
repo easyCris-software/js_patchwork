@@ -34,6 +34,8 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-remove-selected', area: 'editor', title: 'Remove the selected plots as one undo step' },
   { id: 'editor-remove-last', area: 'editor', title: 'Removing every plot leaves blanks to add into' },
   { id: 'editor-drop-on-vacancy', area: 'editor', title: 'Drop a plot into an empty cell' },
+  { id: 'editor-demo-remove-add', area: 'editor', title: 'The demo’s Remove and Add say what they did, after Reopen too' },
+  { id: 'editor-demo-add-no-sources', area: 'editor', title: 'Add with no sources keeps the slot and says why' },
   { id: 'editor-grip-clear-legends', area: 'editor', title: 'Grips never cover a legend or its scrollbar' },
   { id: 'editor-grip-clear-bars', area: 'editor', title: 'Grips never cover a colour bar' },
   { id: 'editor-body-drag-unpainted', area: 'editor', title: 'Empty space in a plot moves it too' },

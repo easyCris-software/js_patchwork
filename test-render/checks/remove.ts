@@ -2,7 +2,7 @@ import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender } from '../serve'
 import { bodyOf, dragBody } from './body'
-import { recipeJson } from './helpers'
+import { recipeJson, statusText } from './helpers'
 
 /**
  * Remove from layout (editor usability spec §3, Task 11): the × on a plot's card, the Delete key on its focused grip
@@ -86,6 +86,57 @@ export async function editorRemoveLast(page: Page) {
   expect(await page.evaluate(() => __editor.exportImage({ format: 'svg' }).then(() => 'exported', (e: any) => e.code))).toBe('empty-figure')
   await undo(page)
   expect(await content(page)).toEqual(before)
+}
+
+const sourcesShown = (page: Page) => page.evaluate(() => (window as any).__api.allPanels(__editor.recipe).map((p: any) => p.source) as string[])
+const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click()
+
+/**
+ * The demo's toolbar Remove and each blank's "Add a plot here" say what they did (spec §3, Task 12): Remove takes
+ * the selection, and Add fills the clicked slot with the first source no plot shows, else the first source. The
+ * panel's own × reports the same way, and all of it still works, once per click, after Save and Reopen.
+ */
+export async function editorDemoRemoveAdd(page: Page) {
+  await page.locator('.jsp-card[data-slot-id="p3"] .jsp-handle').click()
+  await afterRender(page, () => press(page, 'Remove'))
+  expect(await statusText(page)).toBe('Removed B.')
+  expect(await children(page)).toEqual(['panel p2', 'spacer s5', 'panel p4'])
+  await afterRender(page, () => page.locator('.jsp-add[data-into="g1"][data-at="1"]').click())
+  expect(await statusText(page), 'b is the source no plot shows').toBe('Added B.')
+  expect(await sourcesShown(page)).toEqual(['a', 'b', 'c'])
+  await afterRender(page, () => press(page, 'Remove panel A from the layout'))
+  expect(await statusText(page), 'the × reports too').toBe('Removed A.')
+
+  await press(page, 'Save')
+  await afterRender(page, () => press(page, 'Reopen'))
+  await afterRender(page, () => page.locator('.jsp-add[data-into="g1"][data-at="0"]').click())
+  expect(await statusText(page)).toBe('Added A.')
+  expect(await sourcesShown(page), 'one click adds one plot after Reopen').toEqual(['a', 'b', 'c'])
+  await page.locator('.jsp-card[data-slot-id="p4"] .jsp-handle').click()
+  await afterRender(page, () => press(page, 'Remove'))
+  expect(await statusText(page)).toBe('Removed C.')
+
+  await afterRender(page, () => page.locator('.jsp-add[data-into="g1"][data-at="2"]').click())
+  expect(await statusText(page)).toBe('Added C.')
+  expect(await sourcesShown(page)).toEqual(['a', 'b', 'c'])
+
+  // With every source shown, Add uses the first one (a design's vacant D).
+  await afterRender(page, () => page.evaluate(() => __editor.setRecipe({ ...__api.createRecipe(['a', 'b', 'c'], { design: 'AB\nCD' }), annotation: { tagLevels: 'A' } })))
+  await afterRender(page, () => page.locator('.jsp-add[data-into="g1"][data-at="3"]').click())
+  expect(await statusText(page)).toBe('Added D.')
+  expect(await sourcesShown(page)).toEqual(['a', 'b', 'c', 'a'])
+}
+
+/**
+ * A document opened with no sources keeps its blank and says why: the demo adds from the open document's own
+ * sources, never from another document's.
+ */
+export async function editorDemoAddNoSources(page: Page) {
+  await afterRender(page, () => page.evaluate(() => { __editor.destroy(); (window as any).__open(__api.createRecipe([]), {}) }))
+  const before = await recipeJson(page)
+  await page.locator('.jsp-add[data-into="g1"][data-at="0"]').click()
+  expect(await statusText(page)).toBe('No plot to add: this figure has no sources.')
+  expect(await recipeJson(page)).toBe(before)
 }
 
 /**

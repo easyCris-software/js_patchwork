@@ -26,6 +26,8 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-remove-selected': { run: checks.editorRemoveSelected },
   'editor-remove-last': { run: checks.editorRemoveLast },
   'editor-drop-on-vacancy': { run: checks.editorDropOnVacancy, opts: { recipe: 'bars' } },
+  'editor-demo-remove-add': { run: checks.editorDemoRemoveAdd },
+  'editor-demo-add-no-sources': { run: checks.editorDemoAddNoSources },
   'editor-grip-clear-legends': { run: checks.editorGripClearOfGuides, opts: { recipe: 'scrolling' } },
   'editor-grip-clear-bars': { run: checks.editorGripClearOfGuides, opts: { recipe: 'bars' } },
   'editor-body-drag-unpainted': { run: checks.editorBodyDragUnpainted, opts: { recipe: 'pies' } },

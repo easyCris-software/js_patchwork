@@ -113,6 +113,7 @@ export async function editorAddAction(page: Page) {
     expect(await readLastAddEvent(page), which).toEqual({ into, at })
     expect(await readChildSource(page, into, at), which).toBe('new')
     expect(await existingPanelIds(page), which).toEqual(expect.arrayContaining(panelIdsBefore))
+    expect(await existingPanelIds(page), `${which}: one click adds one plot`).toHaveLength(panelIdsBefore.length + 1)
   }
 }
 
