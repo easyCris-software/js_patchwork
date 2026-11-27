@@ -102,16 +102,18 @@ export function addPanel(r: Recipe, source: string, at: { into?: string; at?: nu
 }
 
 /**
- * Removes a panel with its notes and link memberships. In a design the
- * panel becomes a spacer so the others keep their areas; elsewhere the grid
- * reflows. Empty compositions are kept.
+ * Removes a panel with its notes and link memberships. In a design, or with
+ * `keepSlot` (editor usability, Task 9), the panel becomes a spacer in its own
+ * group so the others keep their places and a plot can be dropped into the
+ * blank; otherwise the grid reflows. Empty compositions are kept, and the
+ * source key stays in the source map.
  */
-export function removePanel(r: Recipe, id: string): Recipe {
+export function removePanel(r: Recipe, id: string, opts: { keepSlot?: boolean } = {}): Recipe {
   const found = findNode(r, id)
   if (found?.node.kind !== 'panel') throw new RecipeError('unknown-id', `no panel "${id}"`)
   let recipe = r
   let next: RecipeNode | null = null
-  if (found.parent!.layout.design !== undefined) {
+  if (opts.keepSlot === true || found.parent!.layout.design !== undefined) {
     const allocated = allocateId(recipe, 's')
     recipe = allocated.recipe
     next = { kind: 'spacer', id: allocated.id }

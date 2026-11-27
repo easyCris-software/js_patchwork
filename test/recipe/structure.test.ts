@@ -53,6 +53,30 @@ it('removes a panel: reflows a grid, leaves a spacer in a design, drops its link
   expect(() => removePanel(r, 'g1')).toThrow(expect.objectContaining({ code: 'unknown-id' }))
 })
 
+it('with keepSlot, removes a panel but keeps its slot as a blank in its own group (editor usability, Task 9)', () => {
+  const flowing = deepFreeze(createRecipe(['a', 'b', 'c']))
+  const out = removePanel(flowing, 'p3', { keepSlot: true })
+  expect(out.root.children.map(c => `${c.kind} ${c.id}`)).toEqual(['panel p2', 'spacer s5', 'panel p4'])
+  expect(out.nextId).toBe(6)
+  // Fixed grids keep the slot too, and an explicit design still does.
+  for (const layout of [{ ncol: 3 }, { nrow: 1, ncol: 3 }]) expect(kinds(removePanel(deepFreeze(createRecipe(['a', 'b', 'c'], layout)), 'p3', { keepSlot: true }))).toEqual(['panel', 'spacer', 'panel'])
+  expect(kinds(removePanel(recipeOf(tDesign('AB', 'p2', 'p3')), 'p2', { keepSlot: true }))).toEqual(['spacer', 'panel'])
+  // In a nested group the blank stays in that group.
+  const nested = deepFreeze(recipeOf(tRow('p2', tCol('p3', 'p4'))))
+  expect(removePanel(nested, 'p3', { keepSlot: true }).root.children[1]).toMatchObject({ kind: 'composition', children: [{ kind: 'spacer' }, { id: 'p4' }] })
+  // Only that occurrence goes; the source key stays for the other.
+  expect(allPanels(removePanel(deepFreeze(createRecipe(['a', 'a'])), 'p2', { keepSlot: true })).map(p => [p.id, p.source])).toEqual([['p3', 'a']])
+  // Its notes and link memberships go with it.
+  const linked = deepFreeze({ ...updatePanel(createRecipe(['a', 'b', 'c']), 'p3', p => ({ ...p, notes: [note('n9')] })), links: [{ id: 'l9', members: [m('p3'), m('p4')] }], nextId: 10 })
+  const gone = removePanel(linked, 'p3', { keepSlot: true })
+  expect(gone.links).toBeUndefined(); expect(JSON.stringify(gone)).not.toContain('n9')
+  // The blank takes a new plot where the old one was.
+  const refilled = addPanel(out, 'd', { into: out.root.id, at: 1 }).recipe
+  expect(kinds(refilled)).toEqual(['panel', 'panel', 'panel']); expect(refilled.root.children[1]).toMatchObject({ source: 'd' })
+  // Without keepSlot a flowing grid still reflows.
+  expect(ids(removePanel(flowing, 'p3'))).toEqual(['p2', 'p4'])
+})
+
 it('never reuses an id after a removal', () => {
   const r = removePanel(createRecipe(['a', 'b', 'c']), 'p4')
   expect(addPanel(r, 'd').id).toBe('p5')
