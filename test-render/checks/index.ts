@@ -34,6 +34,8 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-match-appearance': { run: checks.editorMatchAppearance },
   'editor-equal-sizes': { run: checks.editorEqualSizes },
   'editor-make-uniform': { run: checks.editorMakeUniform },
+  'editor-command-outcomes': { run: checks.editorCommandOutcomes, opts: { delay: true } },
+  'editor-layout-limited': { run: checks.editorLayoutLimited, opts: { recipe: 'nested' } },
   'editor-copy-range': { run: checks.editorCopyRange },
   'editor-copy-range-refused': { run: checks.editorCopyRangeRefused },
   'editor-link-axes': { run: checks.editorLinkAxes },

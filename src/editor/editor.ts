@@ -335,8 +335,13 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     }
     const project = (r: Recipe) => composeRecipeDrawn(r, sources, { ...options.composeOptions, ...size() })
     const outcome = fn({ recipe: history.current, sources, figure: view.figure, selection, gd: plotDiv, project })
-    if (outcome.result.ok && outcome.next) api.apply(() => outcome.next!, cause)
-    return outcome.result
+    const { result, next, unchanged } = outcome
+    if (!result.ok || next === undefined) return result
+    // The one place a no-op is decided (editor usability §1): an edit that leaves the recipe as it is commits nothing,
+    // so it emits no change, renders nothing and keeps Undo and Redo as they were.
+    if (unchanged !== undefined && sameRecipe(next, history.current)) return { ok: true, changed: false, ...unchanged, warnings: result.warnings }
+    api.apply(() => next, cause)
+    return result
   }
 
   const api: Editor = {

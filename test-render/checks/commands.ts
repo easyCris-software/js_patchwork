@@ -8,13 +8,93 @@ export async function editorMatchAppearance(page: Page) {
   await applyOp(page, 'setAxisStyle', ['p2'], 'both', { gridcolor: 'red', showgrid: true })
   const before = await page.evaluate(() => __renderedTraceColorsByUid())
   const result = await command(page, ['p2', 'p4'], 'Match appearance')
-  expect(result).toEqual({ ok: true, warnings: [] })
+  expect(result).toEqual({ ok: true, changed: true, message: 'Appearance matched to A.', warnings: [] })
   const after = await page.evaluate(() => {
     const gd = document.querySelector('.jsp-plot') as any
     return { a: gd.layout.xaxis.gridcolor, c: gd.layout.xaxis3.gridcolor, cy: gd.layout.yaxis4.gridcolor, colors: __renderedTraceColorsByUid() }
   })
   expect([after.a, after.c, after.cy]).toEqual(['red', 'red', 'red'])
   expect(after.colors).toEqual(before)
+}
+
+/**
+ * The structured result of each command (editor usability spec §1, Task 2): applied with a message; repeated with
+ * changed false, a reason code and message, no change event, no render and no undo step; refused; not ready; and a
+ * no-op on a redo branch keeps Redo. The visible status line is tested separately.
+ */
+export async function editorCommandOutcomes(page: Page) {
+  await page.evaluate(() => { (window as any).__changes = 0; __editor.on('change', () => { (window as any).__changes++ }) })
+  const quiet = () => page.evaluate(async () => {
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+    return { changes: (window as any).__changes as number, renders: window.__renderCount, recipe: JSON.stringify(__editor.recipe), canUndo: __editor.canUndo, canRedo: __editor.canRedo }
+  })
+  /** Calls `editor[call]` (written as `name(args)`) with `selection` selected, through the structured API. */
+  const run = (call: string, selection: string[]) => page.evaluate(({ call, selection }) => {
+    __editor.select(selection)
+    const [, name, args] = /^(\w+)\((.*)\)$/.exec(call)!
+    return (__editor as any)[name!](...(args ? [args!.replace(/'/g, '')] : []))
+  }, { call, selection })
+  await applyOp(page, 'setAxisStyle', ['p2'], 'both', { gridcolor: 'red', showgrid: true })
+  const styled = await quiet()
+
+  // Applied, then repeated.
+  expect(await afterRender(page, () => run('matchAppearance()', ['p2', 'p4']))).toEqual({ ok: true, changed: true, message: 'Appearance matched to A.', warnings: [] })
+  const matched = await quiet()
+  expect(matched.changes).toBe(styled.changes + 1)
+  expect(await run('matchAppearance()', ['p2', 'p4'])).toEqual({ ok: true, changed: false, code: 'already-matched', message: 'Appearance already matches.', warnings: [] })
+  expect(await quiet()).toEqual(matched)
+
+  // Undo once undoes the match; a no-op on the redo branch keeps Redo.
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  expect((await quiet()).recipe).toBe(styled.recipe)
+  expect(await run('resetGuides()', [])).toEqual({ ok: true, changed: false, code: 'nothing-to-reset', message: 'No legend or colour bar was moved.', warnings: [] })
+  expect((await quiet()).canRedo).toBe(true)
+
+  // Link and unlink, each repeated.
+  expect(await afterRender(page, () => run("linkAxes('x')", ['p2', 'p4']))).toEqual({ ok: true, changed: true, message: 'x axes linked.', warnings: [] })
+  const linked = await quiet()
+  expect(await run("linkAxes('x')", ['p2', 'p4'])).toEqual({ ok: true, changed: false, code: 'already-linked', message: 'These x axes are already linked.', warnings: [] })
+  expect(await quiet()).toEqual(linked)
+  expect(await afterRender(page, () => run("unlinkAxes('x')", ['p2', 'p4']))).toEqual({ ok: true, changed: true, message: 'x axes unlinked.', warnings: [] })
+  expect(await run("unlinkAxes('x')", ['p2', 'p4'])).toEqual({ ok: true, changed: false, code: 'not-linked', message: 'These x axes are not linked.', warnings: [] })
+
+  // Collect axes, repeated.
+  expect(await afterRender(page, () => run("collectAxes('collect')", []))).toMatchObject({ ok: true, changed: true, message: 'Axes collected.' })
+  const collected = await quiet()
+  expect(await run("collectAxes('collect')", [])).toMatchObject({ ok: true, changed: false, code: 'already-collected', message: 'Axes are already set that way.' })
+  expect(await quiet()).toEqual(collected)
+
+  // Refused: a lone selection names the reference rule and changes nothing.
+  expect(await run('matchAppearance()', ['p2'])).toEqual({ ok: false, code: 'need-selection', reason: 'Select at least two plots; the first is the reference.' })
+  expect(await quiet()).toEqual(collected)
+
+  // Not ready while a render is held.
+  const pending = await page.evaluate(async () => {
+    const gate = window.__armNextRender()
+    __editor.apply((r: any) => __api.setPanelTitle(r, 'p2', 'Held'), 'title')
+    await gate.started
+    __editor.select(['p2', 'p4'])
+    const result = __editor.matchAppearance()
+    const rendered = new Promise<void>(done => { const off = __editor.on('render', () => { off(); done() }) })
+    gate.release(); await rendered
+    return result
+  })
+  expect(pending).toMatchObject({ ok: false, code: 'not-ready' })
+}
+
+/**
+ * Equal widths on panels that nesting keeps apart never claims "already equal": it reports `layout-limited` with the
+ * dimension that still differs and why, including on a repeat (Task 2, recipe 'nested').
+ */
+export async function editorLayoutLimited(page: Page) {
+  const run = () => page.evaluate(() => { __editor.select(['p3', 'p6']); return __editor.equalSizes('width') as any })
+  const renders = await page.evaluate(() => window.__renderCount)
+  const first = await run()
+  if (first.changed) await page.waitForFunction(n => window.__renderCount > n, renders)
+  const again = await run()
+  expect(again).toMatchObject({ ok: true, changed: false, code: 'layout-limited', message: 'Widths still differ because of the nested layout.' })
+  expect(again.warnings).toContainEqual(expect.objectContaining({ code: 'sizes-not-equal' }))
+  for (const result of [first, again]) expect(result.code).not.toBe('already-equal')
 }
 
 /** Evens widths after setTrackSizes([2,1,1]). */
@@ -24,7 +104,7 @@ export async function editorEqualSizes(page: Page) {
   const widths = () => Promise.all(['p2', 'p3', 'p4'].map(async id => (await plotBox(page, id)).width))
   const uneven = await widths()
   expect(uneven[0]! - uneven[1]!).toBeGreaterThan(50)
-  expect(await command(page, ['p2', 'p3', 'p4'], 'Equal widths')).toEqual({ ok: true, warnings: [] })
+  expect(await command(page, ['p2', 'p3', 'p4'], 'Equal widths')).toEqual({ ok: true, changed: true, message: 'Sizes evened.', warnings: [] })
   const even = await widths()
   for (const w of even) expect(Math.abs(w - even[0]!)).toBeLessThan(1)
 }
@@ -129,7 +209,7 @@ export async function editorResetGuides(page: Page) {
   expect(pending).toEqual({ code: 'not-ready', unchanged: true })
   await afterRender(page, () => page.evaluate(() => __editor.undo())) // the held title
   const result = await afterRender(page, () => page.evaluate(() => __editor.resetGuides()))
-  expect(result).toEqual({ ok: true, warnings: [] })
+  expect(result).toEqual({ ok: true, changed: true, message: 'Legends and colour bars reset.', warnings: [] })
   expect(await stored()).toEqual({ legend: null, bars: null })
   const near = (a: { x: number; y: number }, b: { x: number; y: number }, what: string) => {
     expect(Math.abs(a.x - b.x), `${what} x`).toBeLessThanOrEqual(1.5); expect(Math.abs(a.y - b.y), `${what} y`).toBeLessThanOrEqual(1.5)

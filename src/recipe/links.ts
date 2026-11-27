@@ -13,6 +13,11 @@ import type { AxisFacts, AxisLink, AxisLinkMember, AxisMember, Recipe, SourceMap
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 const same = (a: AxisMember, b: AxisMember) => a.panel === b.panel && a.axis === b.axis
+const sameFacts = (a: AxisFacts, b: AxisFacts) =>
+  a.type === b.type && a.title === b.title && JSON.stringify(a.categories ?? null) === JSON.stringify(b.categories ?? null)
+/** Two member lists that say the same thing, in the same order. */
+const sameMembers = (a: readonly AxisLinkMember[], b: readonly AxisLinkMember[]) =>
+  a.length === b.length && a.every((m, i) => same(m, b[i]!) && m.revision === b[i]!.revision && sameFacts(m.facts, b[i]!.facts))
 
 /** The parser's membership rules: canonical axes of one letter, each (panel, axis) once, on existing panels. */
 function checkMembers(r: Recipe, members: readonly AxisMember[]) {
@@ -57,6 +62,8 @@ export function linkAxes(r: Recipe, members: AxisLinkMember[]): { recipe: Recipe
     const blocking = checkAxisCompatibility(merged[0]!.facts, m.facts).filter(p => p.blocking)
     if (blocking.length > 0) throw new RecipeError('incompatible-axes', `${m.panel} ${m.axis}: ${blocking.map(p => p.message).join(' ')}`)
   })
+  // Already linked exactly so (same members, revisions and facts): the same recipe and id, no new id (editor usability, Task 2).
+  if (touched.length === 1 && sameMembers(touched[0]!.members, merged)) return { recipe: r, id: touched[0]!.id }
   const { id, recipe } = allocateId(r, 'l')
   const links: AxisLink[] = [...(r.links ?? []).filter(l => !touched.includes(l)), { id, members: merged }]
   return { recipe: { ...recipe, links }, id }

@@ -12,7 +12,7 @@ import type { AxisFacts, Recipe, RecipeComposition, RecipeNode, SourceMap } from
 import { discoverAxes } from '../remap'
 import type { AxisCollection, ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
 import { liveAxisFacts, liveRange } from './plotly-facts'
-import type { CommandResult } from './types'
+import type { CommandResult, NoChangeCode } from './types'
 
 type Letter = 'x' | 'y'
 
@@ -34,23 +34,39 @@ export interface CommandContext {
  * gap inside one nested group, which the recipe-only estimate cannot see. Replaces the core's `sizes-not-equal`
  * warnings when the editor can project; otherwise keeps them.
  */
-function projectedSizes(ctx: CommandContext, next: Recipe, warnings: ComposeWarning[], dimensions: readonly ('width' | 'height')[]): ComposeWarning[] {
-  if (ctx.project === undefined) return warnings
+type Dimension = 'width' | 'height'
+function projectedSizes(ctx: CommandContext, next: Recipe, warnings: ComposeWarning[], dimensions: readonly Dimension[]): { warnings: ComposeWarning[]; differing: Dimension[] } {
+  if (ctx.project === undefined) return { warnings, differing: warnings.some(w => w.code === 'sizes-not-equal') ? [...dimensions] : [] }
   const panels = (ctx.project(next).layout.meta as { compose: ComposeMeta }).compose.panels
   const rect = (id: string) => panels.find(p => p.id === id)?.rect
   const out = warnings.filter(w => w.code !== 'sizes-not-equal')
+  const differing: Dimension[] = []
   for (const dim of dimensions) {
     const sizes = ctx.selection.map(id => { const r = rect(id); return r === undefined ? NaN : dim === 'width' ? r.x1 - r.x0 : r.y1 - r.y0 })
-    if (sizes.some(s => !(Math.abs(s - sizes[0]!) <= 1e-9))) out.push({ code: 'sizes-not-equal', message: `Nesting keeps these panels' ${dim}s apart.`, panels: [...ctx.selection] })
+    if (sizes.some(s => !(Math.abs(s - sizes[0]!) <= 1e-9))) {
+      differing.push(dim)
+      out.push({ code: 'sizes-not-equal', message: `Nesting keeps these panels' ${dim}s apart.`, panels: [...ctx.selection] })
+    }
   }
-  return out
+  return { warnings: out, differing }
 }
 
-/** A command's outcome, and the recipe to commit as one undo step when it succeeded. */
-export interface CommandOutcome { result: CommandResult; next?: Recipe }
+/** "Widths still differ because of the nested layout." for the dimensions nesting keeps apart. */
+function stillDiffer(differing: readonly Dimension[]): string {
+  const text = differing.map(d => `${d}s`).join(' and ')
+  return `${text[0]!.toUpperCase()}${text.slice(1)} still differ because of the nested layout.`
+}
+
+/**
+ * A command's outcome, and the recipe to commit as one undo step when it succeeded. `unchanged` is what to report
+ * when `next` turns out to equal the current recipe: the editor decides that once, in `run` (editor usability §1).
+ */
+export interface CommandOutcome { result: CommandResult; next?: Recipe; unchanged?: { code: NoChangeCode; message: string } }
 
 const fail = (code: string, reason: string): CommandOutcome => ({ result: { ok: false, code, reason } })
-const ok = (next: Recipe, warnings: ComposeWarning[] = []): CommandOutcome => ({ result: { ok: true, warnings }, next })
+/** A validated edit: `message` if it changes the recipe, `unchanged` if it does not. */
+const done = (next: Recipe, message: string, unchanged: { code: NoChangeCode; message: string }, warnings: ComposeWarning[] = []): CommandOutcome =>
+  ({ result: { ok: true, changed: true, message, warnings }, next, unchanged })
 const caught = (error: unknown): CommandOutcome => {
   if (error instanceof RecipeError) return fail(error.code, error.message)
   throw error
@@ -67,23 +83,27 @@ export function resetGuides(ctx: CommandContext): CommandOutcome {
     const { legend: _legend, ...rest } = node
     return { ...(node.legend === undefined ? node : rest), children: node.children.map(clear) }
   }
-  return ok({ ...ctx.recipe, root: clear(ctx.recipe.root) as RecipeComposition })
+  return done({ ...ctx.recipe, root: clear(ctx.recipe.root) as RecipeComposition }, 'Legends and colour bars reset.',
+    { code: 'nothing-to-reset', message: 'No legend or colour bar was moved.' })
+}
+
+/** A panel's drawn tag (A, B, …), else its id: how messages name it. */
+function tagOf(ctx: CommandContext, panel: string) {
+  const meta = (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
+  const annotations = (ctx.figure.layout.annotations as Layout[] | undefined) ?? []
+  const i = meta.annotations.findIndex(o => o.kind === 'tag' && o.panel === panel)
+  return i >= 0 ? String(annotations[i]?.text ?? panel) : panel
 }
 
 /** Each selected panel's first source axis of `letter`, its output axis key and its tag, or why it has none. */
 function axesOf(ctx: CommandContext, letter: Letter) {
   const meta = (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
-  const annotations = (ctx.figure.layout.annotations as Layout[] | undefined) ?? []
-  const tagOf = (panel: string) => {
-    const i = meta.annotations.findIndex(o => o.kind === 'tag' && o.panel === panel)
-    return i >= 0 ? String(annotations[i]?.text ?? panel) : panel
-  }
   return ctx.selection.map(panel => {
     const node = findNode(ctx.recipe, panel)?.node
     const source = node?.kind === 'panel' ? resolveSource(ctx.sources, node.source) : undefined
     const axis = source ? discoverAxes(source.figure)[letter][0] : undefined
     const output = axis === undefined ? undefined : meta.panels.find(p => p.id === panel)?.axisMap[axis]
-    return { panel, axis, revision: source?.revision, key: output === undefined ? undefined : keyFromAxisId(output), label: `Panel ${tagOf(panel)}'s ${letter} axis` }
+    return { panel, axis, revision: source?.revision, key: output === undefined ? undefined : keyFromAxisId(output), label: `Panel ${tagOf(ctx, panel)}'s ${letter} axis` }
   })
 }
 
@@ -106,15 +126,16 @@ function checkedMembers(ctx: CommandContext, letter: Letter) {
   return { members: members.map((m, i) => ({ ...m, facts: facts[i] as AxisFacts })), warnings }
 }
 
-const needs = (ctx: CommandContext, count: number) =>
-  ctx.selection.length < count ? fail('need-selection', `Select at least ${count} panel${count === 1 ? '' : 's'}; the first is the reference.`) : undefined
+const needs = (ctx: CommandContext, count: number) => ctx.selection.length >= count ? undefined
+  : fail('need-selection', count === 1 ? 'Select a plot.' : `Select at least ${count === 2 ? 'two' : count} plots; the first is the reference.`)
 
 export const commands = {
   matchAppearance(ctx: CommandContext, parts?: Array<'text' | 'axes'>): CommandOutcome {
     const missing = needs(ctx, 2)
     if (missing) return missing
     try {
-      return ok(matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1), ...(parts && { parts }) }))
+      return done(matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1), ...(parts && { parts }) }),
+        `Appearance matched to ${tagOf(ctx, ctx.selection[0]!)}.`, { code: 'already-matched', message: 'Appearance already matches.' })
     } catch (e) { return caught(e) }
   },
 
@@ -123,7 +144,10 @@ export const commands = {
     if (missing) return missing
     try {
       const { recipe, warnings } = equalSizes(ctx.recipe, { panels: [...ctx.selection], dimension })
-      return ok(recipe, projectedSizes(ctx, recipe, warnings, dimension === 'both' ? ['width', 'height'] : [dimension]))
+      const sized = projectedSizes(ctx, recipe, warnings, dimension === 'both' ? ['width', 'height'] : [dimension])
+      if (sized.differing.length === 0) return done(recipe, 'Sizes evened.', { code: 'already-equal', message: 'Sizes are already equal.' }, sized.warnings)
+      const why = stillDiffer(sized.differing)
+      return done(recipe, `Sizes changed; ${why[0]!.toLowerCase()}${why.slice(1)}`, { code: 'layout-limited', message: why }, sized.warnings)
     } catch (e) { return caught(e) }
   },
 
@@ -133,7 +157,9 @@ export const commands = {
    */
   collectAxes(ctx: CommandContext, axes: AxisCollection | undefined, axisTitles: AxisCollection | undefined): CommandOutcome {
     try {
-      return ok(setAxisCollection(ctx.recipe, lowestGroup(ctx.recipe, ctx.selection), axes, axisTitles))
+      const off = (axes === undefined || axes === 'keep') && (axisTitles === undefined || axisTitles === 'keep')
+      return done(setAxisCollection(ctx.recipe, lowestGroup(ctx.recipe, ctx.selection), axes, axisTitles),
+        off ? 'Axes no longer collected.' : 'Axes collected.', { code: 'already-collected', message: 'Axes are already set that way.' })
     } catch (e) { return caught(e) }
   },
 
@@ -144,7 +170,10 @@ export const commands = {
     try {
       const styled = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1) })
       const { recipe, warnings } = equalSizes(styled, { panels: [...ctx.selection], dimension: 'both' })
-      return ok(recipe, projectedSizes(ctx, recipe, warnings, ['width', 'height']))
+      const sized = projectedSizes(ctx, recipe, warnings, ['width', 'height'])
+      if (sized.differing.length === 0) return done(recipe, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, sized.warnings)
+      const why = stillDiffer(sized.differing)
+      return done(recipe, `Plots made as uniform as the layout allows; ${why[0]!.toLowerCase()}${why.slice(1)}`, { code: 'layout-limited', message: why }, sized.warnings)
     } catch (e) { return caught(e) }
   },
 
@@ -158,7 +187,8 @@ export const commands = {
     const range = liveRange(ctx.gd, reference!.key!)
     if (range === undefined) return fail('missing-axis', `${reference!.label} has no range yet.`)
     try {
-      return ok(copyRange(ctx.recipe, { to: targets.map(t => ({ panel: t.panel, axis: t.axis!, facts: t.facts })), range }), checked.warnings)
+      return done(copyRange(ctx.recipe, { to: targets.map(t => ({ panel: t.panel, axis: t.axis!, facts: t.facts })), range }),
+        `${letter} range copied from ${tagOf(ctx, reference!.panel)}.`, { code: 'already-ranged', message: `The ${letter} range is already saved on the targets.` }, checked.warnings)
     } catch (e) { return caught(e) }
   },
 
@@ -170,7 +200,8 @@ export const commands = {
     if (checked.failure) return checked.failure
     try {
       const members = checked.members.map(m => ({ panel: m.panel, axis: m.axis!, revision: m.revision!, facts: m.facts }))
-      return ok(linkAxes(ctx.recipe, members).recipe, checked.warnings)
+      return done(linkAxes(ctx.recipe, members).recipe, `${letter} axes linked.`,
+        { code: 'already-linked', message: `These ${letter} axes are already linked.` }, checked.warnings)
     } catch (e) { return caught(e) }
   },
 
@@ -178,6 +209,8 @@ export const commands = {
     const missing = needs(ctx, 1)
     if (missing) return missing
     const members = axesOf(ctx, letter).filter(m => m.axis !== undefined).map(m => ({ panel: m.panel, axis: m.axis! }))
-    try { return ok(unlinkAxes(ctx.recipe, members)) } catch (e) { return caught(e) }
+    try {
+      return done(unlinkAxes(ctx.recipe, members), `${letter} axes unlinked.`, { code: 'not-linked', message: `These ${letter} axes are not linked.` })
+    } catch (e) { return caught(e) }
   },
 }

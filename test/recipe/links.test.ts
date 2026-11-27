@@ -46,6 +46,28 @@ it('links axes with a counter id and merges a member already linked', () => {
   const two = linkAxes(one.recipe, [member('p3'), member('p4')])
   expect(two.recipe.links).toHaveLength(1); expect(two.recipe.links![0]!.members.map(m => m.panel)).toEqual(['p2', 'p3', 'p4'])
 })
+it('linking members that already share one link keeps its id and the counter (editor usability, Task 2)', () => {
+  const one = linkAxes(createRecipe(['a', 'a', 'a']), [member('p2'), member('p3')])
+  for (const again of [[member('p2'), member('p3')], [member('p3'), member('p2')]]) {
+    const out = linkAxes(deepFreeze(one.recipe), deepFreeze(again))
+    expect(out.recipe).toBe(one.recipe); expect(out.id).toBe(one.id)
+  }
+  // A subset of a three-member link is already linked too.
+  const three = linkAxes(createRecipe(['a', 'a', 'a']), [member('p2'), member('p3'), member('p4')])
+  const subset = linkAxes(three.recipe, [member('p3'), member('p4')])
+  expect(subset.recipe).toBe(three.recipe); expect(subset.id).toBe(three.id)
+  // Fresh facts or a new revision are an edit: a new link with the newest member data.
+  const revised = linkAxes(one.recipe, [member('p2', facts(), 'b'), member('p3')])
+  expect(revised.id).not.toBe(one.id); expect(revised.recipe.links![0]!.members[0]!.revision).toBe('b')
+  const typed = linkAxes(one.recipe, [member('p2', { type: 'log' }), member('p3', { type: 'log' })])
+  expect(typed.id).not.toBe(one.id)
+  // Members still validate when they are already linked.
+  expect(() => linkAxes(one.recipe, [member('p2'), { ...member('p3'), axis: 'y' }])).toThrow(expect.objectContaining({ code: 'bad-value' }))
+  // Joining two separate links is a real merge.
+  const pair = linkAxes(linkAxes(createRecipe(['a', 'a', 'a', 'a']), [member('p2'), member('p3')]).recipe, [member('p4'), member('p5')])
+  const joined = linkAxes(pair.recipe, [member('p3'), member('p4')])
+  expect(joined.recipe.links).toHaveLength(1); expect(joined.recipe.links![0]!.members.map(m => m.panel)).toEqual(['p2', 'p3', 'p4', 'p5'])
+})
 it('refuses incompatible or mixed-letter members', () => {
   expect(() => linkAxes(createRecipe(['a', 'a']), [member('p2', facts(['x'])), member('p3', facts(['y']))]))
     .toThrow(expect.objectContaining({ code: 'incompatible-axes' }))

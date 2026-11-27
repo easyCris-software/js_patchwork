@@ -44,6 +44,8 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-match-appearance', area: 'editor', title: 'Match appearance' },
   { id: 'editor-equal-sizes', area: 'editor', title: 'Equal sizes' },
   { id: 'editor-make-uniform', area: 'editor', title: 'Make uniform' },
+  { id: 'editor-command-outcomes', area: 'editor', title: 'Commands say whether they changed anything' },
+  { id: 'editor-layout-limited', area: 'editor', title: 'Equal sizes explains a nested layout it cannot even out' },
   { id: 'editor-copy-range', area: 'editor', title: 'Copy a range' },
   { id: 'editor-copy-range-refused', area: 'editor', title: 'Copy range refuses incompatible axes' },
   { id: 'editor-link-axes', area: 'editor', title: 'Link and unlink axes' },

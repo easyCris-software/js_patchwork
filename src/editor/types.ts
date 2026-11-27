@@ -47,7 +47,20 @@ export interface EditorEvents {
   add: { into: string; at: number }
 }
 
-export type CommandResult = { ok: true; warnings: ComposeWarning[] } | { ok: false; code: string; reason: string }
+/** Why a successful command left the recipe as it was (editor usability spec §1). */
+export type NoChangeCode =
+  | 'already-matched' | 'already-equal' | 'already-uniform' | 'already-ranged' | 'already-linked' | 'not-linked'
+  | 'already-collected' | 'nothing-to-reset' | 'layout-limited'
+
+/**
+ * A command's outcome. `changed` says whether a recipe edit was committed (one undo step); an unchanged success adds
+ * no undo step and emits no `change` event, and its `code` says why. `message` is a sentence a host can show; a
+ * refusal changes nothing and says why in `reason`.
+ */
+export type CommandResult =
+  | { ok: true; changed: true; message: string; warnings: ComposeWarning[] }
+  | { ok: true; changed: false; code: NoChangeCode; message: string; warnings: ComposeWarning[] }
+  | { ok: false; code: string; reason: string }
 
 export type EditorErrorCode = 'empty-figure' | 'destroyed' | 'render-failed'
 

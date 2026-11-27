@@ -74,7 +74,12 @@ describe.each(['plotly2', 'plotly4'])('editor acceptance with %s', bundle => {
     // 9. Commands.
     await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.setAxisStyle(r, ['p2'], 'both', { gridcolor: 'red', showgrid: true }), 'style')))
     const match = await afterRender(page, () => page.evaluate(() => { __editor.select(['p2', 'p4']); return __editor.matchAppearance() }))
-    expect(match).toEqual({ ok: true, warnings: [] })
+    // The reference is p2, named by its current tag (earlier steps reorder the panels).
+    const tag = await page.evaluate(() => {
+      const f = __editor.figure, owners = f.layout.meta.compose.annotations
+      return f.layout.annotations[owners.findIndex((o: any) => o.kind === 'tag' && o.panel === 'p2')].text
+    })
+    expect(match).toEqual({ ok: true, changed: true, message: `Appearance matched to ${tag}.`, warnings: [] })
     expect(await page.evaluate(() => (document.querySelector('.jsp-plot') as any).layout[`xaxis${__editor.figure.layout.meta.compose.panels.find((p: any) => p.id === 'p4').axes.x[0].slice(1)}`].gridcolor)).toBe('red')
     // 10. A drag inside A zooms and moves no card.
     await modebar(page, 'Zoom')

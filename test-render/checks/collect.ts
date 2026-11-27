@@ -147,10 +147,11 @@ export async function editorCollectLifecycle(page: Page) {
 export async function editorCollectCommand(page: Page) {
   const before = await page.evaluate(() => JSON.stringify(__editor.figure))
   const on = await command(page, [], 'Collect axes')
-  expect(on).toEqual({ ok: true, warnings: [] })
+  expect(on).toEqual({ ok: true, changed: true, message: 'Axes collected.', warnings: [] })
   expect(await page.evaluate(() => __editor.recipe.root.layout.axes)).toBe('collect')
   expect(await page.evaluate(() => __editor.figure.layout.meta.compose.collectedAxes.length)).toBeGreaterThan(0)
-  expect(await page.evaluate(() => __editor.collectAxes('collect'))).toEqual({ ok: true, warnings: [] }) // a no-op
+  expect(await page.evaluate(() => __editor.collectAxes('collect'))) // a no-op
+    .toEqual({ ok: true, changed: false, code: 'already-collected', message: 'Axes are already set that way.', warnings: [] })
   // One undo restores the figure exactly, so the no-op added no step (Review Focus 4).
   await afterRender(page, () => page.evaluate(() => __editor.undo()))
   expect(await page.evaluate(() => JSON.stringify(__editor.figure))).toBe(before)
@@ -165,7 +166,7 @@ export async function editorCollectCommand(page: Page) {
   expect(held).toMatchObject({ ok: false, code: 'not-ready' })
   expect(await page.evaluate(() => __editor.recipe.root.layout.axes)).toBeUndefined()
   await afterRender(page, () => page.evaluate(() => (window as any).__gate.release()))
-  expect(await afterRender(page, () => page.evaluate(() => __editor.collectAxes('collect')))).toEqual({ ok: true, warnings: [] })
+  expect(await afterRender(page, () => page.evaluate(() => __editor.collectAxes('collect')))).toEqual({ ok: true, changed: true, message: 'Axes collected.', warnings: [] })
   // Task 15: with the gaps shrunk, each card covers its drawn plot area (the sources draw no guides, so a card is
   // its plot) to within 1 px. A resize recomputes the gaps: the figure is compose's at the new size, the cards follow,
   // and an independent composition from the same sources draws the same ranges at that geometry.
