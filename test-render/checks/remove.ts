@@ -56,6 +56,29 @@ export async function editorRemoveByKey(page: Page) {
   await afterRender(page, () => page.keyboard.press('Delete'))
   expect(await children(page)).toEqual(['spacer s5', 'panel p3', 'panel p4'])
   expect(await page.evaluate(() => document.activeElement?.closest('.jsp-card')?.getAttribute('data-slot-id'))).toBe('s5')
+  // The blank's grip sits above its "Add a plot here" (M3 gate): its focus ring shows, and a press on it is the grip's.
+  expect(await page.evaluate(() => {
+    const grip = document.querySelector('.jsp-card[data-slot-id="s5"] .jsp-handle')!, r = grip.getBoundingClientRect()
+    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === grip
+  }), "the blank's grip is above its Add button").toBe(true)
+}
+
+/**
+ * Delete pressed while the plot is still drawing a swap changes nothing, and focus stays with its plot once the
+ * drawing ends; it never jumps to the plot that took the old place, where a second Delete would remove the wrong
+ * plot (M3 gate). Needs the demo's held render (`delay`).
+ */
+export async function editorRemoveWhileDrawing(page: Page) {
+  await page.locator('.jsp-card[data-slot-id="p3"] .jsp-handle').focus()
+  await page.evaluate(() => {
+    const gate = (window as any).__holdNextRender(); (window as any).__gate = gate
+    __editor.apply((r: any) => __api.swapNodes(r, 'p2', 'p3'), 'swap')
+    return gate.started
+  })
+  await page.keyboard.press('Delete')
+  await afterRender(page, () => page.evaluate(() => (window as any).__gate.release()))
+  expect(await children(page), 'the Delete during the redraw removed nothing').toEqual(['panel p3', 'panel p2', 'panel p4'])
+  expect(await page.evaluate(() => document.activeElement?.closest('.jsp-card')?.getAttribute('data-slot-id')), 'focus stays with B').toBe('p3')
 }
 
 /**
@@ -67,7 +90,7 @@ export async function editorRemoveSelected(page: Page) {
   expect(await page.evaluate(() => { __editor.select([]); return __editor.removeSelected() })).toEqual({ ok: false, code: 'need-selection', reason: 'Select a plot to remove.' })
   const removed = await afterRender(page, () => page.evaluate(() => { __editor.select(['p2', 'p3']); return __editor.removeSelected() }))
   expect(removed).toEqual({ ok: true, changed: true, message: 'Removed 2 plots.', warnings: [] })
-  expect(await order(page)).toEqual(['p4'])
+  expect(await children(page), 'each removed plot leaves a blank').toEqual(['spacer s5', 'spacer s6', 'panel p4'])
   await undo(page)
   expect(await content(page), 'one undo brings both back').toEqual(before)
   // Tags follow panel order, so after A goes the next plot reads A: remove the first one three times.
@@ -81,8 +104,8 @@ export async function editorRemoveSelected(page: Page) {
 export async function editorRemoveLast(page: Page) {
   const before = await content(page)
   await afterRender(page, () => page.evaluate(() => { __editor.select(['p2', 'p3', 'p4']); return __editor.removeSelected() }))
-  expect(await order(page)).toEqual([])
-  expect(await page.getByRole('button', { name: 'Add a plot here' }).count()).toBeGreaterThan(0)
+  expect(await children(page), 'three blanks, not an emptied figure').toEqual(['spacer s5', 'spacer s6', 'spacer s7'])
+  expect(await page.getByRole('button', { name: 'Add a plot here' }).count(), 'one Add per blank').toBe(3)
   expect(await page.evaluate(() => __editor.exportImage({ format: 'svg' }).then(() => 'exported', (e: any) => e.code))).toBe('empty-figure')
   await undo(page)
   expect(await content(page)).toEqual(before)
@@ -136,6 +159,12 @@ export async function editorDemoAddNoSources(page: Page) {
   const before = await recipeJson(page)
   await page.locator('.jsp-add[data-into="g1"][data-at="0"]').click()
   expect(await statusText(page)).toBe('No plot to add: this figure has no sources.')
+  expect(await recipeJson(page)).toBe(before)
+  // Reopen keeps the document's own (empty) sources (M3 gate).
+  await press(page, 'Save')
+  await afterRender(page, () => press(page, 'Reopen'))
+  await page.locator('.jsp-add[data-into="g1"][data-at="0"]').click()
+  expect(await statusText(page), 'after Reopen').toBe('No plot to add: this figure has no sources.')
   expect(await recipeJson(page)).toBe(before)
 }
 

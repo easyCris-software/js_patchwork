@@ -9,7 +9,7 @@ const IDS = ['editor-select', 'editor-swap-drag', 'editor-swap-keyboard', 'edito
   'editor-body-drag-nested', 'editor-body-drag-native', 'editor-grip-visible',
   'editor-drag-interrupted', 'editor-stale-callback-ignored', 'editor-grip-clear-legends', 'editor-grip-clear-bars',
   'editor-body-drag-unpainted', 'editor-body-drag-cleanup', 'editor-body-drag-sunburst',
-  'editor-remove-keeps-slot', 'editor-remove-by-key', 'editor-remove-selected', 'editor-remove-last', 'editor-drop-on-vacancy',
+  'editor-remove-keeps-slot', 'editor-remove-by-key', 'editor-remove-selected', 'editor-remove-last', 'editor-remove-while-drawing', 'editor-drop-on-vacancy',
   'editor-demo-remove-add', 'editor-demo-add-no-sources']
 
 describe.each(['plotly2', 'plotly4'])('editor cards with %s', bundle => {

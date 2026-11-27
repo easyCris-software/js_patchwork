@@ -101,10 +101,12 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     text: (px, py) => addTextAt(px, py),
     interrupted: () => emit('warning', { code: 'move-reverted', message: 'That move could not be saved; drag it again.' }),
     // The × or Delete on a grip: one undo step, reported as a command result (Task 11). A second press on a control
-    // whose panel is already gone, before the redraw, does nothing.
+    // whose panel is already gone, before the redraw, does nothing; so does a press while the plot redraws.
     remove: id => {
-      if (!confirmed() || !allPanels(history.current).some(p => p.id === id)) return
-      emit('command', { cause: 'remove', result: run('remove', ctx => commands.remove({ ...ctx, selection: [id] })) })
+      if (!confirmed() || !allPanels(history.current).some(p => p.id === id)) return false
+      const result = run('remove', ctx => commands.remove({ ...ctx, selection: [id] }))
+      emit('command', { cause: 'remove', result })
+      return result.ok && result.changed
     },
     place: (id, into, at) => { if (confirmed()) api.apply(r => movePanel(r, id, { into, at }), 'move') },
   })

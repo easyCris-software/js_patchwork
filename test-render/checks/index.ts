@@ -25,6 +25,7 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-remove-by-key': { run: checks.editorRemoveByKey },
   'editor-remove-selected': { run: checks.editorRemoveSelected },
   'editor-remove-last': { run: checks.editorRemoveLast },
+  'editor-remove-while-drawing': { run: checks.editorRemoveWhileDrawing, opts: { delay: true } },
   'editor-drop-on-vacancy': { run: checks.editorDropOnVacancy, opts: { recipe: 'bars' } },
   'editor-demo-remove-add': { run: checks.editorDemoRemoveAdd },
   'editor-demo-add-no-sources': { run: checks.editorDemoAddNoSources },

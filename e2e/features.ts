@@ -33,6 +33,7 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-remove-by-key', area: 'editor', title: 'Remove a plot with Delete on its grip' },
   { id: 'editor-remove-selected', area: 'editor', title: 'Remove the selected plots as one undo step' },
   { id: 'editor-remove-last', area: 'editor', title: 'Removing every plot leaves blanks to add into' },
+  { id: 'editor-remove-while-drawing', area: 'editor', title: 'Delete during a redraw changes nothing and keeps focus on its plot' },
   { id: 'editor-drop-on-vacancy', area: 'editor', title: 'Drop a plot into an empty cell' },
   { id: 'editor-demo-remove-add', area: 'editor', title: 'The demo’s Remove and Add say what they did, after Reopen too' },
   { id: 'editor-demo-add-no-sources', area: 'editor', title: 'Add with no sources keeps the slot and says why' },

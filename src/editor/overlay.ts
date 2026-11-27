@@ -33,8 +33,11 @@ export interface OverlayHandlers {
   text(x: number, y: number): void
   /** A plot drag already under way was ended by a redraw; nothing was moved (editor usability, Task 7). */
   interrupted(): void
-  /** The × on a panel's card, or Delete on its focused grip: remove that panel, keeping its slot (Task 11). */
-  remove(id: string): void
+  /**
+   * The × on a panel's card, or Delete on its focused grip: remove that panel, keeping its slot (Task 11). Returns
+   * whether it did; a press while the plot redraws, or on a panel already gone, does nothing.
+   */
+  remove(id: string): boolean
   /** A panel dropped on an empty cell the layout shows: slot `at` of composition `into` (Task 11). */
   place(id: string, into: string, at: number): void
 }
@@ -56,12 +59,13 @@ const CSS = `
 .jsp-overlay .jsp-card.jsp-selected { outline: 2px solid #1a73e8; outline-offset: 1px; }
 .jsp-overlay .jsp-card.jsp-drop-target { outline: 2px dashed #1a73e8; background: rgba(26, 115, 232, 0.08); }
 .jsp-overlay .jsp-card.jsp-reference::before { content: 'Reference'; position: absolute; left: 0; top: -18px; font: 11px/14px system-ui, sans-serif; color: #1a73e8; }
-.jsp-overlay .jsp-handle { position: absolute; right: 2px; top: 2px; width: 24px; height: 20px; padding: 0; border: 1px solid #c4c4c4; border-radius: 4px;
+/* Grips and × stack above a blank's "Add a plot here", which fills the card (M3 gate). */
+.jsp-overlay .jsp-handle { position: absolute; z-index: 1; right: 2px; top: 2px; width: 24px; height: 20px; padding: 0; border: 1px solid #c4c4c4; border-radius: 4px;
   background: #fff; color: #555; font: 13px/18px system-ui, sans-serif; cursor: grab; pointer-events: auto; opacity: 0.6; transition: opacity 0.12s; touch-action: none; }
 .jsp-overlay .jsp-card.jsp-hover .jsp-handle, .jsp-overlay .jsp-card.jsp-selected .jsp-handle,
 .jsp-overlay .jsp-handle:hover, .jsp-overlay .jsp-handle:focus-visible { opacity: 1; }
 .jsp-overlay .jsp-handle:focus-visible, .jsp-overlay .jsp-remove:focus-visible { outline: 2px solid #1a73e8; outline-offset: 1px; }
-.jsp-overlay .jsp-remove { position: absolute; width: 20px; height: 20px; padding: 0; border: 1px solid #c4c4c4; border-radius: 4px; background: #fff;
+.jsp-overlay .jsp-remove { position: absolute; z-index: 1; width: 20px; height: 20px; padding: 0; border: 1px solid #c4c4c4; border-radius: 4px; background: #fff;
   color: #555; font: 14px/16px system-ui, sans-serif; cursor: pointer; pointer-events: auto; opacity: 0.6; transition: opacity 0.12s; }
 .jsp-overlay .jsp-card.jsp-hover .jsp-remove, .jsp-overlay .jsp-card.jsp-selected .jsp-remove,
 .jsp-overlay .jsp-remove:hover, .jsp-overlay .jsp-remove:focus-visible { opacity: 1; }
@@ -121,6 +125,14 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     return { x: e.clientX - r.left, y: e.clientY - r.top }
   }
   const cardAt = (x: number, y: number, except?: string) => [...boxes].find(([id, b]) => id !== except && contains(b, x, y))?.[0]
+  /**
+   * Removes panel `id`, whose card is `box`; once the layout redraws, focus goes to the blank it leaves. A removal that
+   * does nothing (pressed mid-redraw) leaves focus where the next redraw puts it, never on whatever took that place.
+   */
+  const remove = (id: string, box: Box) => {
+    refocusAt = centre(box)
+    if (!handlers.remove(id)) refocusAt = undefined
+  }
   /** Where a dragged node would land: a card, or for a panel an empty cell too (Task 11). */
   const targetAt = (x: number, y: number, from: string) => {
     const key = cardAt(x, y, from)
@@ -251,7 +263,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     button.addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handlers.select(id, true); return }
       // Delete or Backspace on a panel's focused grip removes it (Task 11); text inputs keep those keys.
-      if ((e.key === 'Delete' || e.key === 'Backspace') && panels.has(id)) { e.preventDefault(); refocusAt = centre(box); handlers.remove(id); return }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && panels.has(id)) { e.preventDefault(); remove(id, box); return }
       const direction = e.altKey ? ARROWS[e.key] : undefined
       if (!direction) return
       e.preventDefault()
@@ -270,7 +282,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     button.setAttribute('aria-label', label)
     button.title = label
     button.addEventListener('pointerdown', e => e.stopPropagation()) // a press here is the button's, never a drag
-    button.addEventListener('click', () => { refocusAt = centre(box); handlers.remove(id) })
+    button.addEventListener('click', () => remove(id, box))
     return button
   }
 
