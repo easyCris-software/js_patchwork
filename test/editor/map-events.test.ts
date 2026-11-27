@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { keyFromAxisId } from '../../src/axes'
 import { mapEvent, type MapContext, type PlotlyEvent } from '../../src/editor/map-events'
 import {
@@ -91,11 +91,69 @@ it('maps note text, note drags in panel-local coordinates, and an emptied note t
   expect(note.x).toBeCloseTo(0.25, 12); expect(note.y).toBeCloseTo(1, 12)
   expect(findPanel(mapEvent(relayout({ [`annotations[${i}].text`]: '' }), ctx).apply!(recipe), 'p3').notes).toBeUndefined()
 })
-it('reverts layout-placed text moves and tag edits, warning on tags', () => {
+it('reverts tag edits and moves, warning on edits', () => {
   const ctx = context({ ...createRecipe(['a']), annotation: { tagLevels: 'A' } })
-  const tag = ownerIndex(ctx, { kind: 'tag', panel: 'p2' }), title = ownerIndex(ctx, { kind: 'panel-title', panel: 'p2' })
+  const tag = ownerIndex(ctx, { kind: 'tag', panel: 'p2' })
   expect(mapEvent(relayout({ [`annotations[${tag}].text`]: 'Z' }), ctx)).toMatchObject({ apply: null, revert: true, warnings: [expect.objectContaining({ code: 'tags-follow-order' })] })
-  expect(mapEvent(relayout({ [`annotations[${title}].x`]: 0.3 }), ctx)).toMatchObject({ apply: null, revert: true })
+  expect(mapEvent(relayout({ [`annotations[${tag}].x`]: 0.3 }), ctx)).toMatchObject({ apply: null, revert: true })
+})
+
+// Editor usability, Task 15: a dragged panel title stores its displayed anchor, relative to its plotting rectangle.
+describe('a dragged panel title', () => {
+  const setup = () => {
+    const r = createRecipe(['a', 'b']), ctx = context(r)
+    const i = ownerIndex(ctx, { kind: 'panel-title', panel: 'p2' }), placed = meta(ctx).panels.find(p => p.id === 'p2')!
+    const { rect, cell } = placed, w = rect.x1 - rect.x0, h = rect.y1 - rect.y0
+    const shown = (ctx.figure.layout.annotations as Array<{ x: number; y: number }>)[i]!
+    return { r, ctx, i, rect, cell, w, h, shown, x: `annotations[${i}].x`, y: `annotations[${i}].y`, text: `annotations[${i}].text` }
+  }
+  const stored = (edit: ReturnType<typeof mapEvent>, r: Recipe) => findPanel(edit.apply!(r), 'p2').titlePosition!
+
+  it('stores x and y relative to the plotting area, as a move of that title alone', () => {
+    const { r, ctx, rect, w, h, x, y } = setup()
+    const edit = mapEvent(relayout({ [x]: rect.x0 + 0.25 * w, [y]: rect.y0 + 0.75 * h }), ctx)
+    expect(edit).toMatchObject({ cause: 'move-text', revert: false, warnings: [] })
+    const at = stored(edit, r)
+    expect(at.x).toBeCloseTo(0.25, 12); expect(at.y).toBeCloseTo(0.75, 12)
+    const out = edit.apply!(r)
+    expect(findPanel(out, 'p3')).toEqual(findPanel(r, 'p3'))
+    expect({ ...findPanel(out, 'p2'), titlePosition: undefined }).toEqual({ ...findPanel(r, 'p2'), titlePosition: undefined })
+  })
+
+  it('takes the coordinate an event leaves out from the title as drawn', () => {
+    const { r, ctx, rect, w, h, x, y, shown } = setup()
+    const xOnly = stored(mapEvent(relayout({ [x]: rect.x0 + 0.5 * w }), ctx), r)
+    expect(xOnly.x).toBeCloseTo(0.5, 12); expect(xOnly.y).toBeCloseTo((shown.y - rect.y0) / h, 12)
+    const yOnly = stored(mapEvent(relayout({ [y]: rect.y0 + 0.4 * h }), ctx), r)
+    expect(yOnly.x).toBeCloseTo((shown.x - rect.x0) / w, 12); expect(yOnly.y).toBeCloseTo(0.4, 12)
+  })
+
+  it('takes new text and a new place in one edit', () => {
+    const { r, ctx, rect, w, h, x, y, text } = setup()
+    const out = mapEvent(relayout({ [text]: 'Moved', [x]: rect.x0 + 0.1 * w, [y]: rect.y0 + 0.9 * h }), ctx).apply!(r)
+    expect(findPanel(out, 'p2').title).toBe('Moved')
+    expect(findPanel(out, 'p2').titlePosition!.x).toBeCloseTo(0.1, 12)
+  })
+
+  it('stores the anchor kept at the cell edge, as it is drawn, for a drop outside the cell', () => {
+    const { r, ctx, rect, cell, w, h, x, y } = setup()
+    const at = stored(mapEvent(relayout({ [x]: cell.x1 + 0.5, [y]: cell.y0 - 0.5 }), ctx), r)
+    expect(at.x).toBeCloseTo((cell.x1 - rect.x0) / w, 12); expect(at.y).toBeCloseTo((cell.y0 - rect.y0) / h, 12)
+  })
+
+  it('changes nothing for a drop where it is drawn', () => {
+    const { ctx, x, y, shown } = setup()
+    expect(mapEvent(relayout({ [x]: shown.x, [y]: shown.y }), ctx)).toMatchObject({ apply: null, revert: false })
+  })
+
+  it('snaps back, storing nothing, when its plotting area has no width or height', () => {
+    const { r, ctx, i, rect, x } = setup()
+    const panels = meta(ctx).panels.map(p => (p.id === 'p2' ? { ...p, rect: { ...rect, x1: rect.x0 } } : p))
+    const flat: MapContext = { ...ctx, figure: { ...ctx.figure, layout: { ...ctx.figure.layout, meta: { compose: { ...meta(ctx), panels } } } } }
+    expect(i).toBeGreaterThanOrEqual(0)
+    expect(mapEvent(relayout({ [x]: rect.x0 + 0.1 }), flat)).toMatchObject({ apply: null, revert: true })
+    expect(findPanel(r, 'p2').titlePosition).toBeUndefined()
+  })
 })
 it('ignores the internal empty-axis annotation and still maps a note after it', () => {
   const { recipe } = addNote(createRecipe(['zz']), 'page', { text: 'Text', x: 0.5, y: 0.5 }), ctx = context(recipe)

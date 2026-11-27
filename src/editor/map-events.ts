@@ -1,7 +1,7 @@
 import { axisIdFromKey, layoutKeyFor } from '../axes'
 import { idNumber } from '../recipe/ids'
 import {
-  removeNote, setAxisRange, setAxisTitle, setColourBarPosition, setFigureText, setLegendPosition, setPanelTitle, setShapeVisibility,
+  removeNote, setAxisRange, setAxisTitle, setColourBarPosition, setFigureText, setLegendPosition, setPanelTitle, setPanelTitlePosition, setShapeVisibility,
   setSliceVisibility, setSourceAnnotation, setTraceVisibility, updateNote,
 } from '../recipe/edits'
 import { isAutoAnchor } from '../remap'
@@ -222,10 +222,23 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
         ops.push(r => setSourceAnnotation(r, owner.panel, key, patch))
         break
       }
-      case 'panel-title':
-        if (moved) revert = true
+      case 'panel-title': {
         if (text !== undefined) { note('edit-text'); ops.push(r => setPanelTitle(r, owner.panel, textOrNull)) }
+        if (!moved) break
+        // A dragged title stores its anchor as drawn: kept inside the cell, relative to the plotting area (Task 15). A
+        // coordinate the event leaves out is the title's as drawn; a drop where it is drawn changes nothing.
+        const placed = panelMeta(owner.panel), shown = composed[i] ?? {}
+        const x = typeof edit.x === 'number' ? edit.x : shown.x, y = typeof edit.y === 'number' ? edit.y : shown.y
+        const w = placed ? placed.rect.x1 - placed.rect.x0 : 0, h = placed ? placed.rect.y1 - placed.rect.y0 : 0
+        if (!placed || !finiteNumber(x) || !finiteNumber(y) || !(w > 0) || !(h > 0)) { revert = true; reverted(UNSAVED); break }
+        const { rect, cell } = placed
+        const ax = Math.min(cell.x1, Math.max(cell.x0, x)), ay = Math.min(cell.y1, Math.max(cell.y0, y))
+        if (Math.abs(ax - (shown.x as number)) < 1e-12 && Math.abs(ay - (shown.y as number)) < 1e-12) break
+        note('move-text')
+        const at = { x: (ax - rect.x0) / w, y: (ay - rect.y0) / h }
+        ops.push(r => setPanelTitlePosition(r, owner.panel, at))
         break
+      }
       case 'subtitle': case 'caption':
         if (moved) { revert = true; reverted(`The ${owner.kind} stays in place.`) }
         if (text !== undefined) { note('edit-text'); ops.push(r => setFigureText(r, { [owner.kind]: textOrNull })) }

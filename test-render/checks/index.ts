@@ -56,6 +56,7 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-note-follows-panel': { run: checks.editorNoteFollowsPanel },
   'editor-note-clear-removes': { run: checks.editorNoteClearRemoves },
   'editor-panel-title-edit': { run: checks.editorPanelTitleEdit },
+  'editor-title-move': { run: checks.editorTitleMove },
   'editor-figure-text-edit': { run: checks.editorFigureTextEdit },
   'editor-layout-text-snaps-back': { run: checks.editorLayoutTextSnapsBack },
   'editor-tag-reverts': { run: checks.editorTagReverts },

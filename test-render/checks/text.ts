@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender, clickText, dragHandle } from '../serve'
-import { addTextAt, cardBox, editorBox, plotBox, recordWarnings, textCentre, typeInto, warnings } from './helpers'
+import { addTextAt, cardBox, editorBox, exportSvg, plotBox, recordWarnings, saveAndReopen, textCentre, typeInto, warnings } from './helpers'
 
 /** Labels B's secondary axis by clicking its placeholder; the source stays unchanged. */
 export async function editorAxisTitle(page: Page) {
@@ -108,17 +108,98 @@ export async function editorFigureTextEdit(page: Page) {
   expect(await page.evaluate(() => __editor.recipe.annotation)).toEqual({ tagLevels: 'A', title: 'Fig 2', subtitle: 'Sub 2', caption: 'Cap 2' })
 }
 
-/** A dragged panel title snaps back and changes nothing. */
+/** A dragged subtitle or caption snaps back and changes nothing (a panel title moves: editorTitleMove). */
 export async function editorLayoutTextSnapsBack(page: Page) {
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.setFigureText(r, { subtitle: 'Sub', caption: 'Cap' }), 'setup')))
   const recipe = await page.evaluate(() => JSON.stringify(__editor.recipe))
-  const title = (await textCentre(page, 'Treatment response'))!
+  for (const text of ['Sub', 'Cap']) {
+    const at = (await textCentre(page, text))!
+    await afterRender(page, async () => {
+      await page.mouse.move(at.x, at.y); await page.mouse.down()
+      await page.mouse.move(at.x + 60, at.y + 50, { steps: 6 }); await page.mouse.up()
+    })
+    const snapped = (await textCentre(page, text))!
+    expect(Math.abs(snapped.x - at.x) + Math.abs(snapped.y - at.y), text).toBeLessThan(2)
+    expect(await page.evaluate(() => JSON.stringify(__editor.recipe))).toBe(recipe)
+  }
+}
+
+type Box = { x: number; y: number; width: number; height: number }
+/** The drawn box of the SVG text reading `text`, in page px. */
+const textBox = (page: Page, text: string) => page.evaluate(text => {
+  const t = Array.from(document.querySelectorAll('.jsp-plot svg text')).find(e => e.textContent === text)
+  if (!t) return null
+  const r = t.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }
+}, text)
+/** Panel `id`'s stored title position, and where compose drew its anchor, relative to its plotting area. */
+const titleState = (page: Page, id: string) => page.evaluate(id => {
+  const f = __editor.figure, meta = f.layout.meta.compose
+  const i = meta.annotations.findIndex((o: any) => o.kind === 'panel-title' && o.panel === id)
+  const a = f.layout.annotations[i], rect = meta.panels.find((p: any) => p.id === id).rect
+  return { stored: __api.findPanel(__editor.recipe, id).titlePosition as { x: number; y: number } | undefined, drawn: { x: (a.x - rect.x0) / (rect.x1 - rect.x0), y: (a.y - rect.y0) / (rect.y1 - rect.y0) } }
+}, id)
+const nearBox = (actual: Box | null, expected: { x: number; y: number }, what: string, px = 2) => {
+  expect(actual, what).not.toBeNull()
+  expect(Math.abs(actual!.x - expected.x), `${what} x`).toBeLessThanOrEqual(px)
+  expect(Math.abs(actual!.y - expected.y), `${what} y`).toBeLessThanOrEqual(px)
+}
+/** Where a stored anchor lands on screen in a plotting area, in page px. */
+const anchorIn = (plot: Box, at: { x: number; y: number }) => ({ x: plot.x + at.x * plot.width, y: plot.y + (1 - at.y) * plot.height })
+
+/**
+ * Drag a panel title (spec §4, Task 15): real input moves "Treatment response" 60 px right and 30 px down and it stays
+ * there, stored as its drawn anchor. Undo once puts it back and Redo moves it again; it keeps its place relative to its
+ * plot through a swap; Save and Reopen keep it with a fresh history, and the exported SVG shows it where the screen does.
+ */
+export async function editorTitleMove(page: Page) {
+  expect((await titleState(page, 'p2')).stored).toBeUndefined()
+  const t0 = (await textBox(page, 'Treatment response'))!, plot0 = await plotBox(page, 'p2')
+  const c = { x: t0.x + t0.width / 2, y: t0.y + t0.height / 2 }
   await afterRender(page, async () => {
-    await page.mouse.move(title.x, title.y); await page.mouse.down()
-    await page.mouse.move(title.x + 60, title.y + 50, { steps: 6 }); await page.mouse.up()
+    await page.mouse.move(c.x, c.y); await page.mouse.down()
+    await page.mouse.move(c.x + 60, c.y + 30, { steps: 8 }); await page.mouse.up()
   })
-  const snapped = (await textCentre(page, 'Treatment response'))!
-  expect(Math.abs(snapped.x - title.x) + Math.abs(snapped.y - title.y)).toBeLessThan(2)
-  expect(await page.evaluate(() => JSON.stringify(__editor.recipe))).toBe(recipe)
+  const t1 = (await textBox(page, 'Treatment response'))!
+  nearBox(t1, { x: t0.x + 60, y: t0.y + 30 }, 'the dropped title')
+  const moved = await titleState(page, 'p2')
+  expect(moved.stored, 'stored as drawn').toEqual({ x: expect.closeTo(moved.drawn.x, 9), y: expect.closeTo(moved.drawn.y, 9) })
+  // From its corner (0, 1): 60 px right and 30 px down, in plotting-area units.
+  expect(Math.abs(moved.stored!.x * plot0.width - 60), 'stored x').toBeLessThanOrEqual(1.5)
+  expect(Math.abs((1 - moved.stored!.y) * plot0.height - 30), 'stored y').toBeLessThanOrEqual(1.5)
+
+  await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
+  nearBox(await textBox(page, 'Treatment response'), t0, 'after one Undo')
+  expect((await titleState(page, 'p2')).stored).toBeUndefined()
+  await afterRender(page, () => page.getByRole('button', { name: 'Redo', exact: true }).click())
+  nearBox(await textBox(page, 'Treatment response'), t1, 'after Redo')
+
+  // The text box keeps its offset from the anchor wherever the anchor goes.
+  const offset = { x: t1.x - anchorIn(plot0, moved.stored!).x, y: t1.y - anchorIn(plot0, moved.stored!).y }
+  await dragHandle(page, 'p2', 'p3')
+  expect((await titleState(page, 'p2')).drawn, 'the same place relative to its plot').toEqual({ x: expect.closeTo(moved.stored!.x, 9), y: expect.closeTo(moved.stored!.y, 9) })
+  const plot1 = await plotBox(page, 'p2'), expected = anchorIn(plot1, moved.stored!)
+  const t2 = (await textBox(page, 'Treatment response'))!
+  nearBox(t2, { x: expected.x + offset.x, y: expected.y + offset.y }, 'after the swap')
+
+  await saveAndReopen(page)
+  expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled(), 'Reopen starts a fresh history').toBe(true)
+  expect((await titleState(page, 'p2')).stored).toEqual(moved.stored)
+  nearBox(await textBox(page, 'Treatment response'), t2, 'after Reopen')
+
+  const svg = await exportSvg(page)
+  const exported = await page.evaluate(svg => {
+    const host = document.createElement('div')
+    host.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden'
+    host.innerHTML = svg
+    document.body.append(host)
+    const root = host.querySelector('svg')!.getBoundingClientRect()
+    const t = Array.from(host.querySelectorAll('text')).find(e => e.textContent === 'Treatment response')
+    const r = t?.getBoundingClientRect()
+    host.remove()
+    return r ? { x: r.x - root.x, y: r.y - root.y, width: r.width, height: r.height } : null
+  }, svg)
+  const origin = await page.evaluate(() => { const r = document.querySelector('.jsp-plot')!.getBoundingClientRect(); return { x: r.x, y: r.y } })
+  nearBox(exported, { x: t2.x - origin.x, y: t2.y - origin.y }, 'in the exported SVG')
 }
 
 /**
