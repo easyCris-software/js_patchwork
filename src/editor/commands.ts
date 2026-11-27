@@ -6,8 +6,8 @@ import { linkAxes, unlinkAxes } from '../recipe/links'
 import { equalSizes } from '../recipe/sizes'
 import { resolveSource } from '../recipe/sources'
 import { matchAppearance } from '../recipe/style'
-import { setAxisCollection } from '../recipe/structure'
-import { findNode, lowestGroup } from '../recipe/tree'
+import { removePanel, setAxisCollection } from '../recipe/structure'
+import { allPanels, findNode, lowestGroup } from '../recipe/tree'
 import type { AxisFacts, Recipe, RecipeComposition, RecipeNode, SourceMap } from '../recipe/types'
 import { discoverAxes } from '../remap'
 import type { AxisCollection, ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
@@ -288,6 +288,19 @@ export const commands = {
       const members = checked.members.map(m => ({ panel: m.panel, axis: m.axis!, revision: m.revision!, facts: m.facts }))
       return done(linkAxes(ctx.recipe, members).recipe, `${letter} axes linked.`,
         { code: 'already-linked', message: `These ${letter} axes are already linked.` }, checked.warnings)
+    } catch (e) { return caught(e) }
+  },
+
+  /** Removes the selected panels still in the recipe, each keeping its slot as a blank (Task 11). */
+  remove(ctx: CommandContext): CommandOutcome {
+    const placed = new Set(allPanels(ctx.recipe).map(p => p.id))
+    const chosen = ctx.selection.filter(id => placed.has(id))
+    if (chosen.length === 0) return fail('need-selection', 'Select a plot to remove.')
+    try {
+      const next = chosen.reduce((r, id) => removePanel(r, id, { keepSlot: true }), ctx.recipe)
+      // Named by their tags before removal retags the rest.
+      const message = chosen.length === 1 ? `Removed ${tagOf(ctx, chosen[0]!)}.` : `Removed ${chosen.length} plots.`
+      return { result: { ok: true, changed: true, message, warnings: [] }, next }
     } catch (e) { return caught(e) }
   },
 

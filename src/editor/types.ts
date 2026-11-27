@@ -45,6 +45,11 @@ export interface EditorEvents {
   render: { generation: number; ms: number }
   /** A blank slot's "Add a plot here" was used; the host picks a source and fills `{ into, at }`. */
   add: { into: string; at: number }
+  /**
+   * A command the editor ran from its own controls, such as a panel's × or Delete on its grip (cause `remove`): its
+   * result, for the host to show as it shows the results of the commands it calls (editor usability, Task 11).
+   */
+  command: { cause: string; result: CommandResult }
 }
 
 /** Why a successful command left the recipe as it was (editor usability spec §1). */
@@ -107,6 +112,12 @@ export interface Editor {
   unlinkAxes(letter: 'x' | 'y'): CommandResult
   /** Returns every dragged legend and colour bar to its automatic place, as one undo step (cause `reset-guides`). */
   resetGuides(): CommandResult
+  /**
+   * Removes the selected panels from the layout as one undo step (cause `remove`), each leaving a blank in its slot
+   * that another plot can be dragged into (`removePanel` with `keepSlot`). Refuses with `need-selection` when nothing
+   * is selected.
+   */
+  removeSelected(): CommandResult
   /**
    * Sets which axes and axis titles the lowest group holding the selection collects (the root with nothing selected),
    * as `setAxisCollection` does: `undefined` removes an option, so titles follow axes again. One undo step (cause

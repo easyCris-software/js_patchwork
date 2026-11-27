@@ -3,13 +3,13 @@ import { composeRecipeDrawn } from '../recipe/compose-recipe'
 import { parseRecipe } from '../recipe/parse'
 import { resolveSource } from '../recipe/sources'
 import { addNote } from '../recipe/edits'
-import { swapNodes } from '../recipe/structure'
+import { movePanel, swapNodes } from '../recipe/structure'
 import { allPanels } from '../recipe/tree'
 import type { Recipe, SourceMap } from '../recipe/types'
 import type { ComposeMeta, ComposeResult, Layout } from '../types'
 import { commands, resetGuides, type CommandContext, type CommandOutcome } from './commands'
 import { History } from './history'
-import { createOverlay, GRIP_HELP } from './overlay'
+import { createOverlay, GRIP_HELP, holeOf } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
 import { legendBoxes, liveAnnotationSize, liveAxisFacts, pageBounds, plotArea } from './plotly-facts'
 import { arrangeLayout, exportCopy, renderCopy } from './render-copy'
@@ -60,7 +60,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   let selectionEpoch = 0
   let renders = 0
   let disposed = false
-  const listeners: Listeners = { change: new Set(), selection: new Set(), warning: new Set(), render: new Set(), add: new Set() }
+  const listeners: Listeners = { change: new Set(), selection: new Set(), warning: new Set(), render: new Set(), add: new Set(), command: new Set() }
   /** Calls each listener; one that throws is reported asynchronously and never breaks the editor. */
   const emit = <K extends keyof EditorEvents>(event: K, payload: EditorEvents[K]) => {
     for (const fn of [...listeners[event]]) {
@@ -90,12 +90,23 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       while (renderer.transitioning && !disposed) await renderer.settled()
       if (disposed || doc !== documentId || !confirmed()) return
       const target = neighbour()
-      if (target !== undefined) api.apply(r => swapNodes(r, id, target), 'swap')
+      if (target === undefined) return
+      // A key for an empty cell moves the panel into it; a node id swaps (Task 11). Never a cell key to swapNodes.
+      const hole = holeOf(target)
+      if (hole) api.apply(r => movePanel(r, id, hole), 'move')
+      else api.apply(r => swapNodes(r, id, target), 'swap')
     },
     select: (id, add) => api.select([id], { add }),
     add: (into, at) => { if (confirmed()) emit('add', { into, at }) },
     text: (px, py) => addTextAt(px, py),
     interrupted: () => emit('warning', { code: 'move-reverted', message: 'That move could not be saved; drag it again.' }),
+    // The × or Delete on a grip: one undo step, reported as a command result (Task 11). A second press on a control
+    // whose panel is already gone, before the redraw, does nothing.
+    remove: id => {
+      if (!confirmed() || !allPanels(history.current).some(p => p.id === id)) return
+      emit('command', { cause: 'remove', result: run('remove', ctx => commands.remove({ ...ctx, selection: [id] })) })
+    },
+    place: (id, into, at) => { if (confirmed()) api.apply(r => movePanel(r, id, { into, at }), 'move') },
   })
   /**
    * Adds a note reading "Text" where add-text mode was clicked: a panel note in panel-local coordinates when
@@ -141,6 +152,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       area: plotArea(plotDiv), slots: meta.slots, labels, selection,
       bodies: Object.fromEntries(meta.panels.filter(p => !native.has(p.id)).map(p => [p.id, p.rect])),
       plots: Object.fromEntries(meta.panels.map(p => [p.id, p.rect])),
+      names: Object.fromEntries(meta.panels.map(p => [p.id, `Panel ${tags[p.id] || p.id}`])),
       ...(view.recipe.root.children.length === 0 && { emptyRoot: view.recipe.root.id }),
     })
   }
@@ -365,6 +377,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     linkAxes: letter => run('link-axes', ctx => commands.linkAxes(ctx, letter)),
     unlinkAxes: letter => run('unlink-axes', ctx => commands.unlinkAxes(ctx, letter)),
     resetGuides: () => run('reset-guides', ctx => resetGuides(ctx)),
+    removeSelected: () => run('remove', ctx => commands.remove(ctx)),
     collectAxes: (axes, axisTitles) => run('collect-axes', ctx => commands.collectAxes(ctx, axes, axisTitles)),
     get recipe() { return history.current },
     get mode() { return mode },

@@ -19,6 +19,8 @@ export interface OverlayView {
    * it never covers a legend, colour bar or scrollbar in the guide strip beside it (M2 gate).
    */
   plots?: Record<string, Rect>
+  /** How controls name each panel, by id: "Panel A" (Task 11, the × button). */
+  names?: Record<string, string>
 }
 
 export interface OverlayHandlers {
@@ -31,6 +33,18 @@ export interface OverlayHandlers {
   text(x: number, y: number): void
   /** A plot drag already under way was ended by a redraw; nothing was moved (editor usability, Task 7). */
   interrupted(): void
+  /** The × on a panel's card, or Delete on its focused grip: remove that panel, keeping its slot (Task 11). */
+  remove(id: string): void
+  /** A panel dropped on an empty cell the layout shows: slot `at` of composition `into` (Task 11). */
+  place(id: string, into: string, at: number): void
+}
+
+/** An empty cell's drop key, kept apart from node ids: `@<into>@<at>`. */
+const holeKey = (into: string, at: number) => `@${into}@${at}`
+/** The cell an empty cell's drop key names, or undefined for a node id. */
+export function holeOf(key: string): { into: string; at: number } | undefined {
+  const m = /^@(.+)@(\d+)$/.exec(key)
+  return m ? { into: m[1]!, at: Number(m[2]) } : undefined
 }
 
 const DRAG_START_PX = 4
@@ -46,7 +60,11 @@ const CSS = `
   background: #fff; color: #555; font: 13px/18px system-ui, sans-serif; cursor: grab; pointer-events: auto; opacity: 0.6; transition: opacity 0.12s; touch-action: none; }
 .jsp-overlay .jsp-card.jsp-hover .jsp-handle, .jsp-overlay .jsp-card.jsp-selected .jsp-handle,
 .jsp-overlay .jsp-handle:hover, .jsp-overlay .jsp-handle:focus-visible { opacity: 1; }
-.jsp-overlay .jsp-handle:focus-visible { outline: 2px solid #1a73e8; outline-offset: 1px; }
+.jsp-overlay .jsp-handle:focus-visible, .jsp-overlay .jsp-remove:focus-visible { outline: 2px solid #1a73e8; outline-offset: 1px; }
+.jsp-overlay .jsp-remove { position: absolute; width: 20px; height: 20px; padding: 0; border: 1px solid #c4c4c4; border-radius: 4px; background: #fff;
+  color: #555; font: 14px/16px system-ui, sans-serif; cursor: pointer; pointer-events: auto; opacity: 0.6; transition: opacity 0.12s; }
+.jsp-overlay .jsp-card.jsp-hover .jsp-remove, .jsp-overlay .jsp-card.jsp-selected .jsp-remove,
+.jsp-overlay .jsp-remove:hover, .jsp-overlay .jsp-remove:focus-visible { opacity: 1; }
 .jsp-overlay .jsp-add { position: absolute; inset: 6px; pointer-events: auto; border: 2px dashed #b0b0b0; border-radius: 6px; background: rgba(255, 255, 255, 0.7);
   color: #555; font: 14px system-ui, sans-serif; cursor: pointer; }
 .jsp-overlay .jsp-add:hover, .jsp-overlay .jsp-add:focus-visible { border-color: #1a73e8; color: #1a73e8; }
@@ -93,6 +111,8 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
   let boxes = new Map<string, Box>() // swappable cards (panels and spacers) by id
   let cards = new Map<string, HTMLElement>()
   let bodies = new Map<string, Box>() // plotting areas a body press can move, by panel id
+  let panels = new Set<string>() // placed panel ids: only panels move into empty cells or have a remove control
+  let refocusAt: { x: number; y: number } | undefined // where focus goes after a removal: the blank it leaves
   let arranging = false
   let drag: { id: string; pointerId: number; x: number; y: number; add: boolean; moved: boolean; target?: string; preview?: HTMLElement; box: Box } | undefined
 
@@ -101,6 +121,11 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     return { x: e.clientX - r.left, y: e.clientY - r.top }
   }
   const cardAt = (x: number, y: number, except?: string) => [...boxes].find(([id, b]) => id !== except && contains(b, x, y))?.[0]
+  /** Where a dragged node would land: a card, or for a panel an empty cell too (Task 11). */
+  const targetAt = (x: number, y: number, from: string) => {
+    const key = cardAt(x, y, from)
+    return key !== undefined && holeOf(key) !== undefined && !panels.has(from) ? undefined : key
+  }
 
   // One drag at a time, from a grip or a plot's body: window listeners follow its pointer until it ends.
   const endDrag = () => {
@@ -140,7 +165,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     }
     drag.preview.style.left = `${p.x + 8}px`
     drag.preview.style.top = `${p.y + 8}px`
-    const target = cardAt(p.x, p.y, drag.id)
+    const target = targetAt(p.x, p.y, drag.id)
     if (target !== drag.target) {
       if (drag.target) cards.get(drag.target)?.classList.remove('jsp-drop-target')
       if (target) cards.get(target)?.classList.add('jsp-drop-target')
@@ -151,11 +176,14 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     if (!drag || e.pointerId !== drag.pointerId) return
     const { id: from, moved, add } = drag
     // The destination is where the pointer is released, judged against the cards as drawn now.
-    const p = local(e), target = moved ? cardAt(p.x, p.y, from) : undefined
+    const p = local(e), target = moved ? targetAt(p.x, p.y, from) : undefined
     endDrag()
     if (!moved) { handlers.select(from, add); return }
     swallowClick()
-    if (target !== undefined) handlers.swap(from, target)
+    if (target === undefined) return
+    const hole = holeOf(target)
+    if (hole) handlers.place(from, hole.into, hole.at)
+    else handlers.swap(from, target)
   }
   // The click a finished drag's release produces is not a click on what lies under it; a later click is.
   let swallowing = false
@@ -196,7 +224,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     const c = centre(from)
     let best: string | undefined, bestScore = Infinity
     for (const [other, b] of boxes) {
-      if (other === id) continue
+      if (other === id || (holeOf(other) !== undefined && !panels.has(id))) continue
       const o = centre(b), along = (o.x - c.x) * dx + (o.y - c.y) * dy, across = Math.abs((o.x - c.x) * dy - (o.y - c.y) * dx)
       if (along <= 1) continue
       const score = Math.hypot(along, across) + (across > along ? 10_000 : 0) // prefer cards within 45° of the direction
@@ -222,11 +250,27 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     button.addEventListener('lostpointercapture', e => { if (drag?.pointerId === e.pointerId && drag.id === id) endDrag() })
     button.addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handlers.select(id, true); return }
+      // Delete or Backspace on a panel's focused grip removes it (Task 11); text inputs keep those keys.
+      if ((e.key === 'Delete' || e.key === 'Backspace') && panels.has(id)) { e.preventDefault(); refocusAt = centre(box); handlers.remove(id); return }
       const direction = e.altKey ? ARROWS[e.key] : undefined
       if (!direction) return
       e.preventDefault()
       handlers.move(id, () => nearest(id, direction))
     })
+    return button
+  }
+
+  /** The × that removes a panel from the layout, keeping its slot (Task 11). Named before any retagging. */
+  const makeRemove = (id: string, name: string, box: Box) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'jsp-remove'
+    button.textContent = '×'
+    const label = `Remove ${name.charAt(0).toLowerCase()}${name.slice(1)} from the layout`
+    button.setAttribute('aria-label', label)
+    button.title = label
+    button.addEventListener('pointerdown', e => e.stopPropagation()) // a press here is the button's, never a drag
+    button.addEventListener('click', () => { refocusAt = centre(box); handlers.remove(id) })
     return button
   }
 
@@ -295,6 +339,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
       const { l, t, w, h } = view.area
       const boxOf = (r: Rect): Box => ({ left: l + r.x0 * w, top: t + (1 - r.y1) * h, width: (r.x1 - r.x0) * w, height: (r.y1 - r.y0) * h })
       bodies = new Map(Object.entries(view.bodies ?? {}).map(([id, r]) => [id, boxOf(r)]))
+      panels = new Set(view.slots.filter(s => s.kind === 'panel' && s.id !== null).map(s => s.id as string))
       const place = (card: HTMLElement, box: Box) => {
         Object.assign(card.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` })
         layer.append(card)
@@ -311,12 +356,16 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
           const label = view.labels[slot.id] ?? (slot.kind === 'spacer' ? `Blank ${slot.id}: ${MOVE_HELP}` : `Panel ${slot.id}: ${GRIP_HELP}`)
           const handle = makeHandle(slot.id, label, box)
           const plot = view.plots?.[slot.id]
-          if (plot !== undefined) {
-            const inner = boxOf(plot)
-            handle.style.right = `${box.left + box.width - (inner.left + inner.width) + 2}px`
-            handle.style.top = `${inner.top - box.top + 2}px`
-          }
+          const right = plot === undefined ? 2 : box.left + box.width - (boxOf(plot).left + boxOf(plot).width) + 2
+          const top = plot === undefined ? 2 : boxOf(plot).top - box.top + 2
+          Object.assign(handle.style, { right: `${right}px`, top: `${top}px` })
           card.append(handle)
+          if (slot.kind === 'panel') {
+            // The × sits just left of the grip, inside the plotting area's corner (Task 11).
+            const remove = makeRemove(slot.id, view.names?.[slot.id] ?? `Panel ${slot.id}`, box)
+            Object.assign(remove.style, { right: `${right + 28}px`, top: `${top}px` })
+            card.append(remove)
+          }
           if (slot.id === focusKey) refocus = handle
           const at = view.selection.indexOf(slot.id)
           if (at >= 0) card.classList.add('jsp-selected')
@@ -328,8 +377,21 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
           card.dataset.at = String(slot.addTarget.at)
           card.append(add)
           if (`${slot.addTarget.into}@${slot.addTarget.at}` === focusKey) refocus = add
+          // An empty cell with no node of its own takes a dropped panel, under a key no node id can have (Task 11).
+          if (slot.kind === 'vacancy' || slot.id === null) {
+            const key = holeKey(slot.addTarget.into, slot.addTarget.at)
+            boxes.set(key, box)
+            cards.set(key, card)
+          }
         }
         place(card, box)
+      }
+      // After a removal, focus goes to the blank the removed panel left.
+      if (refocusAt !== undefined) {
+        const key = cardAt(refocusAt.x, refocusAt.y)
+        const target = key === undefined ? undefined : cards.get(key)?.querySelector<HTMLElement>('.jsp-handle, .jsp-add')
+        if (target) refocus = target
+        refocusAt = undefined
       }
       if (view.emptyRoot !== undefined && view.slots.length === 0) {
         const card = document.createElement('div')

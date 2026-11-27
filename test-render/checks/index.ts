@@ -6,10 +6,11 @@ import * as commands from './commands'
 import * as document from './document'
 import type { Check } from './helpers'
 import * as legend from './legend'
+import * as remove from './remove'
 import * as text from './text'
 
 export type { Check } from './helpers'
-export const checks = { ...body, ...cards, ...text, ...commands, ...legend, ...document, ...collect }
+export const checks = { ...body, ...remove, ...cards, ...text, ...commands, ...legend, ...document, ...collect }
 
 /**
  * Every editor feature id's check and the demo it opens. The headless render tests and the headed
@@ -20,6 +21,11 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-swap-drag': { run: checks.editorSwapDrag },
   'editor-swap-keyboard': { run: checks.editorSwapKeyboard },
   'editor-grip-visible': { run: checks.editorGripVisible },
+  'editor-remove-keeps-slot': { run: checks.editorRemoveKeepsSlot },
+  'editor-remove-by-key': { run: checks.editorRemoveByKey },
+  'editor-remove-selected': { run: checks.editorRemoveSelected },
+  'editor-remove-last': { run: checks.editorRemoveLast },
+  'editor-drop-on-vacancy': { run: checks.editorDropOnVacancy, opts: { recipe: 'bars' } },
   'editor-grip-clear-legends': { run: checks.editorGripClearOfGuides, opts: { recipe: 'scrolling' } },
   'editor-grip-clear-bars': { run: checks.editorGripClearOfGuides, opts: { recipe: 'bars' } },
   'editor-body-drag-unpainted': { run: checks.editorBodyDragUnpainted, opts: { recipe: 'pies' } },
