@@ -11,7 +11,8 @@ import { findNode, lowestGroup } from '../recipe/tree'
 import type { AxisFacts, Recipe, RecipeComposition, RecipeNode, SourceMap } from '../recipe/types'
 import { discoverAxes } from '../remap'
 import type { AxisCollection, ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
-import { liveAxisFacts, liveRange } from './plotly-facts'
+import { LINE_STYLE_KEYS, TEXT_STYLE_KEYS } from '../recipe/types'
+import { drawnAnnotationFont, drawnAxisStyle, liveAxisFacts, liveRange } from './plotly-facts'
 import type { CommandResult, NoChangeCode } from './types'
 
 type Letter = 'x' | 'y'
@@ -49,6 +50,67 @@ function projectedSizes(ctx: CommandContext, next: Recipe, warnings: ComposeWarn
     }
   }
   return { warnings: out, differing }
+}
+
+/** A value's JSON with object keys sorted, so equal fonts compare equal whatever their key order. */
+const canonical = (value: unknown): string => JSON.stringify(value, (_key, v) =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v) ?? 'undefined'
+/** Tick labels and ticks axis collection hides on a run's other members: generated, not a plot's appearance. */
+const COLLECTED_KEYS: ReadonlySet<string> = new Set(['showticklabels', 'ticks'])
+
+/**
+ * Whether every target already draws the reference's appearance on the keys Match appearance copies for `parts`
+ * (editor usability, Task 3). It compares what Plotly drew, defaults filled in, so an omitted default equals its
+ * explicit value; every target axis of a letter, secondary ones included; and the panel title font for `text`. Ticks
+ * and tick labels that axis collection hides are left out. False whenever a match cannot be established: an unplaced
+ * panel, a missing source, an undrawn axis or title.
+ */
+function appearanceMatches(ctx: CommandContext, parts: ReadonlyArray<'text' | 'axes'>): boolean {
+  const meta = (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
+  const placed = (id: string) => meta.panels.find(p => p.id === id)
+  const [from, ...to] = ctx.selection
+  const reference = placed(from!), targets = to.map(placed)
+  if (reference === undefined || targets.some(t => t === undefined)) return false
+  const node = findNode(ctx.recipe, from!)?.node
+  const source = node?.kind === 'panel' ? resolveSource(ctx.sources, node.source) : undefined
+  if (source === undefined) return false
+  const keys = [...(parts.includes('text') ? TEXT_STYLE_KEYS : []), ...(parts.includes('axes') ? LINE_STYLE_KEYS : [])]
+  const hidden = new Set((meta.collectedAxes ?? []).filter(run => run.kind === 'axes')
+    .flatMap(run => run.members.filter(m => m.output !== run.kept.output).map(m => m.output)))
+  const sourceAxes = discoverAxes(source.figure)
+  for (const letter of ['x', 'y'] as const) {
+    const first = sourceAxes[letter][0]
+    if (first === undefined) continue
+    const referenceAxis = reference.axisMap[first]
+    const wanted = referenceAxis === undefined ? undefined : drawnAxisStyle(ctx.gd, keyFromAxisId(referenceAxis), keys)
+    if (wanted === undefined) return false
+    for (const target of targets) {
+      for (const axis of target!.axes[letter]) {
+        const drawn = drawnAxisStyle(ctx.gd, keyFromAxisId(axis), keys)
+        if (drawn === undefined) return false
+        const generated = hidden.has(axis) || hidden.has(referenceAxis!)
+        if (keys.some(key => !(generated && COLLECTED_KEYS.has(key)) && canonical(drawn[key]) !== canonical(wanted[key]))) return false
+      }
+    }
+  }
+  if (parts.includes('text')) {
+    const titleAt = (panel: string) => meta.annotations.findIndex(o => o.kind === 'panel-title' && o.panel === panel)
+    const fontOf = (panel: string) => { const i = titleAt(panel); return i < 0 ? undefined : drawnAnnotationFont(ctx.gd, i) }
+    const wanted = fontOf(from!)
+    if (wanted === undefined || to.some(id => { const font = fontOf(id); return font === undefined || canonical(font) !== canonical(wanted) })) return false
+  }
+  return true
+}
+
+/** Whether the selected panels' drawn plotting areas already agree in `dimensions`, to 1e-9 of the figure. */
+function sizesEqual(ctx: CommandContext, dimensions: readonly Dimension[]): boolean {
+  const meta = (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
+  const rects = ctx.selection.map(id => meta.panels.find(p => p.id === id)?.rect)
+  if (rects.some(r => r === undefined)) return false
+  return dimensions.every(dim => {
+    const sizes = rects.map(r => (dim === 'width' ? r!.x1 - r!.x0 : r!.y1 - r!.y0))
+    return sizes.every(s => Math.abs(s - sizes[0]!) <= 1e-9)
+  })
 }
 
 /** "Widths still differ because of the nested layout." for the dimensions nesting keeps apart. */
@@ -134,7 +196,9 @@ export const commands = {
     const missing = needs(ctx, 2)
     if (missing) return missing
     try {
-      return done(matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1), ...(parts && { parts }) }),
+      const next = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1), ...(parts && { parts }) })
+      // Plots that already draw alike need no explicit overrides (Task 3).
+      return done(appearanceMatches(ctx, parts ?? ['text', 'axes']) ? ctx.recipe : next,
         `Appearance matched to ${tagOf(ctx, ctx.selection[0]!)}.`, { code: 'already-matched', message: 'Appearance already matches.' })
     } catch (e) { return caught(e) }
   },
@@ -144,7 +208,12 @@ export const commands = {
     if (missing) return missing
     try {
       const { recipe, warnings } = equalSizes(ctx.recipe, { panels: [...ctx.selection], dimension })
-      const sized = projectedSizes(ctx, recipe, warnings, dimension === 'both' ? ['width', 'height'] : [dimension])
+      const dimensions: Dimension[] = dimension === 'both' ? ['width', 'height'] : [dimension]
+      // Plotting areas that already agree need no new weights (Task 3).
+      if (sizesEqual(ctx, dimensions)) {
+        return done(ctx.recipe, 'Sizes evened.', { code: 'already-equal', message: 'Sizes are already equal.' }, warnings.filter(w => w.code !== 'sizes-not-equal'))
+      }
+      const sized = projectedSizes(ctx, recipe, warnings, dimensions)
       if (sized.differing.length === 0) return done(recipe, 'Sizes evened.', { code: 'already-equal', message: 'Sizes are already equal.' }, sized.warnings)
       const why = stillDiffer(sized.differing)
       return done(recipe, `Sizes changed; ${why[0]!.toLowerCase()}${why.slice(1)}`, { code: 'layout-limited', message: why }, sized.warnings)
@@ -168,7 +237,10 @@ export const commands = {
     const missing = needs(ctx, 2)
     if (missing) return missing
     try {
-      const styled = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1) })
+      // Validate both halves, then write only the half that differs (Task 3).
+      const matched = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1) })
+      const styled = appearanceMatches(ctx, ['text', 'axes']) ? ctx.recipe : matched
+      if (sizesEqual(ctx, ['width', 'height'])) return done(styled, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' })
       const { recipe, warnings } = equalSizes(styled, { panels: [...ctx.selection], dimension: 'both' })
       const sized = projectedSizes(ctx, recipe, warnings, ['width', 'height'])
       if (sized.differing.length === 0) return done(recipe, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, sized.warnings)

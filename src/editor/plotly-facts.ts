@@ -2,10 +2,11 @@ import type { AxisFacts } from '../recipe/types'
 
 /**
  * The only module that reads Plotly internals (`_fullLayout`), and only
- * `_size`, an axis's `type` and `_categories`. Titles come from the input
- * layout; an annotation's size comes from its drawn box on the page.
- * `pageBounds` reads `_size` too: the margins and plotting area that a
- * dragged guide's paper fractions are measured against.
+ * `_size`, an axis's `type` and `_categories`, the drawn values of the axis
+ * style keys Match appearance copies, and an annotation's drawn font. Titles
+ * come from the input layout; an annotation's size comes from its drawn box
+ * on the page. `pageBounds` reads `_size` too: the margins and plotting area
+ * that a dragged guide's paper fractions are measured against.
  */
 type GraphDiv = HTMLElement & { _fullLayout?: Record<string, any>; layout?: Record<string, any> }
 
@@ -46,6 +47,22 @@ export function legendBoxes(gd: HTMLElement): Map<string, { width: number; heigh
     if (Number.isFinite(width) && Number.isFinite(height) && width > 0) boxes.set(id, { width, height })
   }
   return boxes
+}
+
+/**
+ * The values Plotly drew for an axis's style `keys`, its defaults filled in (editor usability, Task 3): Match
+ * appearance compares these, so an omitted default equals its explicit value. `titleFont` is the axis title's font.
+ * Undefined when Plotly drew no such axis.
+ */
+export function drawnAxisStyle(gd: HTMLElement, axisKey: string, keys: readonly string[]): Record<string, unknown> | undefined {
+  const axis = (gd as GraphDiv)._fullLayout?.[axisKey]
+  if (axis === null || typeof axis !== 'object') return undefined
+  return Object.fromEntries(keys.map(key => [key, key === 'titleFont' ? axis.title?.font : axis[key]]))
+}
+
+/** The font Plotly drew annotation `index` with, its defaults filled in (Task 3); undefined when it drew none. */
+export function drawnAnnotationFont(gd: HTMLElement, index: number): unknown {
+  return (gd as GraphDiv)._fullLayout?.annotations?.[index]?.font
 }
 
 const TYPES = new Set(['linear', 'log', 'date', 'category', 'multicategory'])

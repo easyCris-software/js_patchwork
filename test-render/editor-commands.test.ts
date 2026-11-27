@@ -6,7 +6,8 @@ useBrowser()
 
 const IDS = [
   'editor-match-appearance', 'editor-equal-sizes', 'editor-make-uniform', 'editor-copy-range', 'editor-copy-range-refused',
-  'editor-link-axes', 'editor-link-suspended', 'editor-command-outcomes', 'editor-layout-limited',
+  'editor-link-axes', 'editor-link-suspended', 'editor-command-outcomes', 'editor-layout-limited', 'editor-already-done',
+  'editor-match-secondary-axis',
 ]
 
 describe.each(['plotly2', 'plotly4'])('editor commands with %s', bundle => {

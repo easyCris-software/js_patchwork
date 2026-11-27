@@ -97,6 +97,83 @@ export async function editorLayoutLimited(page: Page) {
   for (const result of [first, again]) expect(result.code).not.toBe('already-equal')
 }
 
+/** Reads the change-event count and history flags after the editor has settled (two frames). */
+const settled = (page: Page) => page.evaluate(async () => {
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+  return { changes: (window as any).__changes as number, recipe: JSON.stringify(__editor.recipe), canUndo: __editor.canUndo }
+})
+const countChanges = (page: Page) => page.evaluate(() => { (window as any).__changes = 0; __editor.on('change', () => { (window as any).__changes++ }) })
+/** Sets one panel's fields directly: test setup for state no command writes (a title font, a per-axis style). */
+const setPanel = (page: Page, id: string, fields: Record<string, unknown>) => afterRender(page, () => page.evaluate(({ id, fields }) => __editor.apply((r: any) => {
+  const visit = (n: any): any => n.id === id ? { ...n, ...fields } : n.children ? { ...n, children: n.children.map(visit) } : n
+  return { ...r, root: visit(r.root) }
+}, 'setup'), { id, fields }))
+const call = (page: Page, selection: string[], method: string, ...args: unknown[]) =>
+  page.evaluate(({ selection, method, args }) => { __editor.select(selection); return (__editor as any)[method](...args) }, { selection, method, args })
+const callAndRender = async (page: Page, selection: string[], method: string, ...args: unknown[]) => {
+  const renders = await page.evaluate(() => window.__renderCount)
+  const result = await call(page, selection, method, ...args)
+  if (result.changed) await page.waitForFunction(n => window.__renderCount > n, renders)
+  return result
+}
+
+/**
+ * "Already done" is judged from what is drawn, on the keys a command controls (Task 3; recipe 'collect': p2–p4 draw
+ * the same framed plot `f`). Identical plots, an omitted default against its explicit value and a title-font
+ * difference outside the requested parts all count as matched; no command writes what it does not need.
+ */
+export async function editorAlreadyDone(page: Page) {
+  await countChanges(page)
+  const start = await settled(page)
+  // Identical plots: nothing to match, size or copy beyond the first explicit range.
+  expect(await call(page, ['p2', 'p3'], 'matchAppearance')).toMatchObject({ ok: true, changed: false, code: 'already-matched', message: 'Appearance already matches.' })
+  expect(await call(page, ['p2', 'p3'], 'equalSizes', 'both')).toMatchObject({ ok: true, changed: false, code: 'already-equal' })
+  expect(await call(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ ok: true, changed: false, code: 'already-uniform', message: 'Plots are already uniform.' })
+  expect(await settled(page)).toEqual(start)
+  // Equal live autoranges are not a saved range: the first copy saves it, the second is a no-op.
+  expect(await callAndRender(page, ['p2', 'p3'], 'copyRange', 'x')).toMatchObject({ ok: true, changed: true, message: 'x range copied from p2.' })
+  expect(await call(page, ['p2', 'p3'], 'copyRange', 'x')).toMatchObject({ ok: true, changed: false, code: 'already-ranged' })
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+
+  // An explicit value equal to Plotly's default draws the same: still matched.
+  const gridwidth = await page.evaluate(() => (document.querySelector('.jsp-plot') as any)._fullLayout.xaxis.gridwidth)
+  await afterRender(page, () => page.evaluate(w => __editor.apply((r: any) => __api.setAxisStyle(r, ['p3'], 'x', { gridwidth: w }), 'setup'), gridwidth))
+  const explicit = await settled(page)
+  expect(await call(page, ['p2', 'p3'], 'matchAppearance')).toMatchObject({ changed: false, code: 'already-matched' })
+  expect(await settled(page)).toEqual(explicit)
+
+  // Identical title text, different fonts: the axes part matches, the text part changes, then matches.
+  await setPanel(page, 'p3', { titleFont: { size: 20 } })
+  expect(await call(page, ['p2', 'p3'], 'matchAppearance', ['axes'])).toMatchObject({ changed: false, code: 'already-matched' })
+  expect(await callAndRender(page, ['p2', 'p3'], 'matchAppearance', ['text'])).toMatchObject({ changed: true, message: 'Appearance matched to p2.' })
+  expect(await call(page, ['p2', 'p3'], 'matchAppearance', ['text'])).toMatchObject({ changed: false, code: 'already-matched' })
+
+  // Make uniform writes only what differs: style alone, size alone, then both.
+  await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(['f', 'f', 'f', 'g'], { ncol: 2 }))))
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.setAxisStyle(r, ['p2'], 'both', { gridcolor: 'red', showgrid: true }), 'setup')))
+  expect(await callAndRender(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ changed: true, message: 'Plots made uniform.' })
+  expect(await page.evaluate(() => ({ widths: __editor.recipe.root.layout.widths, heights: __editor.recipe.root.layout.heights }))).toEqual({ widths: undefined, heights: undefined })
+  await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(['f', 'f', 'f', 'g'], { ncol: 2 }))))
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.setTrackSizes(r, r.root.id, { widths: [2, 1] }), 'setup')))
+  expect(await callAndRender(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ changed: true, message: 'Plots made uniform.' })
+  expect(await page.evaluate(() => __api.findPanel(__editor.recipe, 'p3').axisStyle ?? null)).toBeNull()
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.setAxisStyle(__api.setTrackSizes(r, r.root.id, { widths: [3, 1] }), ['p2'], 'both', { gridcolor: 'red', showgrid: true }), 'setup')))
+  expect(await callAndRender(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ changed: true })
+  // Equal sizes gives every track the reference's weight, as patchwork's weights do.
+  expect(await page.evaluate(() => [__editor.recipe.root.layout.widths, __api.findPanel(__editor.recipe, 'p3').axisStyle?.x?.gridcolor])).toEqual([[3, 3], 'red'])
+  expect(await call(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ changed: false, code: 'already-uniform' })
+}
+
+/** A difference on a target's secondary axis alone still needs matching (Task 3; the default demo's B has an overlaying y2). */
+export async function editorMatchSecondaryAxis(page: Page) {
+  expect(await callAndRender(page, ['p2', 'p3'], 'matchAppearance')).toMatchObject({ ok: true })
+  expect(await call(page, ['p2', 'p3'], 'matchAppearance')).toMatchObject({ changed: false, code: 'already-matched' })
+  await setPanel(page, 'p3', { axes: { y2: { style: { gridcolor: 'blue', showgrid: true } } } })
+  expect(await callAndRender(page, ['p2', 'p3'], 'matchAppearance')).toMatchObject({ changed: true, message: 'Appearance matched to A.' })
+  expect(await page.evaluate(() => __api.findPanel(__editor.recipe, 'p3').axes?.y2?.style ?? null)).toBeNull()
+  expect(await call(page, ['p2', 'p3'], 'matchAppearance')).toMatchObject({ changed: false, code: 'already-matched' })
+}
+
 /** Evens widths after setTrackSizes([2,1,1]). */
 export async function editorEqualSizes(page: Page) {
   await applyOp(page, 'setTrackSizes', 'g1', { widths: [2, 1, 1] })
