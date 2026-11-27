@@ -172,8 +172,18 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   const configFor = (m: EditorMode) => m === 'explore' ? config : {
     ...config, scrollZoom: false, displayModeBar: false, modeBarButtonsToRemove: [...config.modeBarButtonsToRemove, ...NAVIGATION],
   }
+  // A host's own button groups replace Plotly's, and Plotly does not apply modeBarButtonsToRemove to them: they lose
+  // the native export and cloud buttons here; the host's own button objects stay (M5 gate).
+  const ownGroups = Array.isArray(userConfig.modeBarButtons)
+    ? { modeBarButtons: (userConfig.modeBarButtons as unknown[]).map(group => (Array.isArray(group) ? group.filter(b => !(typeof b === 'string' && NATIVE_EXPORT.includes(b))) : group)) }
+    : {}
   const config = {
     ...userConfig,
+    ...ownGroups,
+    // No cloud Share or "Edit chart" link either, whatever the host's config asks for (spec §5; M5 gate).
+    showSendToCloud: false,
+    ...('showLink' in userConfig && { showLink: false }),
+    ...('showEditInChartStudio' in userConfig && { showEditInChartStudio: false }),
     edits: {
       ...((userConfig.edits as Record<string, unknown> | undefined) ?? {}),
       annotationPosition: true,

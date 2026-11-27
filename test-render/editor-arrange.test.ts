@@ -133,6 +133,21 @@ describe.each(['plotly2', 'plotly4'])('arranging and exploring with %s', bundle 
     expect(hosted.titles, "the host's removal").not.toContain('Zoom in')
     expect(hosted.titles.filter(t => camera.test(t) || share.test(t)), 'no camera or Share for a host either').toEqual([])
     expect({ displaylogo: hosted.displaylogo, logo: hosted.logo }, "the host's own setting").toEqual({ displaylogo: false, logo: 0 })
+
+    // A host's own button list, and Plotly 2's cloud "Edit chart" link, bring neither back either (M5 gate).
+    const cloud = bundle === 'plotly4' ? 'sendChartToCloud' : 'sendDataToCloud'
+    const listed = await page.evaluate(async cloud => {
+      const w = window as any, host = document.createElement('div'); host.style.cssText = 'width:600px;height:400px'; document.body.append(host)
+      const editor = w.__createEditor(host, { plotly: w.Plotly, recipe: w.__api.createRecipe(['a']), sources: w.__sources, mode: 'explore',
+        plotlyConfig: { modeBarButtons: [['toImage', 'zoom2d', 'pan2d'], [cloud]], showLink: true, linkText: 'Edit chart', showSendToCloud: true } })
+      await new Promise<void>(done => { const off = editor.on('render', () => { off(); done() }) })
+      const out = { titles: Array.from(host.querySelectorAll('.modebar-btn')).map(b => b.getAttribute('data-title') ?? ''), link: host.querySelector('.js-plot-link-container')?.textContent ?? '' }
+      editor.destroy(); host.remove()
+      return out
+    }, cloud)
+    // Plotly's logo link is neither an export nor a cloud control, and this host leaves displaylogo on.
+    expect(listed.titles.filter(t => !t.startsWith('Produced with Plotly')), "the host's list, less the native export").toEqual(['Zoom', 'Pan'])
+    expect(listed.link, 'no cloud link').not.toMatch(/edit chart/i)
   }))
 
   it('explores on request: zoom comes back, is saved, and arranging locks it again', () => withEditor(bundle, async page => {
