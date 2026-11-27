@@ -2,7 +2,7 @@ export { composeRecipe } from './compose-recipe'
 export { createRecipe, toRecipe } from './create'
 export {
   addNote, copyRange, removeNote, setAxisRange, setAxisTitle, setColourBarPosition, setFigureSize, setFigureText, setLegendPosition,
-  setPanelTitle, setShapeVisibility, setSliceVisibility, setSourceAnnotation, setTraceVisibility, updateNote,
+  setPanelTitle, setPanelTitlePosition, setShapeVisibility, setSliceVisibility, setSourceAnnotation, setTraceVisibility, updateNote,
 } from './edits'
 export { RecipeError, type RecipeErrorCode } from './errors'
 export { checkAxisCompatibility, type Problem, type ProblemCode } from './facts'
@@ -16,5 +16,5 @@ export {
   AXIS_STYLE_KEYS, LINE_STYLE_KEYS, RECIPE_FORMAT, TEXT_STYLE_KEYS,
   type AnnotationPatch, type AxisFacts, type AxisLink, type AxisLinkMember, type AxisMember, type AxisOverride, type AxisStyle,
   type AxisStyleKey, type Font, type GuidePosition, type Note, type NoteInput, type Recipe, type RecipeComposition, type RecipeNode, type RecipePanel,
-  type RecipeSpacer, type SourceEntry, type SourceMap,
+  type RecipeSpacer, type SourceEntry, type SourceMap, type TitlePosition,
 } from './types'

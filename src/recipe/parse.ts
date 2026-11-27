@@ -123,6 +123,13 @@ export function checkGuidePosition(v: unknown, path: string): void {
   if (!Y_ANCHORS.includes(at.yanchor as string)) fail('bad-value', join(path, 'yanchor'), 'expected top, middle or bottom')
 }
 
+/** A panel title's stored anchor (editor usability §4): a finite x and y, nothing else. */
+export function checkTitlePosition(v: unknown, path: string): void {
+  const at = object(v, path, ['x', 'y'])
+  finite(at.x, join(path, 'x'))
+  finite(at.y, join(path, 'y'))
+}
+
 function axisFacts(v: unknown, path: string) {
   const facts = object(v, path, ['type', 'categories', 'title'])
   if (!AXIS_TYPES.includes(facts.type as string)) fail('bad-value', join(path, 'type'), `expected one of ${AXIS_TYPES.join(', ')}`)
@@ -199,11 +206,12 @@ class Walk {
       strictKeys(node, ['kind', 'id'], path)
       this.claim(node.id, NODE_PREFIX[k], join(path, 'id'), k)
     } else {
-      strictKeys(node, ['kind', 'id', 'source', 'title', 'titleFont', 'axisStyle', 'axes', 'annotations', 'traces', 'shapes', 'notes', 'legend', 'colorbars'], path)
+      strictKeys(node, ['kind', 'id', 'source', 'title', 'titleFont', 'titlePosition', 'axisStyle', 'axes', 'annotations', 'traces', 'shapes', 'notes', 'legend', 'colorbars'], path)
       this.claim(node.id, NODE_PREFIX[k], join(path, 'id'), k)
       string(node.source, join(path, 'source'))
       optional(node, 'title', path, stringOrNull)
       optional(node, 'titleFont', path, objectOrNull)
+      optional(node, 'titlePosition', path, checkTitlePosition)
       optional(node, 'axisStyle', path, (s, p) => {
         const style = object(s, p, ['x', 'y'])
         for (const letter of ['x', 'y']) optional(style, letter, p, axisStyle)

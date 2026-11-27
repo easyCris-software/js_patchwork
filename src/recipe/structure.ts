@@ -165,6 +165,7 @@ export function replaceSource(r: Recipe, id: string, source: string): Recipe {
   const panel: RecipePanel = { kind: 'panel', id: old.id, source }
   if (old.title !== undefined) panel.title = old.title
   if (old.titleFont !== undefined) panel.titleFont = old.titleFont
+  if (old.titlePosition !== undefined) panel.titlePosition = old.titlePosition
   if (old.axisStyle !== undefined) panel.axisStyle = old.axisStyle
   if (old.notes !== undefined) panel.notes = old.notes
   return dropMemberships(replaceAt(r, found.path, panel), id)

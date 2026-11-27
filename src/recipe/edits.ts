@@ -1,8 +1,8 @@
 import { RecipeError } from './errors'
 import { allocateId, isAxisId } from './ids'
-import { checkAnnotationPatch, checkAxisFacts, checkGuidePosition, checkNote } from './parse'
+import { checkAnnotationPatch, checkAxisFacts, checkGuidePosition, checkNote, checkTitlePosition } from './parse'
 import { allPanels, findNode, updateOwner, updatePanel } from './tree'
-import type { AnnotationPatch, AxisFacts, AxisMember, AxisOverride, GuidePosition, Note, NoteInput, Recipe } from './types'
+import type { AnnotationPatch, AxisFacts, AxisMember, AxisOverride, GuidePosition, Note, NoteInput, Recipe, TitlePosition } from './types'
 
 type Obj = Record<string, unknown>
 
@@ -33,6 +33,15 @@ function updateAxis(r: Recipe, panel: string, axis: string, fn: (o: AxisOverride
 export function setPanelTitle(r: Recipe, panel: string, text: string | null | undefined): Recipe {
   if (text !== undefined && text !== null && typeof text !== 'string') throw new RecipeError('bad-value', 'a title is a string or null')
   return updatePanel(r, panel, p => put(p, 'title', text))
+}
+
+/**
+ * Stores where a panel's title was dragged: `at` is its left-bottom anchor relative to the panel's plotting rectangle
+ * (see `TitlePosition`). `undefined` returns the title to its corner. Hiding or restoring the title text keeps it.
+ */
+export function setPanelTitlePosition(r: Recipe, panel: string, at: TitlePosition | undefined): Recipe {
+  if (at !== undefined) checkTitlePosition(at, 'titlePosition')
+  return updatePanel(r, panel, p => put(p, 'titlePosition', at === undefined ? undefined : { x: at.x, y: at.y }))
 }
 
 /** Sets, hides (`null`) or reverts (`undefined`) one source axis's title. */

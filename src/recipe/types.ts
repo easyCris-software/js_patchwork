@@ -63,6 +63,8 @@ export interface RecipePanel {
   /** `null` hides the title; absent uses the source's own. */
   title?: string | null
   titleFont?: Font | null
+  /** Where the title was dragged (editor usability §4); absent keeps it at its corner above the plot. */
+  titlePosition?: TitlePosition
   /** Applies to every axis of that letter in this panel. */
   axisStyle?: { x?: AxisStyle; y?: AxisStyle }
   /** Keyed by source axis id: 'x', 'y2', … */
@@ -77,6 +79,11 @@ export interface RecipePanel {
   /** Where its colour bars were dragged, keyed by trace owner key (Plotly's spelling, as in `colorbar`). */
   colorbars?: Record<string, GuidePosition>
 }
+/**
+ * A panel title's left-bottom anchor, relative to that occurrence's plotting rectangle: x rightwards and y upwards,
+ * 0 to 1 across it (a title above the plot has y over 1). Compose keeps the anchor inside the panel's cell.
+ */
+export interface TitlePosition { x: number; y: number }
 export interface AxisOverride {
   title?: string | null
   range?: [number | string, number | string] | 'auto'
