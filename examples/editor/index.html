@@ -37,8 +37,10 @@
     import * as api from '../../dist/index.js'
     import { createEditor } from '../../dist/editor.js'
     import { axisSources, barSources, collectedSources, collectSources, coreMarginSources, marginSources, nativeSources, pieSources, rangedSources, sources, scrollingLegendSources, wideLegendSources, wrappedLegendSources } from './sources.js'
+    import { exampleVariant, makeExample } from '../shared/example-figure.js'
 
     const params = new URLSearchParams(location.search)
+    const variant = exampleVariant(params)
     const deepFreeze = value => {
       if (value !== null && typeof value === 'object' && !ArrayBuffer.isView(value) && !Object.isFrozen(value)) {
         Object.freeze(value)
@@ -61,6 +63,9 @@
       wide: [() => api.createRecipe(['n', 'o']), wideLegendSources],
       wrapped: [() => api.createRecipe(['w', 'o']), wrappedLegendSources],
       scrolling: [() => api.createRecipe(['n', 'o']), scrollingLegendSources],
+      // The reader's example, opened by its "Edit this figure" link (editor usability, Task 18): its recipe comes from
+      // the builder tree over one set of figures, so toRecipe finds each by identity; the sources are built afresh.
+      example: [() => { const { tree, sources } = makeExample(api, variant); return api.toRecipe(tree, sources) }, () => makeExample(api, variant).sources],
       // A WebGL scatter and a sankey, for body drags and native interactions (editor usability, Task 5).
       native: [() => api.createRecipe(['w', 's', 'u']), nativeSources],
       // Four copies of one framed plot, for axis collection (axis-collection plan, Task 10).

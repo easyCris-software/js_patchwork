@@ -25,46 +25,30 @@
   </script>
 </head>
 <body>
-  <p>To move panels, legends and colour bars, try the <a id="open-editor" href="../editor/index.html">editor demo</a> (it has its own example figures).</p>
+  <p><a id="open-editor" href="../editor/index.html?recipe=example">Edit this figure</a> to move its plots, titles and legends.</p>
   <div id="chart"></div>
   <script type="module">
     import * as api from '../../dist/index.js'
     import { annotate, column, compose, row, wrap } from '../../dist/index.js'
+    import { exampleVariant, makeExample } from '../shared/example-figure.js'
 
     try {
       await window.__plotlyReady
       const Plotly = window.Plotly
+      const params = new URLSearchParams(location.search)
+      const variant = exampleVariant(params)
 
-      // Three ordinary Plotly figures.
-      const growth = {
-        data: [{ type: 'scatter', mode: 'markers', name: 'A', x: [1, 2, 3, 4], y: [2, 4, 3, 5], marker: { color: 'rgb(220,0,0)', size: 10 } }],
-        layout: { title: { text: 'Growth' } },
-      }
-      const decline = {
-        data: [{ type: 'scatter', mode: 'markers', name: 'B', x: [1, 2, 3, 4], y: [5, 3, 4, 2], marker: { color: 'rgb(0,0,220)', size: 10 } }],
-        layout: {
-          title: { text: 'Decline' },
-          xaxis: { range: [0, 5] }, yaxis: { range: [0, 6] },
-          // A significance bracket in data coordinates.
-          shapes: [{ type: 'path', xref: 'x', yref: 'y', path: 'M 1 5.3 L 1 5.6 L 3 5.6 L 3 5.3', line: { color: 'black', width: 2 }, name: 'sig_bracket_0' }],
-        },
-      }
-      const counts = {
-        data: [{ type: 'bar', name: 'C', x: ['p', 'q', 'r'], y: [3, 5, 4], marker: { color: 'rgb(0,170,0)' } }],
-        layout: { title: { text: 'Counts' } },
-      }
-
-      // Two stacked panels beside one tall panel, tagged A, B, C.
-      const result = compose(
-        annotate(row(column(growth, decline), counts), {
-          tagLevels: 'A', title: 'Example', subtitle: 'Three panels', caption: 'Source: example data',
-        }),
-        { width: 900, height: 640 },
-      )
+      // Three ordinary Plotly figures, two stacked beside one tall panel, tagged A, B, C (examples/shared).
+      const { tree } = makeExample(api, variant)
+      const result = compose(tree, { width: 900, height: 640 })
       // A composed figure is for reading, not navigating: a drag across a plot would box-zoom it, so dragging and
-      // wheel zoom start off. Panels and guides move in the editor, which arranges by default.
-      await Plotly.newPlot('chart', result.data, { ...result.layout, dragmode: false }, { scrollZoom: false })
-      document.getElementById('open-editor').href = `../editor/index.html${location.search}` // same Plotly bundle
+      // wheel zoom start off. Panels and guides move in the editor, which arranges by default. Plotly tidies what it
+      // draws in place, and the composed figure shares the frozen example's objects, so it draws a disposable copy.
+      await Plotly.newPlot('chart', structuredClone(result.data), { ...structuredClone(result.layout), dragmode: false }, { scrollZoom: false })
+      // The editor opens the same example on the same Plotly bundle; only the known variant is passed on.
+      const link = new URLSearchParams({ plotly: params.get('plotly') === 'plotly4' ? 'plotly4' : 'plotly2', recipe: 'example' })
+      if (variant.legend) link.set('example', 'counts-legend')
+      document.getElementById('open-editor').href = `../editor/index.html?${link}`
 
       window.__composeResult = result
       window.jsPatchwork = { annotate, column, compose, row, wrap }
