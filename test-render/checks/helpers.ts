@@ -111,19 +111,28 @@ export async function exportSvg(page: Page) {
 export const applyOp = (page: Page, op: string, ...args: unknown[]) =>
   afterRender(page, () => page.evaluate(({ op, args }) => __editor.apply((r: any) => __api[op](r, ...args), op), { op, args }))
 
-/** Runs an editor command with a selection; waits for the render when it changed something. */
-export async function command(page: Page, selection: string[], label: string) {
+/**
+ * Selects plots by their grips, clicks the demo's toolbar button `label` and returns what the status line then says:
+ * what a person reads (editor usability, Task 4). Waits for the render when the recipe changed.
+ */
+export async function command(page: Page, selection: string[], label: string): Promise<string> {
   for (const [i, id] of selection.entries()) await page.locator(handle(id)).click({ modifiers: i ? ['Shift'] : [] })
   expect(await page.evaluate(() => __editor.selection)).toEqual(selection)
-  const before = await page.evaluate(() => {
-    ;(window as any).__lastCommand = undefined
-    return { renders: window.__renderCount, recipe: JSON.stringify(__editor.recipe) }
-  })
+  const before = await page.evaluate(() => ({ renders: window.__renderCount, recipe: JSON.stringify(__editor.recipe) }))
+  await page.getByRole('status').evaluate(s => { s.textContent = '' }) // so a stale message cannot pass for this one
   await page.getByRole('button', { name: label, exact: true }).click()
-  const result = await page.evaluate(() => (window as any).__lastCommand)
-  expect(result, label).toBeDefined()
+  await page.waitForFunction(() => (document.querySelector('[role="status"]')?.textContent ?? '') !== '')
   if (await recipeJson(page) !== before.recipe) await page.waitForFunction(n => window.__renderCount > n, before.renders)
-  return result as { ok: boolean; code?: string; reason?: string; warnings?: Array<{ code: string; message: string }> }
+  return statusText(page)
+}
+
+export type CommandResult = { ok: boolean; changed?: boolean; code?: string; message?: string; reason?: string; warnings?: Array<{ code: string; message: string }> }
+/** Runs `__editor[method](...args)` with `selection` through the structured API; waits for the render when it changed. */
+export async function apiCommand(page: Page, selection: string[], method: string, ...args: unknown[]): Promise<CommandResult> {
+  const renders = await page.evaluate(() => window.__renderCount)
+  const result = await page.evaluate(({ selection, method, args }) => { __editor.select(selection); return (__editor as any)[method](...args) }, { selection, method, args })
+  if (result.changed) await page.waitForFunction(n => window.__renderCount > n, renders)
+  return result
 }
 
 export const xRange = (page: Page, panel: string) => page.evaluate(p => __api.findPanel(__editor.recipe, p).axes?.x?.range, panel)

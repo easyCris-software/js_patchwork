@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender, clickText } from '../serve'
-import { applyOp, command, dragZoom, exportSvg, plotBox, recipeJson, saveAndReopen, textCentre, typeInto } from './helpers'
+import { apiCommand, applyOp, command, dragZoom, exportSvg, plotBox, recipeJson, saveAndReopen, statusText, textCentre, typeInto } from './helpers'
 
 /** Each panel's saved x and y ranges. */
 type Saved = Record<'p2' | 'p3' | 'p4' | 'p5', { x?: unknown[]; y?: unknown[] }>
@@ -146,8 +146,7 @@ export async function editorCollectLifecycle(page: Page) {
  */
 export async function editorCollectCommand(page: Page) {
   const before = await page.evaluate(() => JSON.stringify(__editor.figure))
-  const on = await command(page, [], 'Collect axes')
-  expect(on).toEqual({ ok: true, changed: true, message: 'Axes collected.', warnings: [] })
+  expect(await command(page, [], 'Collect axes')).toBe('Axes collected.')
   expect(await page.evaluate(() => __editor.recipe.root.layout.axes)).toBe('collect')
   expect(await page.evaluate(() => __editor.figure.layout.meta.compose.collectedAxes.length)).toBeGreaterThan(0)
   expect(await page.evaluate(() => __editor.collectAxes('collect'))) // a no-op
@@ -223,6 +222,24 @@ async function expectCardsOnPlots(page: Page) {
 }
 
 /**
+ * The demo's Collect axes button toggles the lowest group holding the selection and keeps that group's own
+ * axisTitles both ways; the other group is untouched (editor usability, Task 4; recipe 'nested': g2 collects, g5 not).
+ */
+export async function editorCollectToggleKeepsTitles(page: Page) {
+  await applyOp(page, 'setAxisCollection', 'g2', 'collect', 'keep')
+  const layouts = () => page.evaluate(() => {
+    const groups = __editor.recipe.root.children as Array<{ id: string; layout: Record<string, unknown> }>
+    return Object.fromEntries(groups.map(g => [g.id, { axes: g.layout.axes, axisTitles: g.layout.axisTitles }]))
+  })
+  const g5 = (await layouts()).g5
+  expect(await command(page, ['p3'], 'Collect axes')).toBe('Axes no longer collected.')
+  expect(await layouts()).toEqual({ g2: { axes: undefined, axisTitles: 'keep' }, g5 })
+  expect(await command(page, ['p3'], 'Collect axes')).toBe('Axes collected.')
+  expect(await layouts()).toEqual({ g2: { axes: 'collect', axisTitles: 'keep' }, g5 })
+  expect(await statusText(page)).toBe('Axes collected.')
+}
+
+/**
  * Equal widths and Make uniform judge their sizes-not-equal warning from the layout the proposed recipe will draw
  * (axis-collection plan, Task 13). The demo is a row of two rows, g2 [p3 p4] collecting and g5 [p6 p7] not: equal
  * weights make p3 and p6 equal for the recipe alone, but g2's freed gap widens p3.
@@ -234,12 +251,12 @@ export async function editorCollectSizes(page: Page) {
     return xa._length as number
   }, id)
   const codes = (r: { warnings?: Array<{ code: string }> }) => (r.warnings ?? []).map(w => w.code)
-  const widths = await command(page, ['p3', 'p6'], 'Equal widths')
+  const widths = await apiCommand(page, ['p3', 'p6'], 'equalSizes', 'width')
   expect(codes(widths)).toContain('sizes-not-equal')
   expect(Math.abs(await width('p3') - await width('p6'))).toBeGreaterThan(1) // the drawn plots agree with the warning
-  expect(codes(await command(page, ['p3', 'p6'], 'Make uniform'))).toContain('sizes-not-equal')
+  expect(codes(await apiCommand(page, ['p3', 'p6'], 'makeUniform'))).toContain('sizes-not-equal')
   await applyOp(page, 'setAxisCollection', 'g2', undefined)
-  expect(codes(await command(page, ['p3', 'p6'], 'Equal widths'))).not.toContain('sizes-not-equal')
+  expect(codes(await apiCommand(page, ['p3', 'p6'], 'equalSizes', 'width'))).not.toContain('sizes-not-equal')
   expect(Math.abs(await width('p3') - await width('p6'))).toBeLessThan(0.5)
 }
 

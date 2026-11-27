@@ -8,6 +8,7 @@
   <style>
     body { margin: 0; font-family: system-ui, sans-serif; background: #fff; }
     #toolbar { display: flex; gap: 6px; padding: 6px 8px; }
+    #status { margin: 0 8px 6px; min-height: 1.3em; font: 13px/1.3 system-ui, sans-serif; color: #333; }
     #editor { width: 960px; height: 640px; }
   </style>
   <script>
@@ -27,6 +28,7 @@
 </head>
 <body>
   <div id="toolbar"></div>
+  <p id="status" role="status" aria-live="polite"></p>
   <div id="editor"></div>
   <script type="module">
     import * as api from '../../dist/index.js'
@@ -98,7 +100,27 @@
       const element = document.getElementById('editor')
       const ed = () => window.__editor
       window.__renderCount = 0
-      /** Opens an editor on #editor and wires the demo's render hooks to it. */
+
+      // The status line says what the last action did, once: its message or refusal, then the warnings it raised.
+      // A new action replaces it; a warning the editor raises meanwhile is added unless it is already shown.
+      const status = document.getElementById('status')
+      let shown = []
+      const show = (...lines) => { shown = lines.filter(Boolean); status.textContent = shown.join(' ') }
+      const append = line => { if (line && !shown.includes(line)) show(...shown, line) }
+      show('Drag a plot to move it. Drag legends, panel titles and notes to place them.')
+      // A size message already says which dimensions nesting keeps apart, so its sizes-not-equal warning is not repeated.
+      const report = result => result.ok
+        ? show(result.message, ...result.warnings.filter(w => w.code !== 'sizes-not-equal').map(w => w.message))
+        : show(result.reason)
+
+      const toolbar = document.getElementById('toolbar')
+      const button = (label, action) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click', action); toolbar.append(b); return b }
+      const undoButton = button('Undo', () => ed().undo())
+      const redoButton = button('Redo', () => ed().redo())
+      /** Undo and Redo are disabled when there is nothing to undo or redo. */
+      const showHistory = () => { undoButton.disabled = !ed().canUndo; redoButton.disabled = !ed().canRedo }
+
+      /** Opens an editor on #editor and wires the demo's hooks, status and history buttons to it, once per open. */
       window.__open = (recipe, sourceMap) => {
         const editor = createEditor(element, { plotly, recipe, sources: sourceMap })
         window.__editor = editor
@@ -106,19 +128,14 @@
           window.__renderCount++
           window.__lastRender = { width: editor.figure.layout.width }
           window.__ready = true
+          showHistory()
         })
+        editor.on('change', showHistory)
+        editor.on('warning', w => append(w.message))
+        showHistory()
         return editor
       }
       window.__open(recipe, frozen)
-
-      const toolbar = document.getElementById('toolbar')
-      const button = (label, action) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click', action); toolbar.append(b); return b }
-      const report = result => {
-        window.__lastCommand = result
-        if (!result.ok) console.warn(result.reason)
-      }
-      button('Undo', () => ed().undo())
-      button('Redo', () => ed().redo())
       button('Add text', () => ed().startText())
       button('Match appearance', () => report(ed().matchAppearance()))
       button('Equal widths', () => report(ed().equalSizes('width')))
@@ -137,9 +154,10 @@
           node = child
         }
       }
+      // The toggle changes only `axes`: the group's own axisTitles setting is passed back both ways.
       const collectButton = button('Collect axes', () => {
         const target = collectTarget()
-        report(ed().collectAxes(target.layout.axes === 'collect' ? undefined : 'collect'))
+        report(ed().collectAxes(target.layout.axes === 'collect' ? undefined : 'collect', target.layout.axisTitles))
       })
       collectButton.addEventListener('mouseenter', () => { collectButton.title = `Collect axes on ${collectTarget().id}` })
       // Arrange (the default) moves panels and guides; Explore zooms and pans, saving each zoom.
@@ -149,19 +167,30 @@
       })
       // The button names the mode a click switches to.
       const showMode = () => { modeButton.textContent = ed().mode === 'arrange' ? 'Explore' : 'Arrange' }
-      button('Save', () => { window.__saved = JSON.stringify(ed().recipe) })
-      button('Reopen', () => {
+      button('Save', () => {
+        window.__saved = JSON.stringify(ed().recipe)
+        reopenButton.disabled = false
+        show('Saved.')
+      })
+      const reopenButton = button('Reopen', () => {
         if (!window.__saved) return
         ed().destroy()
         window.__open(api.parseRecipe(JSON.parse(window.__saved)), frozen)
         showMode() // a reopened editor arranges
+        show('Reopened the saved figure.')
       })
+      reopenButton.disabled = true // nothing saved yet
       button('Export SVG', async () => {
-        const url = await ed().exportImage({ format: 'svg' })
-        const link = document.createElement('a')
-        link.href = url
-        link.download = 'figure.svg'
-        link.click()
+        try {
+          const url = await ed().exportImage({ format: 'svg' })
+          const link = document.createElement('a')
+          link.href = url
+          link.download = 'figure.svg'
+          link.click()
+          show('Export started: figure.svg.') // a requested download, not yet a saved file
+        } catch (error) {
+          show(error?.code === 'empty-figure' ? 'Add a plot to export.' : `Export failed: ${error?.message ?? error}`)
+        }
       })
 
       if (params.get('delay') === '1') {

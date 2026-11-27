@@ -1,14 +1,13 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender } from '../serve'
-import { applyOp, command, dragGuide, dragZoom, plotBox, recordWarnings, warnings, xRange } from './helpers'
+import { apiCommand, applyOp, command, dragGuide, dragZoom, plotBox, recordWarnings, statusText, warnings, xRange } from './helpers'
 
 /** Matches C's appearance to A without touching C's series colours. */
 export async function editorMatchAppearance(page: Page) {
   await applyOp(page, 'setAxisStyle', ['p2'], 'both', { gridcolor: 'red', showgrid: true })
   const before = await page.evaluate(() => __renderedTraceColorsByUid())
-  const result = await command(page, ['p2', 'p4'], 'Match appearance')
-  expect(result).toEqual({ ok: true, changed: true, message: 'Appearance matched to A.', warnings: [] })
+  expect(await command(page, ['p2', 'p4'], 'Match appearance')).toBe('Appearance matched to A.')
   const after = await page.evaluate(() => {
     const gd = document.querySelector('.jsp-plot') as any
     return { a: gd.layout.xaxis.gridcolor, c: gd.layout.xaxis3.gridcolor, cy: gd.layout.yaxis4.gridcolor, colors: __renderedTraceColorsByUid() }
@@ -97,6 +96,33 @@ export async function editorLayoutLimited(page: Page) {
   for (const result of [first, again]) expect(result.code).not.toBe('already-equal')
 }
 
+/**
+ * What a person reads in the demo's status line (Task 4): the opening instruction, a refusal, an applied command, an
+ * "already" result, and the same after Save and Reopen; Undo starts disabled. The structured results are tested
+ * apart (editor-command-outcomes).
+ */
+export async function editorStatusFeedback(page: Page) {
+  expect(await statusText(page)).toBe('Drag a plot to move it. Drag legends, panel titles and notes to place them.')
+  expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true)
+  expect(await command(page, ['p2'], 'Match appearance')).toBe('Select at least two plots; the first is the reference.')
+  await applyOp(page, 'setAxisStyle', ['p2'], 'both', { gridcolor: 'red', showgrid: true })
+  expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(false)
+  expect(await command(page, ['p2', 'p4'], 'Match appearance')).toBe('Appearance matched to A.')
+  expect(await command(page, ['p2', 'p4'], 'Match appearance')).toBe('Appearance already matches.')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  expect(await statusText(page)).toBe('Saved.')
+  await afterRender(page, () => page.getByRole('button', { name: 'Reopen', exact: true }).click())
+  expect(await statusText(page)).toBe('Reopened the saved figure.')
+  expect(await command(page, ['p2', 'p4'], 'Match appearance')).toBe('Appearance already matches.')
+}
+
+/** A size command nesting limits says which dimension still differs, once (Task 4, recipe 'nested'). */
+export async function editorStatusLayoutLimited(page: Page) {
+  const said = await command(page, ['p3', 'p6'], 'Equal widths')
+  expect(said).toMatch(/[Ww]idths still differ because of the nested layout\.$/)
+  expect(said).not.toContain('Nesting keeps')
+}
+
 /** Reads the change-event count and history flags after the editor has settled (two frames). */
 const settled = (page: Page) => page.evaluate(async () => {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
@@ -181,7 +207,7 @@ export async function editorEqualSizes(page: Page) {
   const widths = () => Promise.all(['p2', 'p3', 'p4'].map(async id => (await plotBox(page, id)).width))
   const uneven = await widths()
   expect(uneven[0]! - uneven[1]!).toBeGreaterThan(50)
-  expect(await command(page, ['p2', 'p3', 'p4'], 'Equal widths')).toEqual({ ok: true, changed: true, message: 'Sizes evened.', warnings: [] })
+  expect(await command(page, ['p2', 'p3', 'p4'], 'Equal widths')).toBe('Sizes evened.')
   const even = await widths()
   for (const w of even) expect(Math.abs(w - even[0]!)).toBeLessThan(1)
 }
@@ -191,7 +217,7 @@ export async function editorMakeUniform(page: Page) {
   await applyOp(page, 'setAxisStyle', ['p2'], 'both', { gridcolor: 'red', showgrid: true })
   await applyOp(page, 'setTrackSizes', 'g1', { widths: [2, 1, 1] })
   const before = await page.evaluate(() => JSON.stringify(__editor.recipe))
-  expect((await command(page, ['p2', 'p3', 'p4'], 'Make uniform')).ok).toBe(true)
+  expect(await command(page, ['p2', 'p3', 'p4'], 'Make uniform')).toBe('Plots made uniform.')
   const after = await page.evaluate(() => ({ c: __api.findPanel(__editor.recipe, 'p4').axisStyle?.x?.gridcolor, widths: __editor.recipe.root.layout.widths }))
   expect(after).toEqual({ c: 'red', widths: [2, 2, 2] })
   await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
@@ -200,40 +226,40 @@ export async function editorMakeUniform(page: Page) {
 
 /** Copies a numeric x range; different axis titles copy with a titles-differ warning naming the panel and axis. */
 export async function editorCopyRange(page: Page) {
-  const ok = await command(page, ['p2', 'p4'], 'Copy x range')
-  expect(ok.ok).toBe(true)
+  expect(await command(page, ['p2', 'p4'], 'Copy x range')).toBe('x range copied from A.')
   const live = await page.evaluate(() => [...(document.querySelector('.jsp-plot') as any).layout.xaxis.range])
   expect(await xRange(page, 'p4')).toEqual(live)
   await applyOp(page, 'setAxisTitle', 'p2', 'x', 'Time (s)')
   await applyOp(page, 'setAxisTitle', 'p4', 'x', 'Time (ms)')
-  const titled = await command(page, ['p2', 'p4'], 'Copy x range')
-  expect(titled.ok).toBe(true)
+  // The same range is already saved; the titles warning still reads after the message, once.
+  expect(await command(page, ['p2', 'p4'], 'Copy x range')).toMatch(/^The x range is already saved on the targets\. Panel C's x axis: /)
+  const titled = await apiCommand(page, ['p2', 'p4'], 'copyRange', 'x')
   expect(titled.warnings![0]!.code).toBe('titles-differ')
-  expect(titled.warnings![0]!.message.startsWith("Panel C's x axis: ")).toBe(true)
 }
 
 /** Refuses category axes, axes of another type and a lone selection, changing nothing. */
 export async function editorCopyRangeRefused(page: Page) {
   const before = await page.evaluate(() => ({ recipe: JSON.stringify(__editor.recipe), canUndo: __editor.canUndo }))
-  expect(await command(page, ['p2', 'p3'], 'Copy x range')).toMatchObject({ ok: false, code: 'type-differs' })
-  expect(await command(page, ['p2'], 'Copy x range')).toMatchObject({ ok: false, code: 'need-selection' })
+  expect(await apiCommand(page, ['p2', 'p3'], 'copyRange', 'x')).toMatchObject({ ok: false, code: 'type-differs' })
+  expect(await apiCommand(page, ['p2'], 'copyRange', 'x')).toMatchObject({ ok: false, code: 'need-selection' })
+  expect(await command(page, ['p2'], 'Copy x range')).toBe('Select at least two plots; the first is the reference.')
   expect(await page.evaluate(() => ({ recipe: JSON.stringify(__editor.recipe), canUndo: __editor.canUndo }))).toEqual(before)
   await afterRender(page, () => page.evaluate(() => __editor.setSources({ ...__sources, d: { data: [{ type: 'bar', name: 'E', x: ['north', 'south', 'east'], y: [2, 1, 3] }] } })))
   await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.addPanel(r, 'd').recipe, 'add')))
   const added = await page.evaluate(() => ({ recipe: JSON.stringify(__editor.recipe), canUndo: __editor.canUndo }))
   const d = await page.evaluate(() => __api.allPanels(__editor.recipe).find((p: any) => p.source === 'd').id as string)
-  expect(await command(page, ['p3', d], 'Copy x range')).toMatchObject({ ok: false, code: 'categories-differ' })
+  expect(await apiCommand(page, ['p3', d], 'copyRange', 'x')).toMatchObject({ ok: false, code: 'categories-differ' })
   expect(await page.evaluate(() => ({ recipe: JSON.stringify(__editor.recipe), canUndo: __editor.canUndo }))).toEqual(added)
 }
 
 /** Links x axes so zooming one moves the other, refuses categories that differ, and unlinks them. */
 export async function editorLinkAxes(page: Page) {
-  expect((await command(page, ['p2', 'p4'], 'Link x')).ok).toBe(true)
+  expect(await command(page, ['p2', 'p4'], 'Link x')).toBe('x axes linked.')
   await dragZoom(page, 'p2', [0.2, 0.3], [0.6, 0.7])
   const a = await xRange(page, 'p2'), c = await xRange(page, 'p4')
   expect(Array.isArray(a)).toBe(true); expect(c).toEqual(a)
   expect(await page.evaluate(() => (document.querySelector('.jsp-plot') as any).layout.xaxis3.matches)).toBe('x')
-  expect((await command(page, ['p2'], 'Unlink x')).ok).toBe(true)
+  expect(await command(page, ['p2'], 'Unlink x')).toBe('x axes unlinked.')
   expect(await page.evaluate(() => __editor.recipe.links)).toBeUndefined()
   await dragZoom(page, 'p2', [0.3, 0.3], [0.5, 0.6])
   expect(await xRange(page, 'p2')).not.toEqual(a)
@@ -241,14 +267,14 @@ export async function editorLinkAxes(page: Page) {
   await afterRender(page, () => page.evaluate(() => __editor.setSources({ ...__sources, d: { data: [{ type: 'bar', name: 'E', x: ['north', 'south', 'east'], y: [2, 1, 3] }] } })))
   await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.addPanel(r, 'd').recipe, 'add')))
   const d = await page.evaluate(() => __api.allPanels(__editor.recipe).find((p: any) => p.source === 'd').id as string)
-  expect(await command(page, ['p3', d], 'Link x')).toMatchObject({ ok: false, code: 'categories-differ' })
+  expect(await apiCommand(page, ['p3', d], 'linkAxes', 'x')).toMatchObject({ ok: false, code: 'categories-differ' })
   expect(await page.evaluate(() => __editor.recipe.links)).toBeUndefined()
 }
 
 /** Suspends a three-axis link when a refreshed source becomes incompatible, and restores it. */
 export async function editorLinkSuspended(page: Page) {
   await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(['a', 'c', 'a']))))
-  expect((await command(page, ['p2', 'p3', 'p4'], 'Link x')).ok).toBe(true)
+  expect(await command(page, ['p2', 'p3', 'p4'], 'Link x')).toBe('x axes linked.')
   const matches = () => page.evaluate(() => ['xaxis2', 'xaxis3'].map(k => __editor.figure.layout[k].matches))
   expect(await matches()).toEqual(['x', 'x'])
   await recordWarnings(page)
