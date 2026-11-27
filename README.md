@@ -131,7 +131,7 @@ const reopened = parseRecipe(JSON.parse(saved))
 | Operation | What it does |
 |---|---|
 | `createRecipe(keys, layout?)`, `toRecipe(tree, sources)` | Start a recipe from plot keys, or from a `compose()` tree |
-| `swapNodes`, `addPanel`, `removePanel`, `movePanel`, `replaceSource`, `setTrackSizes` | Rearrange panels and resize rows and columns. `removePanel(r, id)` closes the gap; `{ keepSlot: true }` leaves an empty slot that `movePanel(r, id, { into, at })` can fill |
+| `swapNodes`, `addPanel`, `removePanel`, `movePanel`, `replaceSource`, `setTrackSizes` | Rearrange panels and resize rows and columns. `removePanel(r, id)` closes the gap in a row, column or grid; in a `design` layout, or with `{ keepSlot: true }`, it leaves an empty slot that `movePanel(r, id, { into, at })` can fill. A removed panel's notes and links go with it |
 | `setPanelTitle`, `setPanelTitlePosition`, `setAxisTitle`, `setFigureText`, `setSourceAnnotation` | Titles and where a dragged panel title stays, axis labels, figure text, a plot's own annotations |
 | `addNote`, `updateNote`, `removeNote` | Text boxes on a panel or on the page |
 | `setAxisRange`, `copyRange`, `linkAxes`, `unlinkAxes` | Zoom, copy a zoom, zoom axes together |
@@ -149,7 +149,7 @@ const reopened = parseRecipe(JSON.parse(saved))
 
 `js-patchwork/editor` turns a recipe into an editable figure in the browser. It works with any framework; you pass in your own Plotly.
 
-![The editor demo: a toolbar of commands above three panels, with faint placeholders where an axis or plot title can be typed](docs/images/editor.png)
+![The editor demo: a toolbar and a status line above three plots, each with a handle and a × at its top-right corner, and faint placeholders where an axis or plot title can be typed](docs/images/editor.png)
 
 ```js
 import { createEditor } from 'js-patchwork/editor'
@@ -170,16 +170,18 @@ editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
 **Arrange and explore.** The editor opens arranging (`mode: 'arrange'`): a drag across a plot moves the plot and never zooms, pans or selects, and a legend click never hides a series. `editor.setMode('explore')` brings back Plotly's zoom and pan, saving each zoom in the recipe, and legend clicks that show and hide series, saved too. A sankey, parallel-coordinates or parallel-categories plot keeps its own drags in both modes; move it by its handle.
 
 **What a person can do**
-- **Rearrange.** Drag a plot by its body, or by the handle at its top-right corner, onto another plot to swap them. From the keyboard, Enter on a handle selects its plot and Alt+Arrow moves it.
-- **Remove a plot.** Its × beside the handle, or Delete on its focused handle, removes it and leaves its slot empty; `editor.removeSelected()` removes the selected plots as one undo step. Drag another plot into the empty slot, or fill it with its **Add a plot here**.
-- **Fill empty slots.** **Add a plot here** emits an `add` event with `{ into, at }`; your app picks the plot: `editor.apply(r => addPanel(r, source, { into, at }).recipe)`.
+- **Rearrange.** While arranging, drag a plot by its body onto another plot to swap them; the handle at its top-right corner drags it in either mode. From the keyboard, Enter on a handle selects its plot and Alt+Arrow moves it.
+- **Remove a plot.** Its × beside the handle, or Delete or Backspace on its focused handle, removes it and leaves its place in the layout (its slot) empty, with focus on the empty slot; `editor.removeSelected()` removes the selected plots as one undo step. Drag another plot into the empty slot, or fill it with its **Add a plot here**.
+- **Fill empty slots.** **Add a plot here** emits an `add` event with `{ into, at }` and changes nothing itself; your app picks the plot: `editor.apply(r => addPanel(r, source, { into, at }).recipe)`. A press while the plot is redrawing emits nothing.
 - **Edit text.** Click a title, axis title, subtitle or caption to edit it. `editor.startText()` makes the next click add a note.
-- **Move legends, colour bars and panel titles.** Drag one anywhere; a moved legend or colour bar gives its plot back the room. `editor.resetGuides()` puts legends and colour bars back. A panel title stays where it is dropped, relative to its plot: its anchor, the title's left-bottom corner, is kept inside the plot's cell (the plot and its legend strip), and a drop past the edge stops there and says so. Long text may run past an anchor at the edge. The subtitle, caption and shared axis titles stay in place, and say so when dragged; tags follow the panel order.
+- **Move legends, colour bars and panel titles.** Drag one anywhere; a moved legend or colour bar gives its plot back the room. `editor.resetGuides()` puts legends and colour bars back. A panel title stays where it is dropped, relative to its plot: its left-bottom corner is kept inside the plot's own area (the plot and the strip beside it for its legend or colour bar), and a drop past the edge stops there and says so. Long text may run past the edge. The subtitle, caption and shared axis titles stay in place and say so when dragged. A dragged tag snaps back; editing its text warns that tags follow the panel order.
 
 **Commands** act on the selected panels (`editor.select(ids)`); the first one is the reference. Each returns a result with a sentence your app can show:
 - `{ ok: true, changed: true, message, warnings }`: done, as one undo step.
 - `{ ok: true, changed: false, code, message, warnings }`: nothing needed doing (`code` such as `already-matched` or `already-uniform`), with no undo step.
-- `{ ok: false, code, reason }`: refused, changing nothing.
+- `{ ok: false, code, reason }`: refused, changing nothing. A command called while the plot is still drawing the latest change is refused with `code: 'not-ready'`; call it again after the next `render` event.
+
+An unchanged result emits no `change` event. Its `code` is one of `already-matched`, `already-equal`, `already-uniform`, `already-ranged`, `already-linked`, `not-linked`, `already-collected`, `nothing-to-reset` or `layout-limited`.
 
 | Command | What it does |
 |---|---|
@@ -192,17 +194,17 @@ editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
 | `removeSelected()` | Removes the selected plots, keeping their slots empty |
 | `resetGuides()` | Returns dragged legends and colour bars to their places |
 
-**Events:** `change` (for saving), `selection`, `warning`, `render`, `add`, and `command` for the commands the editor runs from its own controls, such as a plot's ×. `on()` returns an unsubscribe function. **History:** `undo()`, `redo()`, `canUndo`, `canRedo`.
+**Events:** `change` (for saving), `selection`, `warning`, `render`, `add`, and `command` for the commands the editor runs from its own controls: today a plot's × or Delete, with cause `remove`. `on()` returns an unsubscribe function. **History:** `undo()`, `redo()`, `canUndo`, `canRedo`.
 
-**What is the editor's and what is yours.** The editor draws the figure and, over it, each plot's handle and ×, the empty slots' **Add a plot here** and its selection outlines. Everything else is your app's: the toolbar, a status line for the results and warnings, saving, and what an export does. Plotly's own toolbar is hidden while arranging. When exploring it shows with your `plotlyConfig`, minus Plotly's camera and its cloud controls (Share, Edit chart). The editor removes those whatever the config asks, because its one export is `exportImage`.
+**What is the editor's and what is yours.** The editor draws the figure and, over it, each plot's handle and ×, the empty slots' **Add a plot here** and its selection outlines. Everything else is your app's: the toolbar, a status line for the results and warnings, saving, and what an export does. Plotly's own toolbar is hidden while arranging. When exploring it shows with your `plotlyConfig`, minus Plotly's camera and its cloud controls (Share, Edit chart). The editor removes those whatever the config asks, because its one export is `exportImage`. It also sets the `edits` flags it needs (moving and editing text, legends and colour bars), `doubleClick` and `showTips`, and while arranging `scrollZoom` and `displayModeBar`; your values for those are not used.
 
 **Save, reopen and export**
 - Save `JSON.stringify(editor.recipe)`, and reopen with `createEditor(element, { recipe: parseRecipe(JSON.parse(saved)), sources, plotly })` in an element of the same size.
 - `editor.figure` is what `composeRecipe(recipe, sources, { ...composeOptions, width, height })` returns at the editor's size, so a server can rebuild the same figure in Node. A dragged legend or an unusually wide one can land a few pixels apart there.
-- `await editor.exportImage({ format: 'svg' | 'png' | 'jpeg' | 'webp', scale? })` returns a data URL of the figure at its size, times `scale`. It has no handles or placeholders, and a point selection made while exploring is left out. It rejects with code `empty-figure` when there are no plots. Hand the URL to a download link or to your own save dialog.
+- `await editor.exportImage({ format: 'svg' | 'png' | 'jpeg' | 'webp', scale? })` returns a data URL of the figure at its size, times `scale`. It has no handles or placeholders, and a point selection made while exploring is left out. It rejects with an `EditorError` whose `code` is `empty-figure` (no plots, also after every plot was removed), `render-failed` (the latest drawing failed) or `destroyed`; an error from your own `toImage` passes through. Hand the URL to a download link or to your own save dialog.
 - `setSources(sources)` refreshes the data, `setRecipe(recipe)` opens another figure, and `destroy()` removes the editor.
 
-**The demo.** The [editor demo](examples/editor/index.html) wires a toolbar and a status line to all of this. The [example page](examples/browser/index.html)'s **Edit this figure** link opens its own figure there, built for both pages by `examples/shared/example-figure.js`.
+**The demo.** The [editor demo](examples/editor/index.html) wires a toolbar and a status line to most of this: undo and redo, the two modes, the commands, Remove, save and reopen, and PNG and SVG export. The [example page](examples/browser/index.html)'s **Edit this figure** link opens its own figure there, built for both pages by `examples/shared/example-figure.js`.
 
 **React.** Create the editor once in an effect, keep it in a ref, and destroy it on unmount:
 

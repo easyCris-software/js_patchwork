@@ -173,6 +173,7 @@ export async function arrangeExampleWithVisibleControls(page: Page) {
   // Undo the legend move, then Redo it: each is visible before reopening, and the buttons and status say so.
   await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
   expectNear((await legendRect(page))!, l0, 'the legend after Undo')
+  expectNear((await textRect(page, 'Counts'))!, t1, 'the title after Undo, back in the narrower plot')
   expect(await statusText(page)).toBe('Undone.')
   expect(await disabled(page, 'Redo')).toBe(false)
   await afterRender(page, () => page.getByRole('button', { name: 'Redo', exact: true }).click())
@@ -185,7 +186,8 @@ export async function arrangeExampleWithVisibleControls(page: Page) {
   // so the plot widened and the title moved with it (spec §4). Reopen and the export are judged from here.
   const plotNow = await plotOf(page, 'Counts')
   const t2 = (await textRect(page, 'Counts'))!
-  expect(Math.abs((t2.x - plotNow.x) / plotNow.width - (t1.x - plotAtDrop.x) / plotAtDrop.width) * plotNow.width, 'the title keeps its place in its plot').toBeLessThanOrEqual(TOLERANCE)
+  expect(Math.abs((t2.x - plotNow.x) / plotNow.width - (t1.x - plotAtDrop.x) / plotAtDrop.width) * plotNow.width, 'the title keeps its place in its plot, across').toBeLessThanOrEqual(TOLERANCE)
+  expect(Math.abs((t2.y - plotNow.y) / plotNow.height - (t1.y - plotAtDrop.y) / plotAtDrop.height) * plotNow.height, 'the title keeps its place in its plot, down').toBeLessThanOrEqual(TOLERANCE)
   const saved = await page.evaluate(() => JSON.stringify((window as any).__editor.recipe))
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   expect(await statusText(page)).toBe('Saved.')

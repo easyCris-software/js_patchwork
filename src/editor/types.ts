@@ -21,7 +21,8 @@ export interface EditorOptions {
    * The host's Plotly config, merged with the `edits` flags the editor needs. Plotly's modebar is hidden while
    * arranging; while exploring it follows this config, less Plotly's camera and cloud controls (`toImage`,
    * `sendDataToCloud`, `sendChartToCloud`, `editInChartStudio`, `showLink`, `showSendToCloud`), which the editor
-   * removes whatever this asks: its one export is `exportImage`.
+   * removes whatever this asks: its one export is `exportImage`. The editor sets the `edits` flags it needs,
+   * `doubleClick` and `showTips` itself, and while arranging `scrollZoom` and `displayModeBar`.
    */
   plotlyConfig?: Record<string, unknown>
   /**

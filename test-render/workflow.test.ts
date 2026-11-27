@@ -1,5 +1,5 @@
 // The release gate (editor usability spec §7), headless on both bundles. The headed run calls the same functions
-// through e2e/harness.ts `feature('workflow-arrange-example', …, 'compose', …)` in e2e/06-workflow.e2e.ts.
+// through e2e/harness.ts `feature('workflow-arrange-example', …, 'compose', …)` in e2e/05-workflow.e2e.ts.
 import { describe, it } from 'vitest'
 import { arrangeExampleWithVisibleControls, editPlainExample, readerPath, readerReady } from './checks/workflow'
 import { openPage, useBrowser } from './serve'

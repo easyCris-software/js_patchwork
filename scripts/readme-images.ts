@@ -119,11 +119,13 @@ try {
   }
   for (const [name, figure] of Object.entries(figures)) await render(page, name, figure as never)
 
-  const editor = await browser.newPage({ viewport: { width: 1000, height: 760 }, deviceScaleFactor: 2 })
+  const editor = await browser.newPage({ viewport: { width: 1000, height: 820 }, deviceScaleFactor: 2 })
   await editor.goto(`${base}/examples/editor/index.html?plotly=plotly4`)
   await editor.waitForFunction(() => (window as any).__ready || (window as any).__editorError)
   await editor.waitForTimeout(300)
-  await editor.screenshot({ path: join(OUT, 'editor.png'), clip: { x: 0, y: 0, width: 1000, height: 720 } })
+  // Down to the editor's bottom edge: the toolbar wraps onto a second row in a 1000 px window.
+  const bottom = await editor.evaluate(() => Math.ceil(document.getElementById('editor')!.getBoundingClientRect().bottom) + 4)
+  await editor.screenshot({ path: join(OUT, 'editor.png'), clip: { x: 0, y: 0, width: 1000, height: bottom } })
   console.log('docs/images/editor.png')
 } finally {
   await browser.close()
