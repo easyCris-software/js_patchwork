@@ -17,7 +17,12 @@ export interface EditorOptions {
   sources: SourceMap
   /** Host defaults; the recipe's own options win. Not saved with the recipe. */
   composeOptions?: ComposeOptions
-  /** Merged with the `edits` flags the editor needs. */
+  /**
+   * The host's Plotly config, merged with the `edits` flags the editor needs. Plotly's modebar is hidden while
+   * arranging; while exploring it follows this config, less Plotly's camera and cloud controls (`toImage`,
+   * `sendDataToCloud`, `sendChartToCloud`, `editInChartStudio`, `showLink`, `showSendToCloud`), which the editor
+   * removes whatever this asks: its one export is `exportImage`.
+   */
   plotlyConfig?: Record<string, unknown>
   /**
    * Plotly's faint "Click to enter … axis title" placeholders (never exported). Default true. `false` also turns
@@ -27,15 +32,17 @@ export interface EditorOptions {
   /** Undo steps kept. Default 100. */
   historyLimit?: number
   /**
-   * What a drag across a plot does. `'arrange'` (the default): it never zooms, pans or selects; the x and y axes are
-   * locked and the drag mode set in the drawn copy only, so panels move by their handles and legends, colour bars and
-   * notes by themselves. `'explore'`: Plotly's zoom and pan, each zoom saved as the panel's range. Change it with
-   * `setMode`. Anything else throws a TypeError.
+   * What a drag across a plot does. `'arrange'` (the default): it moves the plot, by its body or its handle, and never
+   * zooms, pans or selects; the axes are locked in the drawn copy only, Plotly's modebar is hidden and a legend click
+   * hides nothing. Legends, colour bars, panel titles and notes move by themselves; a sankey, parallel-coordinates or
+   * parallel-categories plot keeps its own drags and moves by its handle. `'explore'`: Plotly's zoom and pan, each
+   * zoom saved as the panel's range, and legend clicks that show and hide series. Change it with `setMode`. Anything
+   * else throws a TypeError.
    */
   mode?: EditorMode
 }
 
-/** What a drag across a plot does: nothing (`'arrange'`), or zoom and pan (`'explore'`). */
+/** What a drag across a plot does: move it (`'arrange'`), or zoom and pan (`'explore'`). */
 export type EditorMode = 'arrange' | 'explore'
 
 export interface EditorEvents {
@@ -125,9 +132,9 @@ export interface Editor {
    */
   collectAxes(axes: AxisCollection | undefined, axisTitles?: AxisCollection | undefined): CommandResult
   /**
-   * Exports the canonical figure (no editor chrome, placeholders or transient selections) at its size, through
-   * the host's `toImage`. Waits for the current render. Rejects with `empty-figure` for no panels or
-   * `render-failed` if the latest drawing failed.
+   * Exports the canonical figure (no editor chrome, placeholders or transient selections) at its size times `scale`,
+   * through the host's `toImage`, as a data URL the host downloads or saves as it likes. Waits for the current
+   * render. Rejects with `empty-figure` for no panels or `render-failed` if the latest drawing failed.
    */
   exportImage(opts: { format: 'png' | 'svg' | 'jpeg' | 'webp'; scale?: number }): Promise<string>
   /** Add-text mode: the next click adds a note reading "Text" (a panel note inside a plotting area, else a page note). */
