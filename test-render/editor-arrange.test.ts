@@ -44,6 +44,15 @@ describe.each(['plotly2', 'plotly4'])('arranging and exploring with %s', bundle 
     expect(state).toEqual({ dragmode: 'zoom', selected: 0 })
   }))
 
+  it("arranging shows no Plotly modebar and no tips; exploring brings the modebar back (editor usability, Task 6)", () => withEditor(bundle, async page => {
+    const tips = () => page.evaluate(() => (document.querySelector('.jsp-plot') as any)._context.showTips)
+    expect(await page.locator('.jsp-plot .modebar').count(), 'no modebar while arranging').toBe(0)
+    expect(await tips()).toBe(false)
+    await afterRender(page, () => page.evaluate(() => (window as any).__editor.setMode('explore')))
+    expect(await buttons(page)).toContain('Zoom')
+    expect(await tips()).toBe(false)
+  }))
+
   it("the demo's mode button names the mode a click switches to, also after Reopen (reviewers A and B)", () => withEditor(bundle, async page => {
     const toggle = page.locator('#toolbar button', { hasText: /^(Explore|Arrange)$/ })
     expect(await toggle.textContent()).toBe('Explore')

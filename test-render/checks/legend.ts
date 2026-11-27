@@ -36,6 +36,54 @@ async function dragGuideCheck(page: Page, selector: string, from: 'corner' | 'ce
   near(await box(), dropped, 1.5, 'reopened')
 }
 
+/** The centre of the legend entry reading `label`. */
+const entryAt = (page: Page, label: string) => page.evaluate(l => {
+  const t = Array.from(document.querySelectorAll('.jsp-plot .infolayer g.traces > text[class^="legend"]')).find(e => e.textContent === l)!
+  const r = t.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+}, label)
+/** What a legend click could change: each trace's drawn visibility and the hidden pie labels. */
+const shown = (page: Page) => page.evaluate(() => {
+  const gd = document.querySelector('.jsp-plot') as any
+  return { visible: gd._fullData.map((t: any) => t.visible), hidden: [...(gd._fullLayout.hiddenlabels ?? [])] }
+})
+/** Waits out Plotly's double-click delay, after which it would act on a click. */
+const afterClickDelay = async (page: Page) => {
+  const pressed = await page.evaluate(() => Date.now())
+  await page.waitForFunction(t => Date.now() - t > ((document.querySelector('.jsp-plot') as any)._context.doubleClickDelay ?? 300) + 200, pressed)
+}
+
+/**
+ * In Arrange a press on a legend never hides data (Task 6): a click, a double click and a 5 px nudge on an entry change
+ * nothing and show no Plotly tip; a real drag from the same entry still moves the legend. In Explore a click hides.
+ */
+export async function editorLegendArrange(page: Page) {
+  const before = await shown(page)
+  const at = await entryAt(page, 'D1')
+  await page.mouse.click(at.x, at.y); await afterClickDelay(page)
+  await page.mouse.dblclick(at.x, at.y); await afterClickDelay(page)
+  await page.mouse.move(at.x, at.y); await page.mouse.down(); await page.mouse.move(at.x + 5, at.y, { steps: 2 }); await page.mouse.up(); await afterClickDelay(page)
+  expect(await shown(page)).toEqual(before)
+  expect(await page.locator('.notifier-note').count(), 'no Plotly tip').toBe(0)
+  await afterRender(page, async () => { await page.mouse.move(at.x, at.y); await page.mouse.down(); await page.mouse.move(at.x - 120, at.y + 60, { steps: 8 }); await page.mouse.up() })
+  expect(await page.evaluate(() => __api.findPanel(__editor.recipe, 'p3').legend ?? null), 'the legend moved').not.toBeNull()
+  expect(await shown(page)).toEqual(before)
+  // Explore: a click shows and hides series as Plotly does, and the canonical figure never carried Arrange's lock.
+  await clickLegend(page, 'D1')
+  expect((await shown(page)).visible).toContain('legendonly')
+  expect(await page.evaluate(() => JSON.stringify(__editor.figure.layout))).not.toContain('itemclick')
+}
+
+/** In Arrange neither a pie label nor a legend group (a shape and a trace) can be hidden by a click (Task 6; recipe 'pies'). */
+export async function editorLegendArrangePies(page: Page) {
+  const before = await shown(page)
+  for (const label of ['Control', 'Points']) {
+    const at = await entryAt(page, label)
+    await page.mouse.click(at.x, at.y); await afterClickDelay(page)
+  }
+  expect(await shown(page)).toEqual(before)
+  expect(await page.evaluate(() => JSON.stringify(__editor.recipe.sliceVisibility ?? null))).toBe('null')
+}
+
 /** A panel's legend dragged out of its strip stays where it was dropped. (Recipe 'bars'.) */
 export async function editorLegendDrag(page: Page) {
   await dragGuideCheck(page, '.jsp-plot .infolayer .legend .bg', 'corner', 'p2', () => page.evaluate(() => __api.findPanel(__editor.recipe, 'p2').legend))

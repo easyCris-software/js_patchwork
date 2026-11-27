@@ -27,15 +27,19 @@ export interface OverlayHandlers {
 }
 
 const DRAG_START_PX = 4
+/** What a grip's name and tooltip say after the panel's name (Task 6). */
+export const GRIP_HELP = 'click or press Enter to select; drag or press Alt+Arrow to move'
+const MOVE_HELP = 'drag or press Alt+Arrow to move'
 const CSS = `
 .jsp-overlay .jsp-card { position: absolute; box-sizing: border-box; pointer-events: none; border-radius: 3px; }
 .jsp-overlay .jsp-card.jsp-selected { outline: 2px solid #1a73e8; outline-offset: 1px; }
 .jsp-overlay .jsp-card.jsp-drop-target { outline: 2px dashed #1a73e8; background: rgba(26, 115, 232, 0.08); }
 .jsp-overlay .jsp-card.jsp-reference::before { content: 'Reference'; position: absolute; left: 0; top: -18px; font: 11px/14px system-ui, sans-serif; color: #1a73e8; }
-.jsp-overlay .jsp-handle { position: absolute; right: 0; top: -24px; width: 24px; height: 20px; padding: 0; border: 1px solid #c4c4c4; border-radius: 4px;
-  background: #fff; color: #555; font: 13px/18px system-ui, sans-serif; cursor: grab; pointer-events: auto; opacity: 0; transition: opacity 0.12s; touch-action: none; }
+.jsp-overlay .jsp-handle { position: absolute; right: 2px; top: 2px; width: 24px; height: 20px; padding: 0; border: 1px solid #c4c4c4; border-radius: 4px;
+  background: #fff; color: #555; font: 13px/18px system-ui, sans-serif; cursor: grab; pointer-events: auto; opacity: 0.6; transition: opacity 0.12s; touch-action: none; }
 .jsp-overlay .jsp-card.jsp-hover .jsp-handle, .jsp-overlay .jsp-card.jsp-selected .jsp-handle,
 .jsp-overlay .jsp-handle:hover, .jsp-overlay .jsp-handle:focus-visible { opacity: 1; }
+.jsp-overlay .jsp-handle:focus-visible { outline: 2px solid #1a73e8; outline-offset: 1px; }
 .jsp-overlay .jsp-add { position: absolute; inset: 6px; pointer-events: auto; border: 2px dashed #b0b0b0; border-radius: 6px; background: rgba(255, 255, 255, 0.7);
   color: #555; font: 14px system-ui, sans-serif; cursor: pointer; }
 .jsp-overlay .jsp-add:hover, .jsp-overlay .jsp-add:focus-visible { border-color: #1a73e8; color: #1a73e8; }
@@ -189,6 +193,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     button.className = 'jsp-handle'
     button.textContent = '⠿'
     button.setAttribute('aria-label', label)
+    button.title = label // the same help on hover (Task 6)
     button.addEventListener('pointerdown', e => {
       if (e.button !== 0) return
       e.preventDefault()
@@ -282,7 +287,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
           card.dataset.slotId = slot.id
           boxes.set(slot.id, box)
           cards.set(slot.id, card)
-          const label = view.labels[slot.id] ?? (slot.kind === 'spacer' ? `Blank ${slot.id}: move` : `Panel ${slot.id}: select or move`)
+          const label = view.labels[slot.id] ?? (slot.kind === 'spacer' ? `Blank ${slot.id}: ${MOVE_HELP}` : `Panel ${slot.id}: ${GRIP_HELP}`)
           const handle = makeHandle(slot.id, label, box)
           card.append(handle)
           if (slot.id === focusKey) refocus = handle

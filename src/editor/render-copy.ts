@@ -116,6 +116,12 @@ export function arrangeLayout(layout: Layout): Layout {
     const axis = layout[key]
     if (/^[xy]axis\d*$/.test(key) && axis !== null && typeof axis === 'object') out[key] = { ...(axis as Layout), fixedrange: true }
   }
+  // A press on a legend moves it and never hides data while arranging (editor usability, Task 6): Plotly reads a
+  // short drag as a click, which would hide a series. Fresh objects, so the canonical legends are never touched.
+  for (const key of new Set(['legend', ...Object.keys(layout).filter(k => /^legend\d*$/.test(k))])) {
+    const legend = layout[key]
+    out[key] = { ...(legend !== null && typeof legend === 'object' ? legend as Layout : {}), itemclick: false, itemdoubleclick: false }
+  }
   return out
 }
 

@@ -49,9 +49,19 @@ export async function typeInto(page: Page, text: string) {
  * zoom back out" after the first zoom), which cover the legend and the modebar for a few seconds. */
 export const noTips = (page: Page) => page.waitForFunction(() => !document.querySelector('.notifier-note'), undefined, { timeout: 15000 })
 
-/** Clicks the legend entry whose text is `label` (Plotly waits out its double-click delay); waits for the render. */
+/**
+ * Clicks the legend entry whose text is `label` in Explore, where a legend click shows or hides series (Arrange keeps
+ * legend presses for moving; editor usability Task 6); Plotly waits out its double-click delay; waits for the render.
+ */
 export async function clickLegend(page: Page, label: string) {
+  await explore(page)
   await noTips(page)
+  // Plotly counts a press within its double-click delay of the plot's previous press (a zoom drag, say) as a second
+  // click, and a legend double click isolates the other entry. Wait that window out, as a person's pause would.
+  await page.waitForFunction(() => {
+    const gd = document.querySelector('.jsp-plot') as any
+    return Date.now() - (gd._mouseDownTime ?? 0) > (gd._context.doubleClickDelay ?? 300) + 50
+  })
   const at = await page.evaluate(l => {
     // Every legend's entries: Plotly names their text legendtext, legend2text, … (guides plan, M2).
     const t = Array.from(document.querySelectorAll('.jsp-plot .infolayer g.traces > text[class^="legend"]')).find(e => e.textContent === l)!

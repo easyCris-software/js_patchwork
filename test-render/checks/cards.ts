@@ -13,8 +13,42 @@ export async function editorSelect(page: Page) {
   expect(await page.evaluate(() => window.__editor.selection)).toEqual(['p3', 'p2'])
   expect(await page.locator('.jsp-card.jsp-reference').getAttribute('data-slot-id')).toBe('p3')
   expect(await page.locator('.jsp-card.jsp-selected').count()).toBe(2)
-  expect(await page.locator(handle('p3')).getAttribute('aria-label')).toBe('Panel B: select or move')
-  expect(await page.locator(handle('p2')).getAttribute('aria-label')).toBe('Panel A, Treatment response: select or move')
+  expect(await page.locator(handle('p3')).getAttribute('aria-label')).toBe(GRIP_HELP('Panel B'))
+  expect(await page.locator(handle('p2')).getAttribute('aria-label')).toBe(GRIP_HELP('Panel A, Treatment response'))
+}
+/** A grip's name and tooltip: what the panel is, and how to select and move it (Task 6). */
+const GRIP_HELP = (name: string) => `${name}: click or press Enter to select; drag or press Alt+Arrow to move`
+
+/**
+ * Grips are visible without hovering, name how to select and move, show a focus ring, and in a cramped row stay
+ * clear of each other and of the panel titles (Task 6).
+ */
+export async function editorGripVisible(page: Page) {
+  await page.mouse.move(2, 2) // nowhere near a plot
+  const grips = await page.locator('.jsp-handle').evaluateAll(hs => hs.map(h => ({ opacity: Number(getComputedStyle(h).opacity), label: h.getAttribute('aria-label'), title: h.getAttribute('title') })))
+  expect(grips.length).toBe(3)
+  for (const g of grips) {
+    expect(g.opacity, `${g.label} is visible at rest`).toBeGreaterThanOrEqual(0.5)
+    expect(g.title, 'the tooltip says what the name says').toBe(g.label)
+    expect(g.label).toMatch(/: click or press Enter to select; drag or press Alt\+Arrow to move$/)
+  }
+  await page.keyboard.press('Shift') // keyboard modality, so focus shows its ring
+  await page.locator(handle('p2')).focus()
+  expect(await page.locator(handle('p2')).evaluate(h => getComputedStyle(h).outlineStyle)).not.toBe('none')
+  // A cramped row of five: grips overlap neither each other nor any panel title.
+  await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(['a', 'b', 'c', 'a', 'b'], { nrow: 1 }))))
+  const boxes = await page.evaluate(() => {
+    const rect = (e: Element) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }
+    const gd = document.querySelector('.jsp-plot') as any, owners = gd.layout.meta.compose.annotations
+    const titles = Array.from(gd.querySelectorAll('.infolayer .annotation') as NodeListOf<Element>).filter((_, i) => owners[i]?.kind === 'panel-title').map(rect)
+    return { grips: Array.from(document.querySelectorAll('.jsp-handle')).map(rect), titles }
+  })
+  const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+  expect(boxes.grips.length).toBe(5)
+  for (const [i, g] of boxes.grips.entries()) {
+    for (const t of boxes.titles) expect(overlap(g, t), `grip ${i} clear of the titles`).toBe(false)
+    for (const [j, o] of boxes.grips.entries()) if (j !== i) expect(overlap(g, o), `grips ${i} and ${j} apart`).toBe(false)
+  }
 }
 
 /** Escape cancels a drag; then B dragged onto A swaps them: tags stay by position, colours and settings do not change, nothing renders mid-drag. */

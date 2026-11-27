@@ -93,10 +93,17 @@ it("hides Plotly's subtitle placeholder in the render copy only, with or without
   expect(renderCopy(composeRecipe(plain, s), plain, s, { document: 'd', selectionEpoch: 0, generation: 1 }).layout.title).toEqual({ subtitle: { text: '\u200b' } })
 })
 
-it('arrangeLayout locks every cartesian axis and sets drag mode zoom on a copy, leaving the rest and the input alone', () => {
-  const layout = deepFreeze({ dragmode: 'select', xaxis: { range: [0, 1] }, yaxis2: {}, xaxis10: { fixedrange: false }, polar: { radialaxis: {} }, xaxisfoo: {}, legend: { x: 1 } })
+it('arrangeLayout locks every cartesian axis and every legend\'s clicks on a copy, leaving the rest and the input alone', () => {
+  const layout = deepFreeze({ dragmode: 'select', xaxis: { range: [0, 1] }, yaxis2: {}, xaxis10: { fixedrange: false }, polar: { radialaxis: {} }, xaxisfoo: {}, legend: { x: 1 }, legend3: { y: 0 } })
   const locked = arrangeLayout(layout)
-  expect(locked).toEqual({ dragmode: 'zoom', xaxis: { range: [0, 1], fixedrange: true }, yaxis2: { fixedrange: true }, xaxis10: { fixedrange: true }, polar: { radialaxis: {} }, xaxisfoo: {}, legend: { x: 1 } })
-  expect(locked.legend).toBe(layout.legend)
+  const lockedLegend = { itemclick: false, itemdoubleclick: false }
+  expect(locked).toEqual({
+    dragmode: 'zoom', xaxis: { range: [0, 1], fixedrange: true }, yaxis2: { fixedrange: true }, xaxis10: { fixedrange: true }, polar: { radialaxis: {} }, xaxisfoo: {},
+    legend: { x: 1, ...lockedLegend }, legend3: { y: 0, ...lockedLegend },
+  })
+  // Fresh objects: the caller's legends and axes are never changed (editor usability, Task 6).
+  expect(locked.legend).not.toBe(layout.legend); expect(layout.legend).toEqual({ x: 1 })
   expect(layout.xaxis).toEqual({ range: [0, 1] })
+  // A layout without a legend key still gets the default legend locked.
+  expect(arrangeLayout({}).legend).toEqual(lockedLegend)
 })

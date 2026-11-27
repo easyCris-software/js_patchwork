@@ -9,6 +9,7 @@ useBrowser()
 const IDS = [
   'editor-legend-collected', 'editor-legend-slices', 'editor-legend-shape-trace', 'editor-legend-drag', 'editor-colorbar-drag', 'editor-reset-guides', 'editor-colour-axis-drag', 'editor-undo-redo', 'editor-save-reopen', 'editor-export',
   'editor-export-empty', 'editor-source-refresh', 'editor-missing-source', 'editor-view-state', 'editor-selection-isolation',
+  'editor-legend-arrange', 'editor-legend-arrange-pies',
 ]
 
 describe.each(['plotly2', 'plotly4'])('editor acceptance with %s', bundle => {

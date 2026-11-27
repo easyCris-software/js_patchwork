@@ -9,7 +9,7 @@ import type { Recipe, SourceMap } from '../recipe/types'
 import type { ComposeMeta, ComposeResult, Layout } from '../types'
 import { commands, resetGuides, type CommandContext, type CommandOutcome } from './commands'
 import { History } from './history'
-import { createOverlay } from './overlay'
+import { createOverlay, GRIP_HELP } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
 import { legendBoxes, liveAnnotationSize, liveAxisFacts, pageBounds, plotArea } from './plotly-facts'
 import { arrangeLayout, exportCopy, renderCopy } from './render-copy'
@@ -130,7 +130,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       if (owner.kind === 'tag') tags[owner.panel] = String(annotations[i]?.text ?? '')
       if (owner.kind === 'panel-title') titles[owner.panel] = String(annotations[i]?.text ?? '')
     })
-    const labels = Object.fromEntries(meta.panels.map(p => [p.id, `Panel ${tags[p.id] || p.id}${titles[p.id] ? `, ${titles[p.id]}` : ''}: select or move`]))
+    const labels = Object.fromEntries(meta.panels.map(p => [p.id, `Panel ${tags[p.id] || p.id}${titles[p.id] ? `, ${titles[p.id]}` : ''}: ${GRIP_HELP}`]))
     pruneSelection()
     Object.assign(overlay.style, { left: `${plotDiv.offsetLeft}px`, top: `${plotDiv.offsetTop}px`, width: `${plotDiv.offsetWidth}px`, height: `${plotDiv.offsetHeight}px` })
     // Plots that keep their own drags (sankey nodes, parcoords axes and brushes, parcats) never move by their body.
@@ -145,8 +145,10 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   const userConfig = options.plotlyConfig ?? {}
   /** Navigation buttons that would only fight a locked axis or start a selection while arranging. */
   const NAVIGATION = ['zoom2d', 'pan2d', 'select2d', 'lasso2d', 'zoomIn2d', 'zoomOut2d', 'autoScale2d']
+  // Arrange hides the modebar: with the axes locked its remaining buttons do nothing useful, and it covered the
+  // top-right grip (Task 6). Explore keeps the host's own modebar settings.
   const configFor = (m: EditorMode) => m === 'explore' ? config : {
-    ...config, scrollZoom: false, modeBarButtonsToRemove: [...config.modeBarButtonsToRemove, ...NAVIGATION],
+    ...config, scrollZoom: false, displayModeBar: false, modeBarButtonsToRemove: [...config.modeBarButtonsToRemove, ...NAVIGATION],
   }
   const config = {
     ...userConfig,
@@ -160,6 +162,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       titleText: true,
     },
     doubleClick: 'autosize',
+    // Plotly's tips ("Double-click on legend to isolate one trace") covered the toolbar and the legend (Task 6).
+    showTips: false,
     modeBarButtonsToRemove: [...((userConfig.modeBarButtonsToRemove as string[] | undefined) ?? []), 'resetScale2d'],
   }
 
