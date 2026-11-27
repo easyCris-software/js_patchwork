@@ -135,10 +135,20 @@ describe('a dragged panel title', () => {
     expect(findPanel(out, 'p2').titlePosition!.x).toBeCloseTo(0.1, 12)
   })
 
-  it('stores the anchor kept at the cell edge, as it is drawn, for a drop outside the cell', () => {
+  const KEPT = { code: 'move-reverted', message: "A panel title stays within its plot's area." }
+  it('stores the anchor kept at the cell edge, as it is drawn, for a drop outside the cell, and says so', () => {
     const { r, ctx, rect, cell, w, h, x, y } = setup()
-    const at = stored(mapEvent(relayout({ [x]: cell.x1 + 0.5, [y]: cell.y0 - 0.5 }), ctx), r)
+    const edit = mapEvent(relayout({ [x]: cell.x1 + 0.5, [y]: cell.y0 - 0.5 }), ctx)
+    expect(edit.warnings).toEqual([KEPT])
+    const at = stored(edit, r)
     expect(at.x).toBeCloseTo((cell.x1 - rect.x0) / w, 12); expect(at.y).toBeCloseTo((cell.y0 - rect.y0) / h, 12)
+  })
+
+  it('snaps back, saying so, when a drop outside the cell is kept where the title already is (M4 gate)', () => {
+    const { ctx, cell, x, y, shown } = setup()
+    // A top-row title sits at its cell's top, so a drop straight above it is kept at the same anchor.
+    expect(shown.y).toBeCloseTo(cell.y1, 12)
+    expect(mapEvent(relayout({ [x]: shown.x, [y]: cell.y1 + 0.1 }), ctx)).toMatchObject({ apply: null, revert: true, warnings: [KEPT] })
   })
 
   it('changes nothing for a drop where it is drawn', () => {

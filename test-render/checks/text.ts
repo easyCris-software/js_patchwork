@@ -147,6 +147,35 @@ const nearBox = (actual: Box | null, expected: { x: number; y: number }, what: s
 const anchorIn = (plot: Box, at: { x: number; y: number }) => ({ x: plot.x + at.x * plot.width, y: plot.y + (1 - at.y) * plot.height })
 
 /**
+ * A title dropped outside its plot's area (its cell: the plot and its guide strip) lands at the nearest edge and the
+ * status line says so (M4 gate). A top-row title sits on its cell's top already, so a drag straight up snaps back.
+ */
+export async function editorTitleKeptInside(page: Page) {
+  const KEPT = "A panel title stays within its plot's area."
+  const t0 = (await textBox(page, 'Treatment response'))!, plot0 = await plotBox(page, 'p2')
+  const corner = anchorIn(plot0, { x: 0, y: 1 }), offset = { x: t0.x - corner.x, bottom: t0.y + t0.height - corner.y }
+  const c = { x: t0.x + t0.width / 2, y: t0.y + t0.height / 2 }
+  const drop = async (to: { x: number; y: number }) => afterRender(page, async () => {
+    await page.mouse.move(c.x, c.y); await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 8 }); await page.mouse.up()
+  })
+  await drop({ x: c.x, y: c.y - 40 })
+  nearBox(await textBox(page, 'Treatment response'), t0, 'a drag straight up snaps back')
+  expect((await titleState(page, 'p2')).stored).toBeUndefined()
+  expect(await page.getByRole('status').textContent()).toContain(KEPT)
+
+  // Far down and right, over the next plot and below the figure: the anchor lands on the bottom-right corner of A's
+  // cell (its card).
+  await drop({ x: c.x + 600, y: c.y + 620 })
+  const card = await cardBox(page, 'p2'), t1 = (await textBox(page, 'Treatment response'))!
+  expect(Math.abs(t1.x - (card.x + card.width + offset.x)), 'at the right edge').toBeLessThanOrEqual(2)
+  expect(Math.abs(t1.y + t1.height - (card.y + card.height + offset.bottom)), 'at the bottom edge').toBeLessThanOrEqual(2)
+  const state = await titleState(page, 'p2')
+  expect(state.stored).toEqual({ x: expect.closeTo(state.drawn.x, 9), y: expect.closeTo(state.drawn.y, 9) })
+  expect(await page.getByRole('status').textContent()).toContain(KEPT)
+}
+
+/**
  * Drag a panel title (spec §4, Task 15): real input moves "Treatment response" 60 px right and 30 px down and it stays
  * there, stored as its drawn anchor. Undo once puts it back and Redo moves it again; it keeps its place relative to its
  * plot through a swap; Save and Reopen keep it with a fresh history, and the exported SVG shows it where the screen does.

@@ -233,7 +233,11 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
         if (!placed || !finiteNumber(x) || !finiteNumber(y) || !(w > 0) || !(h > 0)) { revert = true; reverted(UNSAVED); break }
         const { rect, cell } = placed
         const ax = Math.min(cell.x1, Math.max(cell.x0, x)), ay = Math.min(cell.y1, Math.max(cell.y0, y))
-        if (Math.abs(ax - (shown.x as number)) < 1e-12 && Math.abs(ay - (shown.y as number)) < 1e-12) break
+        // A drop outside the cell stops at its edge, and says so; one kept where the title already is redraws it
+        // there, since Plotly still shows it where it was dropped (M4 gate).
+        const kept = ax !== x || ay !== y
+        if (kept) reverted("A panel title stays within its plot's area.")
+        if (Math.abs(ax - (shown.x as number)) < 1e-12 && Math.abs(ay - (shown.y as number)) < 1e-12) { if (kept) revert = true; break }
         note('move-text')
         const at = { x: (ax - rect.x0) / w, y: (ay - rect.y0) / h }
         ops.push(r => setPanelTitlePosition(r, owner.panel, at))

@@ -66,6 +66,7 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-panel-title-edit', area: 'editor', title: 'Edit a panel title' },
   { id: 'editor-figure-text-edit', area: 'editor', title: 'Edit the figure title, subtitle and caption' },
   { id: 'editor-title-move', area: 'editor', title: 'Drag a panel title; it keeps its place through Undo, a swap, Reopen and export' },
+  { id: 'editor-title-kept-inside', area: 'editor', title: "A title dropped outside its plot's area stops at the edge and says so" },
   { id: 'editor-layout-text-snaps-back', area: 'editor', title: 'A dragged subtitle or caption snaps back' },
   { id: 'editor-tag-reverts', area: 'editor', title: 'An edited tag reverts with a warning' },
   { id: 'editor-match-appearance', area: 'editor', title: 'Match appearance' },
