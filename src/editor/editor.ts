@@ -30,6 +30,9 @@ function checkMode(mode: unknown): EditorMode {
   return mode
 }
 
+/** Trace types whose plots keep their own drags in both modes, so a press on their body never moves them (Task 5). */
+const NATIVE_DRAGS: ReadonlySet<string> = new Set(['sankey', 'parcoords', 'parcats'])
+
 /** Deep equality of two recipes, ignoring key order. */
 function sameRecipe(a: unknown, b: unknown): boolean {
   if (a === b) return true
@@ -130,8 +133,12 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     const labels = Object.fromEntries(meta.panels.map(p => [p.id, `Panel ${tags[p.id] || p.id}${titles[p.id] ? `, ${titles[p.id]}` : ''}: select or move`]))
     pruneSelection()
     Object.assign(overlay.style, { left: `${plotDiv.offsetLeft}px`, top: `${plotDiv.offsetTop}px`, width: `${plotDiv.offsetWidth}px`, height: `${plotDiv.offsetHeight}px` })
+    // Plots that keep their own drags (sankey nodes, parcoords axes and brushes, parcats) never move by their body.
+    const native = new Set(meta.traces.filter((_, i) => NATIVE_DRAGS.has(String(view.figure.data[i]?.type))).map(t => t.panel))
+    overlayApi.setArrange(mode === 'arrange')
     overlayApi.update({
       area: plotArea(plotDiv), slots: meta.slots, labels, selection,
+      bodies: Object.fromEntries(meta.panels.filter(p => !native.has(p.id)).map(p => [p.id, p.rect])),
       ...(view.recipe.root.children.length === 0 && { emptyRoot: view.recipe.root.id }),
     })
   }
@@ -359,6 +366,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       check()
       if (checkMode(next) === mode) return
       mode = next
+      overlayApi.setArrange(mode === 'arrange') // a plot drag in progress ends with the mode
       render()
     },
     get figure() { check(); return projection().figure },

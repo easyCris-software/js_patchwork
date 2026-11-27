@@ -9,6 +9,11 @@ export interface OverlayView {
   selection: string[]
   /** The root id when the root has no children: one "Add a plot here" covers the plot. */
   emptyRoot?: string
+  /**
+   * The plotting rectangles of the panels a press on their body can move in Arrange (editor usability, Task 5): every
+   * placed panel except those whose plots keep their own drags (sankey, parcoords, parcats).
+   */
+  bodies?: Record<string, Rect>
 }
 
 export interface OverlayHandlers {
@@ -36,7 +41,21 @@ const CSS = `
 .jsp-overlay .jsp-add:hover, .jsp-overlay .jsp-add:focus-visible { border-color: #1a73e8; color: #1a73e8; }
 .jsp-overlay.jsp-text-mode { cursor: crosshair; }
 .jsp-overlay .jsp-preview { position: absolute; pointer-events: none; border: 2px solid #1a73e8; border-radius: 4px; background: rgba(26, 115, 232, 0.15); }
+.jsp-arrange > .jsp-plot { touch-action: none; }
+.jsp-arrange > .jsp-plot .draglayer .nsewdrag, .jsp-arrange > .jsp-plot .pielayer, .jsp-arrange > .jsp-plot .funnelarealayer,
+.jsp-arrange > .jsp-plot .sunburstlayer, .jsp-arrange > .jsp-plot .treemaplayer, .jsp-arrange > .jsp-plot .iciclelayer { cursor: grab !important; }
+.jsp-moving, .jsp-moving * { cursor: grabbing !important; user-select: none; }
 `
+/**
+ * Where a press can start moving a plot by its body (Task 5): Plotly's cartesian plotting-area drag layer and the
+ * supported domain-trace layers. Everything else fails closed: legends, colour bars, annotations and titles (all in
+ * the info layer), the modebar, menus and sliders, axis-margin draggers, and the overlay's own controls keep their
+ * gestures. Plotly draws pie slices outside the drag layer, so a drag-layer rule alone would miss them.
+ */
+const BODY = '.draglayer .nsewdrag, .pielayer, .funnelarealayer, .sunburstlayer, .treemaplayer, .iciclelayer'
+const NOT_BODY = '.infolayer, .legend, .colorbar, .annotation, .modebar, .updatemenu-container, .slider-container, .rangeslider-container, .rangeselector, .jsp-overlay'
+/** Unpainted space: the figure's own background under a body's plotting rectangle. */
+const UNPAINTED = 'svg.main-svg, .bglayer rect, rect.bg'
 
 type Box = { left: number; top: number; width: number; height: number }
 const contains = (b: Box, x: number, y: number) => x >= b.left && x <= b.left + b.width && y >= b.top && y <= b.top + b.height
@@ -44,19 +63,24 @@ const centre = (b: Box) => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 }
 const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }
 
 /**
- * Card boxes over the plot: one per placed panel or spacer, plus add-only
- * blanks. Only handles and add buttons take pointer events, so the plot
- * underneath keeps its zoom, pan and hover. Nothing calls Plotly while a
- * card is dragged; a drop asks the editor for one swap.
+ * Card boxes over the plot: one per placed panel or spacer, plus add-only blanks. Only handles and add buttons take
+ * pointer events, so the plot underneath keeps its zoom, pan and hover. In Arrange a press on a plot's body starts the
+ * same move a grip does (editor usability, Task 5). Nothing calls Plotly while a card is dragged; a drop asks the
+ * editor for one swap.
  */
-export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { update(view: OverlayView): void; setTextMode(on: boolean): void; destroy(): void } {
+export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
+  update(view: OverlayView): void; setTextMode(on: boolean): void; setArrange(on: boolean): void; destroy(): void
+} {
   const style = document.createElement('style')
   style.textContent = CSS
   root.append(style)
   const layer = document.createElement('div')
   root.append(layer)
+  const host = root.parentElement
   let boxes = new Map<string, Box>() // swappable cards (panels and spacers) by id
   let cards = new Map<string, HTMLElement>()
+  let bodies = new Map<string, Box>() // plotting areas a body press can move, by panel id
+  let arranging = false
   let drag: { id: string; pointerId: number; x: number; y: number; add: boolean; moved: boolean; target?: string; preview?: HTMLElement; box: Box } | undefined
 
   const local = (e: { clientX: number; clientY: number }) => {
@@ -65,14 +89,84 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { u
   }
   const cardAt = (x: number, y: number, except?: string) => [...boxes].find(([id, b]) => id !== except && contains(b, x, y))?.[0]
 
+  // One drag at a time, from a grip or a plot's body: window listeners follow its pointer until it ends.
   const endDrag = () => {
     if (!drag) return
     drag.preview?.remove()
     if (drag.target) cards.get(drag.target)?.classList.remove('jsp-drop-target')
+    window.removeEventListener('pointermove', onDragMove, true)
+    window.removeEventListener('pointerup', onDragUp, true)
+    window.removeEventListener('pointercancel', endDrag, true)
     window.removeEventListener('keydown', onEscape, true)
+    host?.classList.remove('jsp-moving')
     drag = undefined
   }
   const onEscape = (e: KeyboardEvent) => { if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); endDrag() } }
+  const beginDrag = (id: string, e: PointerEvent, box: Box) => {
+    endDrag()
+    drag = { id, pointerId: e.pointerId, x: e.clientX, y: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, moved: false, box }
+    window.addEventListener('pointermove', onDragMove, true)
+    window.addEventListener('pointerup', onDragUp, true)
+    window.addEventListener('pointercancel', endDrag, true)
+    window.addEventListener('keydown', onEscape, true)
+  }
+  function onDragMove(e: PointerEvent) {
+    if (!drag || e.pointerId !== drag.pointerId) return
+    // A mouse released outside the window sends no pointerup: its next move has no button down.
+    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) { endDrag(); return }
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAG_START_PX) return
+    drag.moved = true
+    host?.classList.add('jsp-moving')
+    const p = local(e)
+    if (!drag.preview) {
+      drag.preview = document.createElement('div')
+      drag.preview.className = 'jsp-preview'
+      drag.preview.style.width = `${Math.min(drag.box.width, 220)}px`
+      drag.preview.style.height = `${Math.min(drag.box.height, 160)}px`
+      layer.append(drag.preview)
+    }
+    drag.preview.style.left = `${p.x + 8}px`
+    drag.preview.style.top = `${p.y + 8}px`
+    const target = cardAt(p.x, p.y, drag.id)
+    if (target !== drag.target) {
+      if (drag.target) cards.get(drag.target)?.classList.remove('jsp-drop-target')
+      if (target) cards.get(target)?.classList.add('jsp-drop-target')
+      drag.target = target
+    }
+  }
+  function onDragUp(e: PointerEvent) {
+    if (!drag || e.pointerId !== drag.pointerId) return
+    const { id: from, moved, add } = drag
+    // The destination is where the pointer is released, judged against the cards as drawn now.
+    const p = local(e), target = moved ? cardAt(p.x, p.y, from) : undefined
+    endDrag()
+    if (!moved) { handlers.select(from, add); return }
+    swallowClick()
+    if (target !== undefined) handlers.swap(from, target)
+  }
+  // The click a finished drag's release produces is not a click on what lies under it; a later click is.
+  let swallowing = false
+  const swallowClick = () => { swallowing = true; setTimeout(() => { swallowing = false }, 0) }
+  const onClickCapture = (e: MouseEvent) => { if (swallowing) { swallowing = false; e.preventDefault(); e.stopPropagation() } }
+  window.addEventListener('click', onClickCapture, true)
+
+  // Arrange: a press on a plot's body starts moving that plot (Task 5). Not prevented, so Plotly still sees the press
+  // (its axes are locked while arranging); decorations, controls and native-interaction plots keep their gestures.
+  const onBodyDown = (e: PointerEvent) => {
+    if (!arranging || textMode || drag || e.button !== 0 || !e.isPrimary) return
+    const target = e.target instanceof Element ? e.target : null
+    if (target === null || target.closest(NOT_BODY) || !(target.closest(BODY) || target.matches(UNPAINTED))) return
+    const p = local(e)
+    const id = [...bodies].find(([, b]) => contains(b, p.x, p.y))?.[0]
+    if (id === undefined) return
+    beginDrag(id, e, boxes.get(id) ?? bodies.get(id)!)
+  }
+  host?.addEventListener('pointerdown', onBodyDown, true)
+  const setArrange = (on: boolean) => {
+    arranging = on
+    host?.classList.toggle('jsp-arrange', on)
+    if (!on) endDrag()
+  }
 
   const nearest = (id: string, [dx, dy]: [number, number]) => {
     const from = boxes.get(id)
@@ -100,38 +194,9 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { u
       e.preventDefault()
       button.focus({ preventScroll: true })
       button.setPointerCapture(e.pointerId)
-      drag = { id, pointerId: e.pointerId, x: e.clientX, y: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, moved: false, box }
-      window.addEventListener('keydown', onEscape, true)
+      beginDrag(id, e, box)
     })
-    button.addEventListener('pointermove', e => {
-      if (!drag || e.pointerId !== drag.pointerId) return
-      if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAG_START_PX) return
-      drag.moved = true
-      const p = local(e)
-      if (!drag.preview) {
-        drag.preview = document.createElement('div')
-        drag.preview.className = 'jsp-preview'
-        drag.preview.style.width = `${Math.min(drag.box.width, 220)}px`
-        drag.preview.style.height = `${Math.min(drag.box.height, 160)}px`
-        layer.append(drag.preview)
-      }
-      drag.preview.style.left = `${p.x + 8}px`
-      drag.preview.style.top = `${p.y + 8}px`
-      const target = cardAt(p.x, p.y, drag.id)
-      if (target !== drag.target) {
-        if (drag.target) cards.get(drag.target)?.classList.remove('jsp-drop-target')
-        if (target) cards.get(target)?.classList.add('jsp-drop-target')
-        drag.target = target
-      }
-    })
-    button.addEventListener('pointerup', e => {
-      if (!drag || e.pointerId !== drag.pointerId) return
-      const { id: from, moved, target, add } = drag
-      endDrag()
-      if (!moved) handlers.select(from, add)
-      else if (target !== undefined) handlers.swap(from, target)
-    })
-    button.addEventListener('pointercancel', endDrag)
+    button.addEventListener('lostpointercapture', e => { if (drag?.pointerId === e.pointerId && drag.id === id) endDrag() })
     button.addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handlers.select(id, true); return }
       const direction = e.altKey ? ARROWS[e.key] : undefined
@@ -185,7 +250,6 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { u
   root.addEventListener('click', onTextClick, true)
 
   // Reveal a card's handle while the pointer is over the card (cards themselves ignore the pointer).
-  const host = root.parentElement
   const onHover = (e: MouseEvent) => {
     const p = local(e), over = cardAt(p.x, p.y)
     for (const [id, card] of cards) card.classList.toggle('jsp-hover', id === over)
@@ -204,6 +268,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { u
       cards = new Map()
       const { l, t, w, h } = view.area
       const boxOf = (r: Rect): Box => ({ left: l + r.x0 * w, top: t + (1 - r.y1) * h, width: (r.x1 - r.x0) * w, height: (r.y1 - r.y0) * h })
+      bodies = new Map(Object.entries(view.bodies ?? {}).map(([id, r]) => [id, boxOf(r)]))
       const place = (card: HTMLElement, box: Box) => {
         Object.assign(card.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` })
         layer.append(card)
@@ -245,9 +310,13 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): { u
       refocus?.focus({ preventScroll: true })
     },
     setTextMode,
+    setArrange,
     destroy() {
       endDrag()
       setTextMode(false)
+      host?.classList.remove('jsp-arrange')
+      host?.removeEventListener('pointerdown', onBodyDown, true)
+      window.removeEventListener('click', onClickCapture, true)
       root.removeEventListener('pointerdown', onTextPointerDown, true)
       root.removeEventListener('click', onTextClick, true)
       host?.removeEventListener('mousemove', onHover)

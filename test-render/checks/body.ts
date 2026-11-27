@@ -1,0 +1,175 @@
+import type { Page } from 'playwright-core'
+import { expect } from 'vitest'
+import { afterRender, clickText, dragHandle } from '../serve'
+import { explore, recipeJson, rootIds, typeInto } from './helpers'
+
+/**
+ * Arrange is the move tool (editor usability spec §2, Task 5): in Arrange a plot is dragged by its body to swap it,
+ * reusing the grip's preview, highlight, swap and undo. Legends, titles, notes and controls keep their own gestures.
+ */
+
+type Point = { x: number; y: number }
+/** Panel `id`'s plotting rectangle on the page, from the composed meta and Plotly's plotting area. */
+export const panelRect = (page: Page, id: string) => page.evaluate(id => {
+  const gd = document.querySelector('.jsp-plot') as any, s = gd._fullLayout._size, g = gd.getBoundingClientRect()
+  const r = gd.layout.meta.compose.panels.find((p: any) => p.id === id).rect
+  return { x: g.left + s.l + r.x0 * s.w, y: g.top + s.t + (1 - r.y1) * s.h, width: (r.x1 - r.x0) * s.w, height: (r.y1 - r.y0) * s.h }
+}, id)
+/** A point on panel `id`'s body: by default 40% across and 50% down its plotting area. */
+export const bodyOf = async (page: Page, id: string, fx = 0.4, fy = 0.5): Promise<Point> => {
+  const r = await panelRect(page, id)
+  return { x: r.x + r.width * fx, y: r.y + r.height * fy }
+}
+/** A real mouse press at `from`, moves to `to` in steps, release; `during` runs halfway with the button down. */
+export async function dragBody(page: Page, from: Point, to: Point, opts: { steps?: number; during?: () => Promise<void>; via?: Point; escape?: boolean } = {}) {
+  const steps = opts.steps ?? 8
+  await page.mouse.move(from.x, from.y); await page.mouse.down()
+  const mid = opts.via ?? { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
+  await page.mouse.move(mid.x, mid.y, { steps })
+  await opts.during?.()
+  if (opts.escape) await page.keyboard.press('Escape')
+  await page.mouse.move(to.x, to.y, { steps }); await page.mouse.up()
+}
+/** Every drawn axis range of panel `id` (read-only invariant). */
+const rangesOf = (page: Page, id: string) => page.evaluate(id => {
+  const gd = document.querySelector('.jsp-plot') as any, panel = gd.layout.meta.compose.panels.find((p: any) => p.id === id)
+  return [...panel.axes.x, ...panel.axes.y].map((a: string) => gd._fullLayout[`${a[0]}axis${a.slice(1)}`].range.slice())
+}, id)
+const savedZooms = (page: Page) => page.evaluate(() =>
+  (window as any).__api.allPanels(__editor.recipe).flatMap((p: any) => Object.values(p.axes ?? {}).filter((a: any) => a.range !== undefined)).length)
+const panelOrder = (page: Page) => page.evaluate(() => (window as any).__api.allPanels(__editor.recipe).map((p: any) => p.id) as string[])
+const selection = (page: Page) => page.evaluate(() => __editor.selection as string[])
+/** Nothing is being dragged: no preview and no highlighted destination. */
+const noDrag = async (page: Page) => {
+  expect(await page.locator('.jsp-preview').count()).toBe(0)
+  expect(await page.locator('.jsp-card.jsp-drop-target').count()).toBe(0)
+}
+/** Waits a render if one is pending, else returns: so a gesture that should change nothing can be checked. */
+const settle = (page: Page) => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
+
+/** A drag from A's body onto C's swaps them in one undo step, with a preview, no redraw mid-drag and no zoom. */
+export async function editorBodyDragSwap(page: Page) {
+  const before = await page.evaluate(() => ({ calls: __reactCalls, recipe: JSON.stringify(__editor.recipe) }))
+  const ranges = await rangesOf(page, 'p2')
+  await afterRender(page, async () => dragBody(page, await bodyOf(page, 'p2'), await bodyOf(page, 'p4'), {
+    during: async () => {
+      expect(await page.locator('.jsp-preview').count(), 'a preview follows the pointer').toBe(1)
+      expect(await page.locator('.jsp-card.jsp-drop-target').count(), 'the plot under the pointer is highlighted').toBe(1)
+      expect(await page.evaluate(() => __reactCalls), 'nothing redraws mid-drag').toBe(before.calls)
+      expect(await rangesOf(page, 'p2'), 'nothing zooms mid-drag').toEqual(ranges)
+    },
+  }))
+  expect(await page.evaluate(rootIds)).toEqual(['p4', 'p3', 'p2'])
+  await noDrag(page)
+  expect(await savedZooms(page)).toBe(0)
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  expect(await recipeJson(page), 'one undo step').toBe(before.recipe)
+}
+
+/** A click on a plot's body selects it (Shift adds); after a drag only the drag's own click is swallowed. */
+export async function editorBodyClickSelects(page: Page) {
+  const click = async (id: string, modifiers: Array<'Shift'> = []) => {
+    const at = await bodyOf(page, id)
+    for (const m of modifiers) await page.keyboard.down(m)
+    await page.mouse.click(at.x, at.y)
+    for (const m of modifiers) await page.keyboard.up(m)
+  }
+  await click('p3')
+  expect(await selection(page)).toEqual(['p3'])
+  await click('p2', ['Shift'])
+  expect(await selection(page)).toEqual(['p3', 'p2'])
+  await afterRender(page, async () => dragBody(page, await bodyOf(page, 'p2'), await bodyOf(page, 'p4')))
+  expect(await selection(page), 'a drag selects nothing').toEqual(['p3', 'p2'])
+  await click('p4')
+  expect(await selection(page), 'the next ordinary click still selects').toEqual(['p4'])
+}
+
+/** Gestures that must not swap: release outside, Escape, a crossing that comes back, a drop on itself, a gap, an axis margin. */
+export async function editorBodyDragCancels(page: Page) {
+  const before = await page.evaluate(() => ({ calls: __reactCalls, recipe: JSON.stringify(__editor.recipe) }))
+  const unchanged = async (what: string) => {
+    await settle(page)
+    expect(await page.evaluate(() => ({ calls: __reactCalls, recipe: JSON.stringify(__editor.recipe) })), what).toEqual(before)
+    await noDrag(page)
+  }
+  const toolbar = (await page.locator('#toolbar').boundingBox())!
+  await dragBody(page, await bodyOf(page, 'p2'), { x: toolbar.x + toolbar.width / 2, y: toolbar.y + toolbar.height / 2 })
+  await unchanged('released outside the figure')
+  await dragBody(page, await bodyOf(page, 'p2'), await bodyOf(page, 'p4'), { escape: true })
+  await unchanged('Escape cancels')
+  await dragBody(page, await bodyOf(page, 'p2'), await bodyOf(page, 'p2', 0.5, 0.6), { via: await bodyOf(page, 'p4') })
+  await unchanged('crossed C, came back, dropped on itself')
+  // A press in the gap between A and B, or on A's x axis below its plot, starts no move.
+  const a = await panelRect(page, 'p2'), b = await panelRect(page, 'p3')
+  for (const [what, from] of [['a gap', { x: (a.x + a.width + b.x) / 2, y: a.y + a.height / 2 }], ['an axis margin', { x: a.x + a.width / 2, y: a.y + a.height + 12 }]] as const) {
+    await dragBody(page, from, await bodyOf(page, 'p4'), {
+      during: async () => expect(await page.locator('.jsp-preview').count(), `${what} starts no move`).toBe(0),
+    })
+    await unchanged(what)
+  }
+}
+
+/** Legend drags, title editing and Explore's zoom keep working; none of them swaps a plot. */
+export async function editorBodyDragSpares(page: Page) {
+  const order = await panelOrder(page)
+  const legend = (await page.locator('.jsp-plot .infolayer .legend .bg').first().boundingBox())!
+  await afterRender(page, () => dragBody(page, { x: legend.x + 4, y: legend.y + 4 }, { x: legend.x - 80, y: legend.y + 60 }))
+  expect(await page.evaluate(() => (window as any).__api.findPanel(__editor.recipe, 'p3').legend ?? null), 'the legend moved').not.toBeNull()
+  expect(await panelOrder(page)).toEqual(order)
+  await clickText(page, 'Treatment response', { panel: 'p2' })
+  await typeInto(page, 'Dose response')
+  expect(await page.evaluate(() => (window as any).__api.findPanel(__editor.recipe, 'p2').title)).toBe('Dose response')
+  expect(await panelOrder(page)).toEqual(order)
+  await explore(page)
+  await afterRender(page, async () => dragBody(page, await bodyOf(page, 'p2', 0.25, 0.3), await bodyOf(page, 'p2', 0.65, 0.7)))
+  expect(await savedZooms(page), 'Explore still zooms').toBeGreaterThan(0)
+  expect(await panelOrder(page)).toEqual(order)
+}
+
+/** A pie is dragged by its slices: the swap happens, and no slice is hidden or selected (recipe 'pies'). */
+export async function editorBodyDragPie(page: Page) {
+  const state = () => page.evaluate(() => {
+    const gd = document.querySelector('.jsp-plot') as any
+    return { hidden: gd.layout.hiddenlabels ?? [], slices: JSON.stringify(__editor.recipe.sliceVisibility ?? null), selected: gd.data.some((t: any) => t.selectedpoints !== undefined) }
+  })
+  const before = await state()
+  const from = await bodyOf(page, 'p2', 0.5, 0.5)
+  expect(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.pielayer'), from), 'the press lands on a slice').toBe(true)
+  await afterRender(page, async () => dragBody(page, from, await bodyOf(page, 'p3', 0.5, 0.5)))
+  expect(await panelOrder(page)).toEqual(['p3', 'p2', 'p4'])
+  expect(await state()).toEqual(before)
+}
+
+/** A body drag swaps plots in different nested groups (recipe 'nested': g2 [p3 p4], g5 [p6 p7]). */
+export async function editorBodyDragNested(page: Page) {
+  await afterRender(page, async () => dragBody(page, await bodyOf(page, 'p3'), await bodyOf(page, 'p6')))
+  expect(await panelOrder(page)).toEqual(['p6', 'p4', 'p3', 'p7'])
+}
+
+/**
+ * A WebGL plot drags by its body; a sankey keeps its own node drag and never swaps from its body, while its grip
+ * still moves it (recipe 'native': p2 a scattergl plot, p3 a sankey).
+ */
+export async function editorBodyDragNative(page: Page) {
+  // The sankey's own drag comes first: after a swap Plotly animates sankey nodes into place, and a node measured
+  // mid-animation can still lie over the neighbouring plot.
+  const order = await panelOrder(page)
+  // The last node (Right) has room to move; Plotly moves it with the pointer and snaps it back into its column on release.
+  const node = page.locator('.jsp-plot .sankey-node').last()
+  const box = (await node.locator('.node-rect').boundingBox())!
+  const transform = () => node.evaluate(n => n.getAttribute('transform'))
+  const before = await transform()
+  await dragBody(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, { x: box.x + box.width / 2, y: box.y + box.height / 2 - 60 }, {
+    during: async () => {
+      expect(await page.locator('.jsp-preview').count(), 'a sankey node drag starts no move').toBe(0)
+      expect(await transform(), "the sankey's own drag moves the node").not.toBe(before)
+    },
+  })
+  await settle(page)
+  expect(await panelOrder(page)).toEqual(order)
+  // The WebGL plot drags by its body; the sankey's grip still moves it.
+  await afterRender(page, async () => dragBody(page, await bodyOf(page, 'p2'), await bodyOf(page, 'p3')))
+  expect(await panelOrder(page)).toEqual(['p3', 'p2'])
+  await dragHandle(page, 'p3', 'p2')
+  expect(await panelOrder(page)).toEqual(['p2', 'p3'])
+}

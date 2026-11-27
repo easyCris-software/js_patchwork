@@ -34,7 +34,7 @@
   <script type="module">
     import * as api from '../../dist/index.js'
     import { createEditor } from '../../dist/editor.js'
-    import { axisSources, barSources, collectedSources, collectSources, coreMarginSources, marginSources, pieSources, rangedSources, sources, scrollingLegendSources, wideLegendSources, wrappedLegendSources } from './sources.js'
+    import { axisSources, barSources, collectedSources, collectSources, coreMarginSources, marginSources, nativeSources, pieSources, rangedSources, sources, scrollingLegendSources, wideLegendSources, wrappedLegendSources } from './sources.js'
 
     const params = new URLSearchParams(location.search)
     const deepFreeze = value => {
@@ -59,6 +59,8 @@
       wide: [() => api.createRecipe(['n', 'o']), wideLegendSources],
       wrapped: [() => api.createRecipe(['w', 'o']), wrappedLegendSources],
       scrolling: [() => api.createRecipe(['n', 'o']), scrollingLegendSources],
+      // A WebGL scatter and a sankey, for body drags and native interactions (editor usability, Task 5).
+      native: [() => api.createRecipe(['w', 's']), nativeSources],
       // Four copies of one framed plot, for axis collection (axis-collection plan, Task 10).
       collect: [() => api.createRecipe(['f', 'f', 'f', 'g'], { ncol: 2 }), collectSources],
       // A row of two rows, g2 collecting and g5 not, for the size commands (Task 13).

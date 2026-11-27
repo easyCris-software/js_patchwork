@@ -111,6 +111,21 @@ export function pieSources() {
 }
 
 /**
+ * A WebGL scatter beside a sankey (editor usability, Task 5): the scatter drags by its body in Arrange; the sankey
+ * keeps its own node drag, and its grip moves it.
+ */
+export function nativeSources() {
+  const x = Array.from({ length: 50 }, (_, i) => i)
+  return {
+    w: { data: [{ type: 'scattergl', mode: 'markers', x, y: x.map(i => Math.sin(i / 6)) }], layout: { title: { text: 'WebGL' } } },
+    s: {
+      data: [{ type: 'sankey', node: { label: ['Source', 'Left', 'Right'], pad: 20 }, link: { source: [0, 0], target: [1, 2], value: [3, 2] } }],
+      layout: { title: { text: 'Flows' } },
+    },
+  }
+}
+
+/**
  * A horizontal legend of twelve short names and one long one, beside a plain plot (final review I2): Plotly lays a
  * wrapped horizontal legend out in columns as wide as its widest item, so it draws taller than estimated.
  */

@@ -1,4 +1,5 @@
 import type { DemoRecipe } from '../serve'
+import * as body from './body'
 import * as cards from './cards'
 import * as collect from './collect'
 import * as commands from './commands'
@@ -8,7 +9,7 @@ import * as legend from './legend'
 import * as text from './text'
 
 export type { Check } from './helpers'
-export const checks = { ...cards, ...text, ...commands, ...legend, ...document, ...collect }
+export const checks = { ...body, ...cards, ...text, ...commands, ...legend, ...document, ...collect }
 
 /**
  * Every editor feature id's check and the demo it opens. The headless render tests and the headed
@@ -18,6 +19,13 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-select': { run: checks.editorSelect },
   'editor-swap-drag': { run: checks.editorSwapDrag },
   'editor-swap-keyboard': { run: checks.editorSwapKeyboard },
+  'editor-body-drag-swap': { run: checks.editorBodyDragSwap },
+  'editor-body-click-selects': { run: checks.editorBodyClickSelects },
+  'editor-body-drag-cancels': { run: checks.editorBodyDragCancels },
+  'editor-body-drag-spares': { run: checks.editorBodyDragSpares },
+  'editor-body-drag-pie': { run: checks.editorBodyDragPie, opts: { recipe: 'pies' } },
+  'editor-body-drag-nested': { run: checks.editorBodyDragNested, opts: { recipe: 'nested' } },
+  'editor-body-drag-native': { run: checks.editorBodyDragNative, opts: { recipe: 'native' } },
   'editor-add-action': { run: checks.editorAddAction },
   'editor-add-remove-replace': { run: checks.editorAddRemoveReplace },
   'editor-cards-follow-resize': { run: checks.editorCardsFollowResize },
