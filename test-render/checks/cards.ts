@@ -16,6 +16,24 @@ export async function editorSelect(page: Page) {
   expect(await page.locator(handle('p3')).getAttribute('aria-label')).toBe(GRIP_HELP('Panel B'))
   expect(await page.locator(handle('p2')).getAttribute('aria-label')).toBe(GRIP_HELP('Panel A, Treatment response'))
 }
+/** Every grip's box, and every drawn legend, legend scrollbar and colour bar box: what a grip must never cover (M2 gate). */
+const gripsAndGuides = (page: Page) => page.evaluate(() => {
+  const rect = (e: Element) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }
+  const guides = Array.from(document.querySelectorAll('.jsp-plot .infolayer .legend .bg, .jsp-plot .infolayer .legend .scrollbar, .jsp-plot .infolayer .colorbar .cbbg, .jsp-plot .infolayer .colorbar .cbfills'))
+  return { grips: Array.from(document.querySelectorAll('.jsp-handle')).map(rect), guides: guides.map(rect).filter(r => r.width > 0 && r.height > 0) }
+})
+const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+async function expectGripsClearOfGuides(page: Page) {
+  const { grips, guides } = await gripsAndGuides(page)
+  expect(grips.length).toBeGreaterThan(0)
+  expect(guides.length, 'the preset draws guides').toBeGreaterThan(0)
+  for (const [i, g] of grips.entries()) for (const [j, o] of guides.entries()) expect(overlaps(g, o), `grip ${i} clear of guide ${j}`).toBe(false)
+}
+/** Grips never cover a legend, its scrollbar or a colour bar (M2 gate; recipes 'scrolling' and 'bars'). */
+export async function editorGripClearOfGuides(page: Page) {
+  await expectGripsClearOfGuides(page)
+}
+
 /** A grip's name and tooltip: what the panel is, and how to select and move it (Task 6). */
 const GRIP_HELP = (name: string) => `${name}: click or press Enter to select; drag or press Alt+Arrow to move`
 
@@ -32,6 +50,7 @@ export async function editorGripVisible(page: Page) {
     expect(g.title, 'the tooltip says what the name says').toBe(g.label)
     expect(g.label).toMatch(/: click or press Enter to select; drag or press Alt\+Arrow to move$/)
   }
+  await expectGripsClearOfGuides(page)
   await page.keyboard.press('Shift') // keyboard modality, so focus shows its ring
   await page.locator(handle('p2')).focus()
   expect(await page.locator(handle('p2')).evaluate(h => getComputedStyle(h).outlineStyle)).not.toBe('none')

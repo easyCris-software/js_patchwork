@@ -92,12 +92,67 @@ export async function editorStaleCallbackIgnored(page: Page) {
   expect(await told(page)).toEqual([])
 }
 
+/**
+ * Unpainted space inside a plotting area is body too (M2 gate): Plotly's svg ignores the pointer there, so the press
+ * lands on its container. A press in the empty corner of a pie's rectangle moves the pie (recipe 'pies').
+ */
+export async function editorBodyDragUnpainted(page: Page) {
+  const corner = await bodyOf(page, 'p2', 0.03, 0.03)
+  expect(await page.evaluate(({ x, y }) => !document.elementFromPoint(x, y)?.closest('.pielayer'), corner), 'the corner is empty').toBe(true)
+  await afterRender(page, async () => dragBody(page, corner, await bodyOf(page, 'p3', 0.5, 0.5)))
+  expect(await panelOrder(page)).toEqual(['p3', 'p2', 'p4'])
+}
+
+/**
+ * A plot drag ends cleanly when the mode changes or the editor is destroyed under it: no preview, no highlight, no
+ * swap and no error (M2 gate). In Explore a grip drag a redraw cuts off still says so.
+ */
+export async function editorBodyDragCleanup(page: Page) {
+  const recipe = await recipeJson(page)
+  await dragBody(page, await bodyOf(page, 'p2'), await bodyOf(page, 'p4'), {
+    during: async () => {
+      expect(await page.locator('.jsp-preview').count()).toBe(1)
+      await afterRender(page, () => page.evaluate(() => __editor.setMode('explore')))
+      await noDrag(page)
+    },
+  })
+  await settle(page)
+  expect(await recipeJson(page), 'a mode change mid-drag swaps nothing').toBe(recipe)
+  // Explore: a moved grip drag cut by a redraw raises move-reverted.
+  await recordTold(page)
+  const grip = (await page.locator('.jsp-card[data-slot-id="p2"] .jsp-handle').boundingBox())!, to = await bodyOf(page, 'p4')
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2); await page.mouse.down()
+  await page.mouse.move(to.x, to.y, { steps: 8 })
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.setPanelTitle(r, 'p3', 'Redrawn'), 'title')))
+  await page.mouse.up(); await settle(page)
+  expect(await told(page)).toEqual([['move-reverted', 'That move could not be saved; drag it again.']])
+  // Destroyed mid-drag: the drag's listeners and preview go with the editor.
+  await afterRender(page, () => page.evaluate(() => __editor.setMode('arrange')))
+  await dragBody(page, await bodyOf(page, 'p2'), await bodyOf(page, 'p4'), {
+    during: async () => { await page.evaluate(() => __editor.destroy()); await noDrag(page) },
+  })
+  expect(await page.evaluate(() => document.querySelectorAll('.jsp-overlay, .jsp-moving, .jsp-arrange').length)).toBe(0)
+}
+
+/** A sunburst drags by its body too (M2 gate; recipe 'native': p4 is a sunburst). */
+export async function editorBodyDragSunburst(page: Page) {
+  const from = await bodyOf(page, 'p4', 0.5, 0.5)
+  expect(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.sunburstlayer'), from), 'the press lands on the sunburst').toBe(true)
+  await afterRender(page, async () => dragBody(page, from, await bodyOf(page, 'p2')))
+  expect(await panelOrder(page)).toEqual(['p4', 'p3', 'p2'])
+}
+
 /** A drag from A's body onto C's swaps them in one undo step, with a preview, no redraw mid-drag and no zoom. */
 export async function editorBodyDragSwap(page: Page) {
   const before = await page.evaluate(() => ({ calls: __reactCalls, recipe: JSON.stringify(__editor.recipe) }))
   const ranges = await rangesOf(page, 'p2')
-  await afterRender(page, async () => dragBody(page, await bodyOf(page, 'p2'), await bodyOf(page, 'p4'), {
+  // The visible cue (M2 gate): a grab cursor over a plot's body while arranging, grabbing while moving.
+  const cursorAt = (p: Point) => page.evaluate(({ x, y }) => getComputedStyle(document.elementFromPoint(x, y)!).cursor, p)
+  const start = await bodyOf(page, 'p2')
+  expect(await cursorAt(start)).toBe('grab')
+  await afterRender(page, async () => dragBody(page, start, await bodyOf(page, 'p4'), {
     during: async () => {
+      expect(await cursorAt(await bodyOf(page, 'p3')), 'grabbing while moving').toBe('grabbing')
       expect(await page.locator('.jsp-preview').count(), 'a preview follows the pointer').toBe(1)
       expect(await page.locator('.jsp-card.jsp-drop-target').count(), 'the plot under the pointer is highlighted').toBe(1)
       expect(await page.evaluate(() => __reactCalls), 'nothing redraws mid-drag').toBe(before.calls)
@@ -109,6 +164,8 @@ export async function editorBodyDragSwap(page: Page) {
   expect(await savedZooms(page)).toBe(0)
   await afterRender(page, () => page.evaluate(() => __editor.undo()))
   expect(await recipeJson(page), 'one undo step').toBe(before.recipe)
+  await explore(page)
+  expect(await cursorAt(await bodyOf(page, 'p2')), 'no grab cue in Explore').not.toBe('grab')
 }
 
 /** A click on a plot's body selects it (Shift adds); after a drag only the drag's own click is swallowed. */
@@ -214,7 +271,7 @@ export async function editorBodyDragNative(page: Page) {
   expect(await panelOrder(page)).toEqual(order)
   // The WebGL plot drags by its body; the sankey's grip still moves it.
   await afterRender(page, async () => dragBody(page, await bodyOf(page, 'p2'), await bodyOf(page, 'p3')))
-  expect(await panelOrder(page)).toEqual(['p3', 'p2'])
+  expect(await panelOrder(page)).toEqual(['p3', 'p2', 'p4'])
   await dragHandle(page, 'p3', 'p2')
-  expect(await panelOrder(page)).toEqual(['p2', 'p3'])
+  expect(await panelOrder(page)).toEqual(['p2', 'p3', 'p4'])
 }

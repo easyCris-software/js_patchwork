@@ -140,6 +140,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     overlayApi.update({
       area: plotArea(plotDiv), slots: meta.slots, labels, selection,
       bodies: Object.fromEntries(meta.panels.filter(p => !native.has(p.id)).map(p => [p.id, p.rect])),
+      plots: Object.fromEntries(meta.panels.map(p => [p.id, p.rect])),
       ...(view.recipe.root.children.length === 0 && { emptyRoot: view.recipe.root.id }),
     })
   }

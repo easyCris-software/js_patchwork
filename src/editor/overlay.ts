@@ -14,6 +14,11 @@ export interface OverlayView {
    * placed panel except those whose plots keep their own drags (sankey, parcoords, parcats).
    */
   bodies?: Record<string, Rect>
+  /**
+   * Every placed panel's plotting rectangle. A panel's grip sits just inside its plotting area's top-right corner, so
+   * it never covers a legend, colour bar or scrollbar in the guide strip beside it (M2 gate).
+   */
+  plots?: Record<string, Rect>
 }
 
 export interface OverlayHandlers {
@@ -47,10 +52,9 @@ const CSS = `
 .jsp-overlay .jsp-add:hover, .jsp-overlay .jsp-add:focus-visible { border-color: #1a73e8; color: #1a73e8; }
 .jsp-overlay.jsp-text-mode { cursor: crosshair; }
 .jsp-overlay .jsp-preview { position: absolute; pointer-events: none; border: 2px solid #1a73e8; border-radius: 4px; background: rgba(26, 115, 232, 0.15); }
-.jsp-arrange > .jsp-plot { touch-action: none; }
 .jsp-arrange > .jsp-plot .draglayer .nsewdrag, .jsp-arrange > .jsp-plot .pielayer, .jsp-arrange > .jsp-plot .funnelarealayer,
-.jsp-arrange > .jsp-plot .sunburstlayer, .jsp-arrange > .jsp-plot .treemaplayer, .jsp-arrange > .jsp-plot .iciclelayer { cursor: grab !important; }
-.jsp-moving, .jsp-moving * { cursor: grabbing !important; user-select: none; }
+.jsp-arrange > .jsp-plot .sunburstlayer, .jsp-arrange > .jsp-plot .treemaplayer, .jsp-arrange > .jsp-plot .iciclelayer { cursor: grab !important; touch-action: none; }
+.jsp-arrange.jsp-moving > .jsp-plot.js-plotly-plot *, .jsp-moving { cursor: grabbing !important; user-select: none; }
 `
 /**
  * Where a press can start moving a plot by its body (Task 5): Plotly's cartesian plotting-area drag layer and the
@@ -60,8 +64,11 @@ const CSS = `
  */
 const BODY = '.draglayer .nsewdrag, .pielayer, .funnelarealayer, .sunburstlayer, .treemaplayer, .iciclelayer'
 const NOT_BODY = '.infolayer, .legend, .colorbar, .annotation, .modebar, .updatemenu-container, .slider-container, .rangeslider-container, .rangeselector, .jsp-overlay'
-/** Unpainted space: the figure's own background under a body's plotting rectangle. */
-const UNPAINTED = 'svg.main-svg, .bglayer rect, rect.bg'
+/**
+ * Unpainted space: the figure's own background under a body's plotting rectangle. Plotly's svg ignores the pointer, so
+ * a press there lands on its container div (M2 gate, measured on both bundles).
+ */
+const UNPAINTED = '.svg-container, svg.main-svg, .bglayer rect, rect.bg'
 
 type Box = { left: number; top: number; width: number; height: number }
 const contains = (b: Box, x: number, y: number) => x >= b.left && x <= b.left + b.width && y >= b.top && y <= b.top + b.height
@@ -166,12 +173,21 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     const id = [...bodies].find(([, b]) => contains(b, p.x, p.y))?.[0]
     if (id === undefined) return
     beginDrag(id, e, boxes.get(id) ?? bodies.get(id)!)
+    claimPress = true
+    setTimeout(() => { claimPress = false }, 0)
   }
   host?.addEventListener('pointerdown', onBodyDown, true)
+  // The mouse press that follows a body press is the editor's (M2 gate): with the axes locked Plotly's own zoom drag
+  // does nothing, but it would cover the page while dragging and outlive a destroy. Hover (mouse moves) and slice and
+  // point clicks (click events) still reach Plotly.
+  let claimPress = false
+  const onBodyMouseDown = (e: MouseEvent) => { if (claimPress) { claimPress = false; e.stopPropagation() } }
+  host?.addEventListener('mousedown', onBodyMouseDown, true)
   const setArrange = (on: boolean) => {
+    const was = arranging
     arranging = on
     host?.classList.toggle('jsp-arrange', on)
-    if (!on) endDrag()
+    if (was && !on) endDrag() // only a switch to Explore ends a drag; a refresh in Explore leaves a grip drag to update()
   }
 
   const nearest = (id: string, [dx, dy]: [number, number]) => {
@@ -294,6 +310,12 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
           cards.set(slot.id, card)
           const label = view.labels[slot.id] ?? (slot.kind === 'spacer' ? `Blank ${slot.id}: ${MOVE_HELP}` : `Panel ${slot.id}: ${GRIP_HELP}`)
           const handle = makeHandle(slot.id, label, box)
+          const plot = view.plots?.[slot.id]
+          if (plot !== undefined) {
+            const inner = boxOf(plot)
+            handle.style.right = `${box.left + box.width - (inner.left + inner.width) + 2}px`
+            handle.style.top = `${inner.top - box.top + 2}px`
+          }
           card.append(handle)
           if (slot.id === focusKey) refocus = handle
           const at = view.selection.indexOf(slot.id)
@@ -326,6 +348,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
       setTextMode(false)
       host?.classList.remove('jsp-arrange')
       host?.removeEventListener('pointerdown', onBodyDown, true)
+      host?.removeEventListener('mousedown', onBodyMouseDown, true)
       window.removeEventListener('click', onClickCapture, true)
       root.removeEventListener('pointerdown', onTextPointerDown, true)
       root.removeEventListener('click', onTextClick, true)

@@ -61,7 +61,7 @@
       wrapped: [() => api.createRecipe(['w', 'o']), wrappedLegendSources],
       scrolling: [() => api.createRecipe(['n', 'o']), scrollingLegendSources],
       // A WebGL scatter and a sankey, for body drags and native interactions (editor usability, Task 5).
-      native: [() => api.createRecipe(['w', 's']), nativeSources],
+      native: [() => api.createRecipe(['w', 's', 'u']), nativeSources],
       // Four copies of one framed plot, for axis collection (axis-collection plan, Task 10).
       collect: [() => api.createRecipe(['f', 'f', 'f', 'g'], { ncol: 2 }), collectSources],
       // A row of two rows, g2 collecting and g5 not, for the size commands (Task 13).

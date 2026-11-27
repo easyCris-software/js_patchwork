@@ -122,6 +122,10 @@ export function nativeSources() {
       data: [{ type: 'sankey', node: { label: ['Source', 'Left', 'Right'], pad: 20 }, link: { source: [0, 0], target: [1, 2], value: [3, 2] } }],
       layout: { title: { text: 'Flows' } },
     },
+    u: {
+      data: [{ type: 'sunburst', labels: ['All', 'A', 'B', 'A1', 'A2'], parents: ['', 'All', 'All', 'A', 'A'], values: [10, 6, 4, 3, 3], branchvalues: 'total' }],
+      layout: { title: { text: 'Parts' } },
+    },
   }
 }
 
