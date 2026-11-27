@@ -9,6 +9,7 @@
     body { margin: 0; font-family: system-ui, sans-serif; background: #fff; }
     #toolbar { display: flex; gap: 6px; padding: 6px 8px; }
     /* A fixed height: a message that appears or clears never moves the figure under the pointer mid-click (M1 gate). */
+    #toolbar button[aria-pressed="true"] { background: #e8f0fe; border: 1px solid #1a73e8; }
     #status { margin: 0 8px 6px; height: 2.6em; overflow-y: auto; font: 13px/1.3 system-ui, sans-serif; color: #333; }
     #editor { width: 960px; height: 640px; }
   </style>
@@ -165,14 +166,20 @@
         report(ed().collectAxes(target.layout.axes === 'collect' ? undefined : 'collect', target.layout.axisTitles))
       })
       collectButton.addEventListener('mouseenter', () => { collectButton.title = `Collect axes on ${collectTarget().id}` })
-      // Arrange (the default) moves panels and guides; Explore zooms and pans, saving each zoom.
-      const modeButton = button('Explore', () => {
-        ed().setMode(ed().mode === 'arrange' ? 'explore' : 'arrange')
+      // Two buttons show which mode is on (aria-pressed): Arrange (the default) moves plots, legends and text;
+      // Explore zooms and pans, saving each zoom, and shows and hides series from the legend (editor usability, Task 8).
+      const useMode = mode => {
+        if (ed().mode !== mode) ed().setMode(mode)
         showMode()
-        show(ed().mode === 'arrange' ? 'Arrange: drag a plot to move it.' : 'Explore: drag to zoom and pan; zooms are saved.')
-      })
-      // The button names the mode a click switches to.
-      const showMode = () => { modeButton.textContent = ed().mode === 'arrange' ? 'Explore' : 'Arrange' }
+        show(mode === 'arrange' ? 'Arrange: drag a plot to move it.' : 'Explore: drag to zoom and pan; zooms are saved.')
+      }
+      const arrangeButton = button('Arrange', () => useMode('arrange'))
+      const exploreButton = button('Explore', () => useMode('explore'))
+      const showMode = () => {
+        arrangeButton.setAttribute('aria-pressed', String(ed().mode === 'arrange'))
+        exploreButton.setAttribute('aria-pressed', String(ed().mode === 'explore'))
+      }
+      showMode()
       button('Save', () => {
         window.__saved = JSON.stringify(ed().recipe)
         reopenButton.disabled = false

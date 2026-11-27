@@ -53,15 +53,27 @@ describe.each(['plotly2', 'plotly4'])('arranging and exploring with %s', bundle 
     expect(await tips()).toBe(false)
   }))
 
-  it("the demo's mode button names the mode a click switches to, also after Reopen (reviewers A and B)", () => withEditor(bundle, async page => {
-    const toggle = page.locator('#toolbar button', { hasText: /^(Explore|Arrange)$/ })
-    expect(await toggle.textContent()).toBe('Explore')
-    await afterRender(page, () => toggle.click())
-    expect(await toggle.textContent()).toBe('Arrange')
+  it("the demo's Arrange and Explore buttons show which mode is on, across round trips and Reopen (editor usability, Task 8)", () => withEditor(bundle, async page => {
+    const arrange = page.getByRole('button', { name: 'Arrange', exact: true }), explore = page.getByRole('button', { name: 'Explore', exact: true })
+    const state = async () => ({
+      mode: await page.evaluate(() => (window as any).__editor.mode),
+      arrange: await arrange.getAttribute('aria-pressed'), explore: await explore.getAttribute('aria-pressed'),
+      modebar: await page.locator('.jsp-plot .modebar').count(),
+    })
+    expect(await state()).toEqual({ mode: 'arrange', arrange: 'true', explore: 'false', modebar: 0 })
+    for (let round = 0; round < 2; round++) {
+      await afterRender(page, () => explore.click())
+      expect({ ...(await state()), modebar: undefined }).toEqual({ mode: 'explore', arrange: 'false', explore: 'true', modebar: undefined })
+      expect(await buttons(page), "Explore keeps Plotly's navigation").toContain('Zoom')
+      expect(await page.getByRole('status').textContent()).toBe('Explore: drag to zoom and pan; zooms are saved.')
+      await afterRender(page, () => arrange.click())
+      expect(await state()).toEqual({ mode: 'arrange', arrange: 'true', explore: 'false', modebar: 0 })
+      expect(await page.getByRole('status').textContent()).toBe('Arrange: drag a plot to move it.')
+    }
+    await afterRender(page, () => explore.click())
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await afterRender(page, () => page.getByRole('button', { name: 'Reopen', exact: true }).click())
-    expect(await page.evaluate(() => (window as any).__editor.mode)).toBe('arrange')
-    expect(await toggle.textContent()).toBe('Explore')
+    expect(await state(), 'a reopened editor arranges').toEqual({ mode: 'arrange', arrange: 'true', explore: 'false', modebar: 0 })
   }))
 
   it('opens exploring when asked, and refuses a mode it does not know', () => withEditor(bundle, async page => {
