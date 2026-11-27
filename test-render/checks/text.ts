@@ -121,6 +121,27 @@ export async function editorLayoutTextSnapsBack(page: Page) {
   expect(await page.evaluate(() => JSON.stringify(__editor.recipe))).toBe(recipe)
 }
 
+/**
+ * A dragged caption or subtitle stays in place and says so, once, in a move-reverted warning the status line shows
+ * (editor usability, Task 7).
+ */
+export async function editorFixedTextExplains(page: Page) {
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.setFigureText(r, { subtitle: 'Sub', caption: 'Cap' }), 'setup')))
+  await page.evaluate(() => { (window as any).__told = []; __editor.on('warning', (w: any) => (window as any).__told.push([w.code, w.message])) })
+  const recipe = await page.evaluate(() => JSON.stringify(__editor.recipe))
+  for (const [text, kind] of [['Cap', 'caption'], ['Sub', 'subtitle']] as const) {
+    await page.evaluate(() => { (window as any).__told = [] })
+    const at = (await textCentre(page, text))!
+    await afterRender(page, async () => {
+      await page.mouse.move(at.x, at.y); await page.mouse.down()
+      await page.mouse.move(at.x + 60, at.y - 40, { steps: 6 }); await page.mouse.up()
+    })
+    expect(await page.evaluate(() => (window as any).__told)).toEqual([['move-reverted', `The ${kind} stays in place.`]])
+    expect(await page.getByRole('status').textContent()).toContain(`The ${kind} stays in place.`)
+    expect(await page.evaluate(() => JSON.stringify(__editor.recipe))).toBe(recipe)
+  }
+}
+
 /** An edited tag reverts, with a tags-follow-order warning. */
 export async function editorTagReverts(page: Page) {
   const recipe = await page.evaluate(() => JSON.stringify(__editor.recipe))

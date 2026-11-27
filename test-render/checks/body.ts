@@ -47,6 +47,51 @@ const noDrag = async (page: Page) => {
 /** Waits a render if one is pending, else returns: so a gesture that should change nothing can be checked. */
 const settle = (page: Page) => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
 
+/** Records every warning the editor emits from now on as [code, message]. */
+const recordTold = (page: Page) => page.evaluate(() => { (window as any).__told = []; __editor.on('warning', (w: any) => (window as any).__told.push([w.code, w.message])) })
+const told = (page: Page) => page.evaluate(() => (window as any).__told as Array<[string, string]>)
+
+/**
+ * A plot drag a redraw cuts off says so, once, and swaps nothing, even when released on another plot (Task 7; opened
+ * with `delay`).
+ */
+export async function editorDragInterrupted(page: Page) {
+  await recordTold(page)
+  const from = await bodyOf(page, 'p2'), to = await bodyOf(page, 'p4')
+  await page.mouse.move(from.x, from.y); await page.mouse.down()
+  await page.mouse.move(to.x, to.y, { steps: 8 })
+  expect(await page.locator('.jsp-preview').count()).toBe(1)
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.setPanelTitle(r, 'p3', 'Redrawn'), 'title')))
+  const after = await recipeJson(page)
+  expect(await page.locator('.jsp-preview').count(), 'the redraw ended the drag').toBe(0)
+  await page.mouse.move(to.x + 5, to.y + 5); await page.mouse.up()
+  await settle(page)
+  expect(await recipeJson(page), 'no swap').toBe(after)
+  expect(await told(page)).toEqual([['move-reverted', 'That move could not be saved; drag it again.']])
+}
+
+/**
+ * A Plotly callback from a superseded render changes nothing and announces nothing: no edit, no extra render and no
+ * warning (Task 7; opened with `delay`).
+ */
+export async function editorStaleCallbackIgnored(page: Page) {
+  await recordTold(page)
+  const calls = await page.evaluate(() => __reactCalls)
+  const outcome = await page.evaluate(async () => {
+    const gate = window.__armNextRender()
+    __editor.apply((r: any) => __api.setPanelTitle(r, 'p2', 'Held'), 'title')
+    await gate.started
+    gate.oldRelayout({ 'legend2.x': 0.2, 'legend2.y': 0.2, 'annotations[0].x': 0.9 })
+    const rendered = new Promise<void>(done => { const off = __editor.on('render', () => { off(); done() }) })
+    gate.release(); await rendered
+    return { title: __api.findPanel(__editor.recipe, 'p2').title, legend: __api.findPanel(__editor.recipe, 'p4').legend ?? null, canUndo: __editor.canUndo }
+  })
+  await settle(page)
+  expect(outcome).toEqual({ title: 'Held', legend: null, canUndo: true })
+  expect(await page.evaluate(() => __reactCalls), 'one render, for the title').toBe(calls + 1)
+  expect(await told(page)).toEqual([])
+}
+
 /** A drag from A's body onto C's swaps them in one undo step, with a preview, no redraw mid-drag and no zoom. */
 export async function editorBodyDragSwap(page: Page) {
   const before = await page.evaluate(() => ({ calls: __reactCalls, recipe: JSON.stringify(__editor.recipe) }))

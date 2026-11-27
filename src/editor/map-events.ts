@@ -134,6 +134,9 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
   let coalesceKey: string | undefined
   let revert = false
   const note = (c: string) => { if (cause === '') cause = c }
+  /** A move a person made that cannot be kept says so, once per event (editor usability, Task 7). */
+  const reverted = (message: string) => { if (!warnings.some(w => w.code === 'move-reverted' && w.message === message)) warnings.push({ code: 'move-reverted', message }) }
+  const UNSAVED = 'That move could not be saved; drag it again.'
 
   const layoutChanges = event.type === 'relayout' ? event.data : event.type === 'update' ? event.data.layout ?? {} : {}
   const restyle = event.type === 'restyle' ? event.data : event.type === 'update' ? event.data.data : undefined
@@ -224,7 +227,7 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
         if (text !== undefined) { note('edit-text'); ops.push(r => setPanelTitle(r, owner.panel, textOrNull)) }
         break
       case 'subtitle': case 'caption':
-        if (moved) revert = true
+        if (moved) { revert = true; reverted(`The ${owner.kind} stays in place.`) }
         if (text !== undefined) { note('edit-text'); ops.push(r => setFigureText(r, { [owner.kind]: textOrNull })) }
         break
       case 'tag':
@@ -234,7 +237,7 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
       case 'axis-title': {
         // A collected run's shared title (axis collection, Task 12): it is placed by compose, so a move snaps back;
         // its text is every member's axis title, edited as one step.
-        if (moved) revert = true
+        if (moved) { revert = true; reverted('A shared axis title stays in place.') }
         const run = (meta.collectedAxes ?? []).find(c => c.id === owner.run)
         if (text !== undefined && run) { note('axis-title'); ops.push(r => run.members.reduce((acc, m) => setAxisTitle(acc, m.panel, m.axis, textOrNull), r)) }
         break
@@ -365,7 +368,7 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     revert = true
     const owner = meta.legends.find(l => l.id === id)?.owner
     const ownerId = owner === undefined ? undefined : owner.kind === 'panel' ? owner.panel : owner.composition ?? undefined
-    if (bounds === undefined || ownerId === undefined) continue
+    if (bounds === undefined || ownerId === undefined) { reverted(UNSAVED); continue }
     const shown = isObj(ctx.figure.layout[id]) ? (ctx.figure.layout[id] as Obj) : {}
     const page = (letter: 'x' | 'y') => clamp(finiteNumber(drop[letter]) ? toPage(letter, drop[letter], bounds) : shownPage(letter, shown, bounds))
     const at: GuidePosition = { x: page('x'), y: page('y'), ...resolveAnchors('legend', shown) }
@@ -378,7 +381,7 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     for (const [host, drop] of barDrops) {
       indices.forEach((traceIndex, k) => {
         const owner = meta.traces[traceIndex], source = owner && sourceOf(owner.panel), trace = ctx.figure.data[traceIndex]
-        if (bounds === undefined || !owner || !source || !trace) return
+        if (bounds === undefined || !owner || !source || !trace) { reverted(UNSAVED); return }
         const container = host === '' ? trace : trace[host]
         const shown = isObj(container) && isObj(container.colorbar) ? (container.colorbar as Obj) : {}
         const reported = (letter: 'x' | 'y') => { const v = drop[letter]; return Array.isArray(v) ? v[k % v.length] : v }
@@ -398,7 +401,7 @@ export function mapEvent(event: PlotlyEvent, ctx: MapContext): MappedEvent {
     const owner = recorded === undefined ? undefined : { panel: recorded.panel, id: recorded.axis }
     const axis = isObj(ctx.figure.layout[out]) ? (ctx.figure.layout[out] as Obj) : {}
     const shown = isObj(axis.colorbar) ? (axis.colorbar as Obj) : {}
-    if (bounds === undefined || owner === undefined) continue
+    if (bounds === undefined || owner === undefined) { reverted(UNSAVED); continue }
     const page = (letter: 'x' | 'y') => clamp(finiteNumber(drop[letter]) ? toPage(letter, drop[letter], bounds) : shownPage(letter, shown, bounds))
     const at: GuidePosition = { x: page('x'), y: page('y'), ...resolveAnchors('bar', shown) }
     const { panel, id } = owner

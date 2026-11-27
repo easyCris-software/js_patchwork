@@ -52,6 +52,8 @@ export type ComposeWarningCode =
   | 'dropped-panels' | 'figure-key-conflict' | 'nested-annotation-ignored'
   | 'missing-source' | 'stale-override' | 'link-skipped' | 'sizes-not-equal' | 'tags-follow-order' | 'titles-differ' | 'render-failed'
   | 'guides-crowded' | 'legends-merged' | 'axes-kept' | 'margin-capped'
+  /** Raised by the editor only: a move a person made could not be kept, and the figure shows why (editor usability §2). */
+  | 'move-reverted'
 export interface ComposeWarning { code: ComposeWarningCode; message: string; panels?: string[] }
 export interface ComposeOptions {
   gap?: { x?: number; y?: number }

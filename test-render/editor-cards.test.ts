@@ -6,7 +6,8 @@ useBrowser()
 
 const IDS = ['editor-select', 'editor-swap-drag', 'editor-swap-keyboard', 'editor-add-action', 'editor-add-remove-replace', 'editor-cards-follow-resize', 'editor-zoom-inside-plot',
   'editor-body-drag-swap', 'editor-body-click-selects', 'editor-body-drag-cancels', 'editor-body-drag-spares', 'editor-body-drag-pie',
-  'editor-body-drag-nested', 'editor-body-drag-native', 'editor-grip-visible']
+  'editor-body-drag-nested', 'editor-body-drag-native', 'editor-grip-visible',
+  'editor-drag-interrupted', 'editor-stale-callback-ignored']
 
 describe.each(['plotly2', 'plotly4'])('editor cards with %s', bundle => {
   for (const id of IDS) it(id, () => withEditor(bundle, EDITOR_CHECKS[id]!.run, EDITOR_CHECKS[id]!.opts))

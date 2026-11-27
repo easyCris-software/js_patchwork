@@ -95,6 +95,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     select: (id, add) => api.select([id], { add }),
     add: (into, at) => { if (confirmed()) emit('add', { into, at }) },
     text: (px, py) => addTextAt(px, py),
+    interrupted: () => emit('warning', { code: 'move-reverted', message: 'That move could not be saved; drag it again.' }),
   })
   /**
    * Adds a note reading "Text" where add-text mode was clicked: a panel note in panel-local coordinates when

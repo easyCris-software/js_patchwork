@@ -24,6 +24,8 @@ export interface OverlayHandlers {
   add(into: string, at: number): void
   /** Add-text mode: a click at overlay pixel (x, y). */
   text(x: number, y: number): void
+  /** A plot drag already under way was ended by a redraw; nothing was moved (editor usability, Task 7). */
+  interrupted(): void
 }
 
 const DRAG_START_PX = 4
@@ -267,7 +269,10 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     update(view) {
       const focused = layer.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null
       const focusKey = focused?.closest<HTMLElement>('.jsp-card')?.dataset.slotId ?? (focused?.dataset.into !== undefined ? `${focused.dataset.into}@${focused.dataset.at}` : undefined)
+      // A redraw moves the cards under a drag already under way: end it, and say so.
+      const cut = drag?.moved === true
       endDrag()
+      if (cut) handlers.interrupted()
       layer.replaceChildren()
       boxes = new Map()
       cards = new Map()
