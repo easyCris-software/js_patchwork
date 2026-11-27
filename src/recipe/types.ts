@@ -81,7 +81,8 @@ export interface RecipePanel {
 }
 /**
  * A panel title's left-bottom anchor, relative to that occurrence's plotting rectangle: x rightwards and y upwards,
- * 0 to 1 across it (a title above the plot has y over 1). Compose keeps the anchor inside the panel's cell.
+ * 0 to 1 across it. Compose draws the anchor inside the panel's cell (the plot and its guide strips), so a stored value
+ * past it is drawn at its edge; the title's text runs upward and rightward from the anchor.
  */
 export interface TitlePosition { x: number; y: number }
 export interface AxisOverride {

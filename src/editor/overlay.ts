@@ -130,8 +130,10 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
    * does nothing (pressed mid-redraw) leaves focus where the next redraw puts it, never on whatever took that place.
    */
   const remove = (id: string, box: Box) => {
+    // A refused press (a repeat, or a second click, before the redraw) keeps the place an earlier removal set.
+    const earlier = refocusAt
     refocusAt = centre(box)
-    if (!handlers.remove(id)) refocusAt = undefined
+    if (!handlers.remove(id)) refocusAt = earlier
   }
   /** Where a dragged node would land: a card, or for a panel an empty cell too (Task 11). */
   const targetAt = (x: number, y: number, from: string) => {

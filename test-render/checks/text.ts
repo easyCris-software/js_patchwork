@@ -159,6 +159,13 @@ export async function editorTitleKeptInside(page: Page) {
     await page.mouse.move(c.x, c.y); await page.mouse.down()
     await page.mouse.move(to.x, to.y, { steps: 8 }); await page.mouse.up()
   })
+  // A sideways move that drifts a pixel up past the top edge is simply stored, with no message (final review).
+  await drop({ x: c.x + 80, y: c.y - 1 })
+  nearBox(await textBox(page, 'Treatment response'), { x: t0.x + 80, y: t0.y }, 'a sideways move with a pixel of drift')
+  expect(await page.getByRole('status').textContent(), 'no message for a pixel').not.toContain(KEPT)
+  expect((await titleState(page, 'p2')).stored?.y).toBeCloseTo(1, 9)
+  await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
+  nearBox(await textBox(page, 'Treatment response'), t0, 'back at its corner after Undo')
   await drop({ x: c.x, y: c.y - 40 })
   nearBox(await textBox(page, 'Treatment response'), t0, 'a drag straight up snaps back')
   expect((await titleState(page, 'p2')).stored).toBeUndefined()

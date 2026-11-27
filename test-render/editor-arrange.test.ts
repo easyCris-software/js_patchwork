@@ -148,6 +148,19 @@ describe.each(['plotly2', 'plotly4'])('arranging and exploring with %s', bundle 
     // Plotly's logo link is neither an export nor a cloud control, and this host leaves displaylogo on.
     expect(listed.titles.filter(t => !t.startsWith('Produced with Plotly')), "the host's list, less the native export").toEqual(['Zoom', 'Pan'])
     expect(listed.link, 'no cloud link').not.toMatch(/edit chart/i)
+
+    // Nor does asking Plotly to add them to its own groups (final review).
+    const added = await page.evaluate(async cloud => {
+      const w = window as any, host = document.createElement('div'); host.style.cssText = 'width:600px;height:400px'; document.body.append(host)
+      const editor = w.__createEditor(host, { plotly: w.Plotly, recipe: w.__api.createRecipe(['a']), sources: w.__sources, mode: 'explore',
+        plotlyConfig: { modeBarButtonsToAdd: ['toImage', cloud] } })
+      await new Promise<void>(done => { const off = editor.on('render', () => { off(); done() }) })
+      const titles = Array.from(host.querySelectorAll('.modebar-btn')).map(b => b.getAttribute('data-title') ?? '')
+      editor.destroy(); host.remove()
+      return titles
+    }, cloud)
+    expect(added).toContain('Zoom')
+    expect(added.filter(t => camera.test(t) || share.test(t)), 'no camera or Share added back').toEqual([])
   }))
 
   it('explores on request: zoom comes back, is saved, and arranging locks it again', () => withEditor(bundle, async page => {

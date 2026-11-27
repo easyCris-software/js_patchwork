@@ -79,6 +79,18 @@ export async function editorRemoveWhileDrawing(page: Page) {
   await afterRender(page, () => page.evaluate(() => (window as any).__gate.release()))
   expect(await children(page), 'the Delete during the redraw removed nothing').toEqual(['panel p3', 'panel p2', 'panel p4'])
   expect(await page.evaluate(() => document.activeElement?.closest('.jsp-card')?.getAttribute('data-slot-id')), 'focus stays with B').toBe('p3')
+
+  // A Delete held down repeats while its removal is still drawing: the repeat removes nothing more, and focus still
+  // lands on the blank the removal left (final review).
+  await page.evaluate(() => { const gate = (window as any).__holdNextRender(); (window as any).__gate = gate })
+  await page.keyboard.press('Delete')
+  await page.evaluate(() => (window as any).__gate.started)
+  await page.keyboard.press('Delete')
+  await afterRender(page, () => page.evaluate(() => (window as any).__gate.release()))
+  const after = await children(page)
+  expect(after.filter(c => c.startsWith('panel')), 'one plot removed').toEqual(['panel p2', 'panel p4'])
+  const blank = after.find(c => c.startsWith('spacer'))!.split(' ')[1]
+  expect(await page.evaluate(() => document.activeElement?.closest('.jsp-card')?.getAttribute('data-slot-id')), 'focus on the blank').toBe(blank)
 }
 
 /**
