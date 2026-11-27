@@ -161,8 +161,14 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   const userConfig = options.plotlyConfig ?? {}
   /** Navigation buttons that would only fight a locked axis or start a selection while arranging. */
   const NAVIGATION = ['zoom2d', 'pan2d', 'select2d', 'lasso2d', 'zoomIn2d', 'zoomOut2d', 'autoScale2d']
+  /**
+   * Plotly's own camera and its cloud controls (Plotly 4 shows "Share chart..." by default, uploading the figure). The
+   * editor's one publication export is `exportImage`, which draws the canonical figure without editor chrome, so these
+   * are removed in every mode, whatever the host's config asks for (editor usability §5, Task 16).
+   */
+  const NATIVE_EXPORT = ['toImage', 'sendDataToCloud', 'sendChartToCloud', 'editInChartStudio']
   // Arrange hides the modebar: with the axes locked its remaining buttons do nothing useful, and it covered the
-  // top-right grip (Task 6). Explore keeps the host's own modebar settings.
+  // top-right grip (Task 6). Explore keeps the host's own modebar settings, less Plotly's export and cloud buttons.
   const configFor = (m: EditorMode) => m === 'explore' ? config : {
     ...config, scrollZoom: false, displayModeBar: false, modeBarButtonsToRemove: [...config.modeBarButtonsToRemove, ...NAVIGATION],
   }
@@ -180,7 +186,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     doubleClick: 'autosize',
     // Plotly's tips ("Double-click on legend to isolate one trace") covered the toolbar and the legend (Task 6).
     showTips: false,
-    modeBarButtonsToRemove: [...((userConfig.modeBarButtonsToRemove as string[] | undefined) ?? []), 'resetScale2d'],
+    modeBarButtonsToRemove: [...((userConfig.modeBarButtonsToRemove as string[] | undefined) ?? []), 'resetScale2d', ...NATIVE_EXPORT],
   }
 
   /** The plot's pixel size (the element's content box): the figure's size unless the recipe fixes one. */

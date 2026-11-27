@@ -96,6 +96,45 @@ describe.each(['plotly2', 'plotly4'])('arranging and exploring with %s', bundle 
     expect(result).toEqual({ mode: 'explore', fixed: false, typo: 'TypeError: unknown editor mode "Explore": expected arrange or explore', leftover: 0 })
   }))
 
+  it("Explore offers no Plotly camera or cloud Share, keeps navigation and the host's own toolbar settings (editor usability, Task 16)", () => withEditor(bundle, async page => {
+    const camera = /download plot/i, share = /share|cloud|chart studio/i
+    // Bare Plotly is the host's business: Plotly 4 shows its Share button by default, Plotly 2 does not.
+    const bare = await page.evaluate(async () => {
+      const host = document.createElement('div'); host.style.cssText = 'width:400px;height:300px'; document.body.append(host)
+      const w = window as any
+      await w.Plotly.newPlot(host, [{ type: 'scatter', x: [1, 2], y: [1, 2] }], {})
+      const titles = Array.from(host.querySelectorAll('.modebar-btn')).map(b => b.getAttribute('data-title') ?? '')
+      w.Plotly.purge(host); host.remove()
+      return titles
+    })
+    expect(bare.some(t => camera.test(t)), 'bare Plotly has its camera').toBe(true)
+    expect(bare.some(t => share.test(t)), 'bare Plotly Share').toBe(bundle === 'plotly4')
+
+    for (let round = 0; round < 2; round++) {
+      await afterRender(page, () => page.evaluate(() => (window as any).__editor.setMode('explore')))
+      const titles = (await buttons(page)).map(t => t ?? '')
+      expect(titles, `round ${round}`).toEqual(expect.arrayContaining(['Zoom', 'Pan']))
+      expect(titles.filter(t => camera.test(t) || share.test(t)), `round ${round}: no camera or Share`).toEqual([])
+      await afterRender(page, () => page.evaluate(() => (window as any).__editor.setMode('arrange')))
+    }
+
+    // A host's own removals and settings stay, and asking for Plotly's Share brings no Share back.
+    const hosted = await page.evaluate(async () => {
+      const w = window as any, host = document.createElement('div'); host.style.cssText = 'width:600px;height:400px'; document.body.append(host)
+      const editor = w.__createEditor(host, { plotly: w.Plotly, recipe: w.__api.createRecipe(['a']), sources: w.__sources, mode: 'explore',
+        plotlyConfig: { modeBarButtonsToRemove: ['zoomIn2d'], displaylogo: false, showSendToCloud: true } })
+      await new Promise<void>(done => { const off = editor.on('render', () => { off(); done() }) })
+      const gd = host.querySelector('.jsp-plot') as any
+      const out = { titles: Array.from(host.querySelectorAll('.modebar-btn')).map(b => b.getAttribute('data-title') ?? ''), displaylogo: gd._context.displaylogo, logo: host.querySelectorAll('.modebar-btn--logo').length }
+      editor.destroy(); host.remove()
+      return out
+    })
+    expect(hosted.titles).toEqual(expect.arrayContaining(['Zoom', 'Pan']))
+    expect(hosted.titles, "the host's removal").not.toContain('Zoom in')
+    expect(hosted.titles.filter(t => camera.test(t) || share.test(t)), 'no camera or Share for a host either').toEqual([])
+    expect({ displaylogo: hosted.displaylogo, logo: hosted.logo }, "the host's own setting").toEqual({ displaylogo: false, logo: 0 })
+  }))
+
   it('explores on request: zoom comes back, is saved, and arranging locks it again', () => withEditor(bundle, async page => {
     const documentState = () => page.evaluate(() => { const ed = (window as any).__editor; return JSON.stringify([ed.recipe, ed.figure, ed.canUndo]) })
     const opened = await documentState()
