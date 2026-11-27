@@ -20,13 +20,16 @@ const TOLERANCE = 2
 type Rect = { x: number; y: number; width: number; height: number }
 const centre = (r: Rect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 })
 
-/** Every card's box with the title its grip names ("Panel A, Growth: …"); blanks have none. */
+/** Every card's box with the title its grip names ("Panel A, Growth: …"); a card with no plot title is a blank. */
 const cards = (page: Page) => page.evaluate(() => Array.from(document.querySelectorAll('.jsp-card')).map(card => {
   const r = card.getBoundingClientRect()
   const label = card.querySelector('.jsp-handle')?.getAttribute('aria-label') ?? ''
   const title = /^Panel [^,:]+, (.+?):/.exec(label)?.[1]
-  return { title, blank: card.querySelector('.jsp-add') !== null, x: r.x, y: r.y, width: r.width, height: r.height }
+  return { title, blank: title === undefined, x: r.x, y: r.y, width: r.width, height: r.height }
 }))
+const inside = (p: { x: number; y: number }, r: Rect) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+const disabled = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).isDisabled()
 /** Titles of the placed plots in reading order: top to bottom, then left to right. */
 async function visibleOrder(page: Page) {
   const placed = (await cards(page)).filter(c => c.title !== undefined)
@@ -128,13 +131,13 @@ export async function arrangeExampleWithVisibleControls(page: Page) {
   const hole = (await cards(page)).find(c => c.blank)
   expect(hole, 'Growth leaves an empty slot').toBeDefined()
 
-  // Move Counts into the hole: Counts' old slot is empty now, and Decline stays.
+  // Move Counts into the hole: Counts' old slot is empty now, and Decline stays. The slots can differ in size (Counts
+  // brings its legend strip), so placement is judged by overlap, not by matching centres.
   const countsBefore = await cardOf(page, 'Counts')
   await afterRender(page, () => drag(page, bodyPoint(countsBefore), centre(hole!)))
-  const countsAfter = await cardOf(page, 'Counts')
-  expectNear(centre(countsAfter), centre(hole!), 'Counts in the hole')
+  expect(inside(centre(await cardOf(page, 'Counts')), hole!), 'Counts sits in the hole').toBe(true)
   const blanks = (await cards(page)).filter(c => c.blank)
-  expect(blanks.some(b => Math.abs(centre(b).x - centre(countsBefore).x) <= TOLERANCE && Math.abs(centre(b).y - centre(countsBefore).y) <= TOLERANCE), 'Counts left a blank').toBe(true)
+  expect(blanks.some(b => overlaps(b, countsBefore)), 'Counts left a blank where it was').toBe(true)
   expect(await visibleOrder(page)).toEqual(['Decline', 'Counts'])
   await expectNoZoomOverrides(page)
 
@@ -152,22 +155,30 @@ export async function arrangeExampleWithVisibleControls(page: Page) {
   expectNear(l1, { x: l0.x - 50, y: l0.y + 40 }, 'the moved legend')
   expect(await visibleOrder(page)).toEqual(['Decline', 'Counts'])
 
-  // Undo the legend move, then Redo it: each is visible before reopening.
+  // Undo the legend move, then Redo it: each is visible before reopening, and the buttons and status say so.
   await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
   expectNear((await legendRect(page))!, l0, 'the legend after Undo')
+  expect(await statusText(page)).toBe('Undone.')
+  expect(await disabled(page, 'Redo')).toBe(false)
   await afterRender(page, () => page.getByRole('button', { name: 'Redo', exact: true }).click())
   expectNear((await legendRect(page))!, l1, 'the legend after Redo')
+  expect(await statusText(page)).toBe('Redone.')
+  expect(await disabled(page, 'Redo')).toBe(true)
 
   // Save and Reopen: a fresh history, the same recipe, and the title and legend where they were dropped.
   const saved = await page.evaluate(() => JSON.stringify((window as any).__editor.recipe))
   await page.getByRole('button', { name: 'Save', exact: true }).click()
+  expect(await statusText(page)).toBe('Saved.')
   await afterRender(page, () => page.getByRole('button', { name: 'Reopen', exact: true }).click())
+  expect(await statusText(page)).toBe('Reopened the saved figure.')
+  expect(await disabled(page, 'Undo'), 'Reopen starts a fresh history').toBe(true)
   expect(await page.evaluate(() => JSON.stringify((window as any).__editor.recipe))).toBe(saved)
   expectNear((await textRect(page, 'Counts'))!, t1, 'the title after Reopen')
   expectNear((await legendRect(page))!, l1, 'the legend after Reopen')
 
   // Export SVG: the download shows the title and legend where the screen does, without editor chrome.
   const svg = await exportSvg(page)
+  expect(await statusText(page)).toMatch(/^Export started: figure\.svg\.$/)
   expect(svg).not.toContain('Click to enter'); expect(svg).not.toContain('jsp-')
   const exported = await svgRects(page, svg, 'Counts'), origin = await plotOrigin(page)
   expect(exported.title, 'the exported title').not.toBeNull(); expect(exported.legend, 'the exported legend').not.toBeNull()

@@ -55,8 +55,12 @@ function projectedSizes(ctx: CommandContext, next: Recipe, warnings: ComposeWarn
 /** A value's JSON with object keys sorted, so equal fonts compare equal whatever their key order. */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v) =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v) ?? 'undefined'
-/** Tick labels and ticks axis collection hides on a run's other members: generated, not a plot's appearance. */
-const COLLECTED_KEYS: ReadonlySet<string> = new Set(['showticklabels', 'ticks'])
+/**
+ * Tick labels and ticks axis collection hides on a run's other members, and the tick styles Plotly then leaves
+ * undrawn (it resolves the font and angle only with labels, the length, width and colour only with ticks): generated,
+ * not a plot's appearance. A run's members already draw alike, or they would not have collected (M1 gate).
+ */
+const COLLECTED_KEYS: ReadonlySet<string> = new Set(['showticklabels', 'ticks', 'tickfont', 'tickangle', 'ticklen', 'tickwidth', 'tickcolor'])
 
 /**
  * Whether every target already draws the reference's appearance on the keys Match appearance copies for `parts`
@@ -94,10 +98,19 @@ function appearanceMatches(ctx: CommandContext, parts: ReadonlyArray<'text' | 'a
     }
   }
   if (parts.includes('text')) {
-    const titleAt = (panel: string) => meta.annotations.findIndex(o => o.kind === 'panel-title' && o.panel === panel)
-    const fontOf = (panel: string) => { const i = titleAt(panel); return i < 0 ? undefined : drawnAnnotationFont(ctx.gd, i) }
-    const wanted = fontOf(from!)
-    if (wanted === undefined || to.some(id => { const font = fontOf(id); return font === undefined || canonical(font) !== canonical(wanted) })) return false
+    // A panel title's font, when the panel draws a title. Where neither draws one there is no font to differ (M1 gate);
+    // where only one does, or a drawn title has no drawn font, a match cannot be established.
+    const titleOf = (panel: string) => {
+      const i = meta.annotations.findIndex(o => o.kind === 'panel-title' && o.panel === panel)
+      return i < 0 ? { drawn: false as const } : { drawn: true as const, font: drawnAnnotationFont(ctx.gd, i) }
+    }
+    const wanted = titleOf(from!)
+    if (wanted.drawn && wanted.font === undefined) return false
+    for (const id of to) {
+      const title = titleOf(id)
+      if (title.drawn !== wanted.drawn) return false
+      if (title.drawn && (title.font === undefined || canonical(title.font) !== canonical(wanted.drawn ? wanted.font : undefined))) return false
+    }
   }
   return true
 }
@@ -240,8 +253,9 @@ export const commands = {
       // Validate both halves, then write only the half that differs (Task 3).
       const matched = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1) })
       const styled = appearanceMatches(ctx, ['text', 'axes']) ? ctx.recipe : matched
-      if (sizesEqual(ctx, ['width', 'height'])) return done(styled, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' })
+      // Equal sizes runs first even when the drawn sizes agree, so what it refuses (spans-tracks) is refused here too.
       const { recipe, warnings } = equalSizes(styled, { panels: [...ctx.selection], dimension: 'both' })
+      if (sizesEqual(ctx, ['width', 'height'])) return done(styled, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' })
       const sized = projectedSizes(ctx, recipe, warnings, ['width', 'height'])
       if (sized.differing.length === 0) return done(recipe, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, sized.warnings)
       const why = stillDiffer(sized.differing)

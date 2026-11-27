@@ -38,6 +38,7 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-layout-limited': { run: checks.editorLayoutLimited, opts: { recipe: 'nested' } },
   'editor-already-done': { run: checks.editorAlreadyDone, opts: { recipe: 'collect' } },
   'editor-match-secondary-axis': { run: checks.editorMatchSecondaryAxis },
+  'editor-already-done-edges': { run: checks.editorAlreadyDoneEdges, opts: { recipe: 'collect' } },
   'editor-status-feedback': { run: checks.editorStatusFeedback },
   'editor-status-layout-limited': { run: checks.editorStatusLayoutLimited, opts: { recipe: 'nested' } },
   'editor-collect-toggle-keeps-titles': { run: checks.editorCollectToggleKeepsTitles, opts: { recipe: 'nested' } },

@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
-import { afterRender } from '../serve'
-import { apiCommand, applyOp, command, dragGuide, dragZoom, plotBox, recordWarnings, statusText, warnings, xRange } from './helpers'
+import { afterRender, clickText } from '../serve'
+import { apiCommand, applyOp, command, dragGuide, dragZoom, plotBox, recordWarnings, statusText, typeInto, warnings, xRange } from './helpers'
 
 /** Matches C's appearance to A without touching C's series colours. */
 export async function editorMatchAppearance(page: Page) {
@@ -25,7 +25,8 @@ export async function editorCommandOutcomes(page: Page) {
   await page.evaluate(() => { (window as any).__changes = 0; __editor.on('change', () => { (window as any).__changes++ }) })
   const quiet = () => page.evaluate(async () => {
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
-    return { changes: (window as any).__changes as number, renders: window.__renderCount, recipe: JSON.stringify(__editor.recipe), canUndo: __editor.canUndo, canRedo: __editor.canRedo }
+    // Render requests are counted as they start (__reactCalls), not only when a render ends (M1 gate).
+    return { changes: (window as any).__changes as number, renders: window.__renderCount, reactCalls: window.__reactCalls, recipe: JSON.stringify(__editor.recipe), canUndo: __editor.canUndo, canRedo: __editor.canRedo }
   })
   /** Calls `editor[call]` (written as `name(args)`) with `selection` selected, through the structured API. */
   const run = (call: string, selection: string[]) => page.evaluate(({ call, selection }) => {
@@ -114,6 +115,20 @@ export async function editorStatusFeedback(page: Page) {
   await afterRender(page, () => page.getByRole('button', { name: 'Reopen', exact: true }).click())
   expect(await statusText(page)).toBe('Reopened the saved figure.')
   expect(await command(page, ['p2', 'p4'], 'Match appearance')).toBe('Appearance already matches.')
+  // A new action replaces the last message (M1 gate): Undo and Redo say what they did, and a gesture's warning reads
+  // alone, never after a stale message.
+  await applyOp(page, 'setAxisStyle', ['p2'], 'both', { gridcolor: 'blue' })
+  expect(await command(page, ['p2', 'p4'], 'Match appearance')).toBe('Appearance matched to A.')
+  await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
+  expect(await statusText(page)).toBe('Undone.')
+  await afterRender(page, () => page.getByRole('button', { name: 'Redo', exact: true }).click())
+  expect(await statusText(page)).toBe('Redone.')
+  await page.evaluate(() => { (window as any).__warningMessages = []; __editor.on('warning', (w: any) => (window as any).__warningMessages.push(w.message)) })
+  await clickText(page, 'A', { panel: 'p2' })
+  await typeInto(page, 'Z')
+  const told = await page.evaluate(() => (window as any).__warningMessages as string[])
+  expect(told.length).toBeGreaterThan(0)
+  expect(await statusText(page)).toBe(told.join(' '))
 }
 
 /** A size command nesting limits says which dimension still differs, once (Task 4, recipe 'nested'). */
@@ -126,7 +141,7 @@ export async function editorStatusLayoutLimited(page: Page) {
 /** Reads the change-event count and history flags after the editor has settled (two frames). */
 const settled = (page: Page) => page.evaluate(async () => {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
-  return { changes: (window as any).__changes as number, recipe: JSON.stringify(__editor.recipe), canUndo: __editor.canUndo }
+  return { changes: (window as any).__changes as number, reactCalls: window.__reactCalls, recipe: JSON.stringify(__editor.recipe), canUndo: __editor.canUndo }
 })
 const countChanges = (page: Page) => page.evaluate(() => { (window as any).__changes = 0; __editor.on('change', () => { (window as any).__changes++ }) })
 /** Sets one panel's fields directly: test setup for state no command writes (a title font, a per-axis style). */
@@ -188,6 +203,31 @@ export async function editorAlreadyDone(page: Page) {
   // Equal sizes gives every track the reference's weight, as patchwork's weights do.
   expect(await page.evaluate(() => [__editor.recipe.root.layout.widths, __api.findPanel(__editor.recipe, 'p3').axisStyle?.x?.gridcolor])).toEqual([[3, 3], 'red'])
   expect(await call(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ changed: false, code: 'already-uniform' })
+}
+
+/**
+ * M1 gate: untitled plots have no title font to differ; axes a collected run hides draw no tick style to compare; and
+ * Make uniform refuses what Equal sizes refuses even when the drawn sizes already agree (recipe 'collect').
+ */
+export async function editorAlreadyDoneEdges(page: Page) {
+  // Two identical untitled plots already match.
+  await afterRender(page, () => page.evaluate(() => {
+    let r = __api.createRecipe(['f', 'f'])
+    for (const id of ['p2', 'p3']) r = __api.setPanelTitle(r, id, null)
+    __editor.setRecipe(r)
+  }))
+  expect(await call(page, ['p2', 'p3'], 'matchAppearance')).toMatchObject({ ok: true, changed: false, code: 'already-matched' })
+  expect(await call(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ ok: true, changed: false, code: 'already-uniform' })
+  // A collected run of identical plots already matches: the hidden members' tick style is collection's, not theirs.
+  await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(['f', 'f', 'f', 'g'], { ncol: 2, axes: 'collect' }))))
+  expect(await page.evaluate(() => __editor.figure.layout.meta.compose.collectedAxes.length)).toBeGreaterThan(0)
+  expect(await call(page, ['p2', 'p3'], 'matchAppearance')).toMatchObject({ ok: true, changed: false, code: 'already-matched' })
+  expect(await call(page, ['p2', 'p4'], 'matchAppearance')).toMatchObject({ ok: true, changed: false, code: 'already-matched' })
+  // Panels that span two rows: Make uniform refuses as Equal sizes does, though their drawn sizes agree.
+  await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(['f', 'f'], { design: 'AB\nAB' }))))
+  const equal = await call(page, ['p2', 'p3'], 'equalSizes', 'both')
+  expect(equal).toMatchObject({ ok: false, code: 'spans-tracks' })
+  expect(await call(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ ok: false, code: 'spans-tracks' })
 }
 
 /** A difference on a target's secondary axis alone still needs matching (Task 3; the default demo's B has an overlaying y2). */

@@ -48,6 +48,7 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-layout-limited', area: 'editor', title: 'Equal sizes explains a nested layout it cannot even out' },
   { id: 'editor-already-done', area: 'editor', title: 'Commands judge "already done" from what is drawn' },
   { id: 'editor-match-secondary-axis', area: 'editor', title: 'Match appearance sees a secondary axis that differs' },
+  { id: 'editor-already-done-edges', area: 'editor', title: 'Untitled plots, collected runs and spanning panels give honest results' },
   { id: 'editor-status-feedback', area: 'editor', title: 'The status line says what each command did' },
   { id: 'editor-status-layout-limited', area: 'editor', title: 'The status line explains sizes nesting keeps apart' },
   { id: 'editor-collect-toggle-keeps-titles', area: 'editor', title: 'Collect axes toggle keeps the title setting' },
