@@ -112,12 +112,17 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
     }
 
     panel.replaceChildren(
-      el('h2', { id: 'layout-heading', tabIndex: -1 }, `Layout of ${name(target.group)}`),
+      el('h2', { id: 'layout-heading', tabIndex: -1, dataset: { key: 'heading' } }, `Layout of ${name(target.group)}`),
       el('p', { className: 'layout-current' }, current ? `Current: ${describe(current)}` : 'Custom layout'),
     )
     if (target.blanks > 0) panel.append(el('p', {}, `This group has ${plural(target.blanks, 'empty slot')}.`))
     // Focus returns to the control it was on, or to the heading when a redraw removed that control.
-    const restoreFocus = () => { if (focused) (panel.querySelector(`[data-key="${CSS.escape(focused)}"]`) ?? panel.querySelector('#layout-heading')).focus() }
+    const restoreFocus = () => {
+      if (!focused) return
+      panel.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus()
+      // A control that is gone or now disabled cannot hold focus: the heading keeps it in the panel.
+      if (!panel.contains(document.activeElement)) panel.querySelector('#layout-heading').focus()
+    }
     if (n === 0 || n > 26) {
       panel.append(el('p', { className: 'layout-reason' }, n === 0 ? 'There are no plots to lay out here.' : `This group has ${n} plots; a layout holds at most 26.`))
       restoreFocus()

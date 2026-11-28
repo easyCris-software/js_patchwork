@@ -353,6 +353,11 @@ it.each(['plotly2', 'plotly4'] as const)('benchmark-picker-parity: the layout pi
       const px = (peers: number[]) => peers.map(w => w.toFixed(1)).join(' / ')
       if (uneven(peersOf(js))) problems.push(`${c.id}: JS peers ${c.peers.join(',')} are ${px(peersOf(js))} px`)
       const peerNote = uneven(peersOf(r)) ? `peers: R ${px(peersOf(r))} px vs JS ${px(peersOf(js))} px` : undefined
+      // The Full case accepts R's shorter bottom panel only: JS still promises three equal heights (pre-merge review).
+      if (c.id === 'picker-full-3in2') {
+        const heights = js.panels.map(p => p.y1 - p.y0)
+        if (uneven(heights)) problems.push(`${c.id}: JS heights are ${px(heights)} px`)
+      }
       for (const [side, layout] of [['R', r], ['JS', js]] as const) {
         // The guides belong to the plots that own them.
         const owners = PINNED_OWNERS[c.id]

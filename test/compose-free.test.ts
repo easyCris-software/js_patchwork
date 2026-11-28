@@ -182,6 +182,15 @@ describe('isolated guide budget', () => {
     expect(crowded(r)).toEqual([])
     expect(ps[3]!.rect.x1).toBeCloseTo(ps[1]!.rect.x1, 12)
   })
+  it("caps a bottom guide at 35% of its own group's height, not the figure's", () => {
+    // A tall figure, the centred design nested in the top three quarters, and a far too thick bar: the cap decides.
+    const thick = (): Figure => ({ data: [{ type: 'heatmap', z: [[1, 2]], colorbar: { orientation: 'h', thickness: 1000 } }] })
+    const r = compose(wrap([wrap([p1(), p1(), thick()], { design: 'AABB\n#CC#', free: [2] }), p1()], { ncol: 1, heights: [3, 1] }), { width: 700, height: 1600 })
+    const [a, , c] = panels(r)
+    const group = a!.cell.y1 - c!.cell.y0
+    expect(crowded(r).some(x => x.panels?.includes(c!.id))).toBe(true)
+    expect(c!.rect.y0 - c!.cell.y0).toBeCloseTo(0.35 * group, 9)
+  })
   it('still protects a tiny figure: a bottom guide never takes the last 64 px of the plot, and warns', () => {
     const r = centred(hbar(), [2], { width: 960, height: 260 }); const c = panels(r)[2]!
     expect(crowded(r).some(x => x.panels?.includes(c.id))).toBe(true)
@@ -199,7 +208,11 @@ it('leaves a centred design\'s axes uncollected, each on its own plotting area',
     const x = r.layout[p.axes.x[0]!.replace(/^x/, 'xaxis')] as Layout, y = r.layout[p.axes.y[0]!.replace(/^y/, 'yaxis')] as Layout
     expect(x.domain, `${p.id} x domain`).toEqual([p.rect.x0, p.rect.x1])
     expect(y.domain, `${p.id} y domain`).toEqual([p.rect.y0, p.rect.y1])
-    for (const axis of [x, y]) { expect(axis.matches, `${p.id} untied`).toBeUndefined(); expect(axis.showticklabels, `${p.id} labels shown`).not.toBe(false) }
+    for (const axis of [x, y]) {
+      expect(axis.matches, `${p.id} untied`).toBeUndefined(); expect(axis.showticklabels, `${p.id} labels shown`).not.toBe(false)
+      // Each axis keeps its own autorange: collection set no range on it.
+      expect(axis.range, `${p.id} range`).toBeUndefined(); expect(axis.autorange, `${p.id} autorange`).not.toBe(false)
+    }
   }
   // Collection sizes each column gap from the tick labels at that boundary, so the pair can differ by label room (a
   // documented limitation). C's legend adds nothing to it: the difference equals that of a plain C.

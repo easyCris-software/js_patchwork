@@ -120,6 +120,9 @@ export async function editorLayoutCustom(page: Page) {
   const emptied = await recipeJson(page)
   await expect.poll(() => panel(page).getByText('There are no plots to lay out here.').isVisible()).toBe(true)
   expect(await recipeJson(page)).toBe(emptied)
+  // A further redraw keeps focus there (maintainer pre-merge review): the heading is a focus target of its own.
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.addPanel(r, 'a').recipe, 'add')))
+  await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('layout-heading')
 }
 
 /** The panel works from the keyboard, keeps focus across its redraws, and Escape returns focus to Layout. */
