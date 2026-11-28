@@ -145,18 +145,20 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     if (drag.target) cards.get(drag.target)?.classList.remove('jsp-drop-target')
     window.removeEventListener('pointermove', onDragMove, true)
     window.removeEventListener('pointerup', onDragUp, true)
-    window.removeEventListener('pointercancel', endDrag, true)
+    window.removeEventListener('pointercancel', onDragCancel, true)
     window.removeEventListener('keydown', onEscape, true)
     host?.classList.remove('jsp-moving')
     drag = undefined
   }
+  // Only the pointer that started the drag cancels it: a second finger's cancellation leaves it alone.
+  const onDragCancel = (e: PointerEvent) => { if (drag?.pointerId === e.pointerId) endDrag() }
   const onEscape = (e: KeyboardEvent) => { if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); endDrag() } }
   const beginDrag = (id: string, e: PointerEvent, box: Box) => {
     endDrag()
     drag = { id, pointerId: e.pointerId, x: e.clientX, y: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, moved: false, box }
     window.addEventListener('pointermove', onDragMove, true)
     window.addEventListener('pointerup', onDragUp, true)
-    window.addEventListener('pointercancel', endDrag, true)
+    window.addEventListener('pointercancel', onDragCancel, true)
     window.addEventListener('keydown', onEscape, true)
   }
   function onDragMove(e: PointerEvent) {
@@ -252,7 +254,9 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     button.setAttribute('aria-label', label)
     button.title = label // the same help on hover (Task 6)
     button.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return
+      // A drag under way stays with its pointer: a second finger on a grip neither ends nor takes it over. A mouse
+      // press always comes from the same pointer, so it can still restart a drag whose release was missed.
+      if (e.button !== 0 || (drag !== undefined && drag.pointerId !== e.pointerId)) return
       e.preventDefault()
       button.focus({ preventScroll: true })
       button.setPointerCapture(e.pointerId)

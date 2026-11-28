@@ -71,6 +71,36 @@ describe.each(['plotly2', 'plotly4'])('touch in the editor with %s', bundle => {
     }
   })
 
+  it('a second finger cannot take a drag over, and only the dragging pointer cancels it', async () => {
+    const page = await touchEditor(bundle)
+    try {
+      const cdp = await page.context().newCDPSession(page)
+      const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: Array<Point & { id: number }>) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+      const between = (a: Point, b: Point, f: number) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f })
+      const a = await bodyOf(page, 'p2'), b = await bodyOf(page, 'p3')
+      const grip = (await page.locator('.jsp-card[data-slot-id="p4"] .jsp-handle').boundingBox())!
+      const c = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 }
+      // Finger 1 drags A part of the way; finger 2 presses C's grip; both move onto B (maintainer review, 2026-11-27).
+      await page.evaluate(() => { const ups: number[] = (window as any).__ups = []; window.addEventListener('pointerup', e => ups.push(e.pointerId), true) })
+      await touch('touchStart', [{ ...a, id: 1 }])
+      for (let i = 1; i <= 4; i++) await touch('touchMove', [{ ...between(a, b, i / 10), id: 1 }])
+      const one = between(a, b, 0.4)
+      await touch('touchStart', [{ ...one, id: 1 }, { ...c, id: 2 }])
+      for (let i = 1; i <= 6; i++) await touch('touchMove', [{ ...between(one, b, i / 6), id: 1 }, { ...between(c, b, i / 6), id: 2 }])
+      // Another pointer's cancellation leaves the drag alone.
+      await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 9999, pointerType: 'touch' })))
+      expect(await page.locator('.jsp-preview').count(), "another pointer's cancel").toBe(1)
+      // Both lift on B: the drop is finger 1's, so A and B swap; C stays.
+      const renders = await page.evaluate(() => window.__renderCount)
+      await touch('touchEnd', [])
+      await page.waitForFunction(n => window.__renderCount > n, renders, { timeout: 10000 })
+      expect(await page.evaluate(() => (window as any).__ups.length), 'both fingers lifted').toBe(2)
+      expect(await order(page), 'A and B swapped').toEqual(['p3', 'p2', 'p4'])
+    } finally {
+      await page.close()
+    }
+  })
+
   it('a cancelled touch drag swaps nothing and leaves no preview', async () => {
     const page = await touchEditor(bundle)
     try {
