@@ -1,7 +1,7 @@
 // Layout picker, Task 1: the catalogue, validation and grid designs (spec §2).
 import { describe, expect, it } from 'vitest'
 import { createRecipe } from '../../src/recipe/create'
-import { layoutChoices, layoutFor, type LastRow, type LayoutChoice } from '../../src/recipe/layouts'
+import { layoutChoices, layoutFor, type FeaturedSide, type LastRow, type LayoutChoice, type Proportion } from '../../src/recipe/layouts'
 import { parseRecipe } from '../../src/recipe/parse'
 
 const code = (c: string) => expect.objectContaining({ code: c })
@@ -52,6 +52,55 @@ describe('grid designs', () => {
   it('writes no weights or isolation for equal grids yet', () => {
     const preset = layoutFor({ kind: 'grid', columns: 2, lastRow: 'left' }, 3)
     expect('widths' in preset || 'heights' in preset).toBe(false)
+  })
+})
+
+describe('featured shapes, proportions and isolated slots', () => {
+  const f = (side: FeaturedSide, proportion?: Proportion, n = 4) => layoutFor({ kind: 'featured', side, ...(proportion && { proportion }) }, n)
+  const g = (columns: number, lastRow: LastRow, proportion: Proportion, n: number) => layoutFor({ kind: 'grid', columns, lastRow, proportion }, n)
+  it('draws the featured shapes, big plot first or last', () => {
+    expect((['left', 'right', 'top', 'bottom'] as const).map(s => f(s).design)).toEqual(['AB\nAC\nAD', 'AD\nBD\nCD', 'AAA\nBCD', 'ABC\nDDD'])
+    expect([f('left', undefined, 3).design, f('bottom', undefined, 6).design]).toEqual(['AB\nAC', 'ABCDE\nFFFFF'])
+    expect(() => f('left', undefined, 2)).toThrow(code('bad-value'))
+    expect(() => f('left', undefined, 7)).toThrow(code('bad-value'))
+    expect(f('top', '2:1').choice).toEqual({ kind: 'featured', side: 'top', proportion: '2:1' })
+    expect(f('top').slots).toBe(4)
+  })
+  it('weights the big plot track', () => {
+    expect([f('left', '2:1').widths, f('right', '2:1').widths, f('top', '2:1').heights, f('bottom', '2:1').heights]).toEqual([[2, 1], [1, 2], [2, 1], [1, 2]])
+    expect([f('left', '1:2').widths, f('right', '1:2').widths, f('top', '1:2').heights, f('bottom', '1:2').heights]).toEqual([[1, 2], [2, 1], [1, 2], [2, 1]])
+    expect('heights' in f('left', '2:1') || 'widths' in f('top', '2:1')).toBe(false)
+  })
+  it('weights the first grid column, or the first row of one column', () => {
+    expect(g(3, 'left', '2:1', 3).widths).toEqual([2, 1, 1])
+    expect(g(3, 'left', '1:2', 3).widths).toEqual([1, 2, 2])
+    expect(g(2, 'right', '2:1', 3)).toMatchObject({ design: 'AB\n#C', widths: [2, 1] })
+    expect(g(2, 'full', '2:1', 3)).toMatchObject({ design: 'AB\nCC', widths: [2, 1] })
+    expect(g(4, 'full', '2:1', 7).widths).toEqual([2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    expect(g(1, 'left', '2:1', 3).heights).toEqual([2, 1, 1])
+    expect('widths' in g(1, 'left', '2:1', 3)).toBe(false)
+    expect('widths' in g(3, 'left', 'equal', 3) || 'heights' in g(3, 'left', 'equal', 3)).toBe(false)
+    expect(() => g(2, 'center', '2:1', 3)).toThrow(expect.objectContaining({ code: 'bad-value', message: 'A centred last row needs equal columns.' }))
+    expect(() => g(2, 'center', '1:2', 3)).toThrow(expect.objectContaining({ code: 'bad-value', message: 'A centred last row needs equal columns.' }))
+    expect(g(2, 'center', '2:1', 4)).toMatchObject({ widths: [2, 1], choice: { lastRow: 'left', proportion: '2:1' } }) // complete row: normalised first
+    expect(() => layoutFor({ kind: 'grid', columns: 1, proportion: '2:1' }, 1)).toThrow(code('bad-value'))
+  })
+  it('isolates the short centred or full row and the featured bottom slot', () => {
+    expect(layoutFor({ kind: 'grid', columns: 3, lastRow: 'center' }, 5).free).toEqual([3, 4])
+    expect(layoutFor({ kind: 'grid', columns: 2, lastRow: 'full' }, 3).free).toEqual([2])
+    expect(layoutFor({ kind: 'grid', columns: 4, lastRow: 'full', proportion: '2:1' }, 7).free).toEqual([4, 5, 6])
+    expect(f('bottom').free).toEqual([3])
+    expect(f('bottom', '2:1').free).toEqual([3])
+    expect([g(2, 'left', 'equal', 3).free, g(2, 'right', 'equal', 3).free, f('top').free, g(2, 'center', 'equal', 4).free]).toEqual([undefined, undefined, undefined, undefined])
+    expect('free' in g(2, 'right', 'equal', 3)).toBe(false)
+  })
+  it('gives Featured bottom and Full the same equal-weight geometry', () => {
+    const { choice: _a, ...full } = layoutFor({ kind: 'grid', columns: 3, lastRow: 'full' }, 4)
+    const { choice: _b, ...bottom } = f('bottom')
+    expect(full).toEqual(bottom)
+    const { choice: _c, ...weightedFull } = layoutFor({ kind: 'grid', columns: 3, lastRow: 'full', proportion: '2:1' }, 4)
+    const { choice: _d, ...weightedBottom } = f('bottom', '2:1')
+    expect(weightedFull).not.toEqual(weightedBottom)
   })
 })
 

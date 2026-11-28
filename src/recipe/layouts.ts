@@ -90,14 +90,18 @@ function checkChoice(choice: unknown, n: number): Normalised {
 }
 
 const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
+/** The first track's weight and every other track's: twice (`2:1`) or half (`1:2`) the others. */
+const WEIGHTS: Record<Exclude<Proportion, 'equal'>, [number, number]> = { '2:1': [2, 1], '1:2': [1, 2] }
 
 /** A grid of `columns` for `n` cells: complete rows, then the last row placed as `lastRow` (§2). */
 function gridPreset(n: number, choice: Extract<Normalised, { kind: 'grid' }>): LayoutPreset {
   const c = choice.columns, r = Math.ceil(n / c), k = n - (r - 1) * c
   const lastRow: LastRow = k === c ? 'left' : choice.lastRow
+  const { proportion } = choice
+  if (lastRow === 'center' && proportion !== 'equal') bad('A centred last row needs equal columns.')
+  if (n === 1 && proportion !== 'equal') bad('One plot has no proportions to set.')
   const slots = lastRow === 'left' ? r * c : n
   if (slots > MAX_SLOTS) throw new RecipeError('too-many-cells', `This layout needs ${slots} slots; a layout holds at most ${MAX_SLOTS}.`)
-  if (choice.proportion !== 'equal') bad('Proportions are not available yet.')
   const odd = (c - k) % 2 === 1
   const tracks = lastRow === 'full' ? (c * k) / gcd(c, k) : lastRow === 'center' && odd ? 2 * c : c
   const per = tracks / c
@@ -113,7 +117,39 @@ function gridPreset(n: number, choice: Extract<Normalised, { kind: 'grid' }>): L
           : odd ? '#'.repeat(spare) + letters(k, 2) + '#'.repeat(spare)
             : '#'.repeat(spare / 2) + letters(k, 1) + '#'.repeat(spare / 2),
   )
-  return { design: rows.join('\n'), slots, choice: { kind: 'grid', columns: c, lastRow, proportion: choice.proportion } }
+  const preset: LayoutPreset = { design: rows.join('\n'), slots, choice: { kind: 'grid', columns: c, lastRow, proportion } }
+  if (proportion !== 'equal') {
+    const [first, other] = WEIGHTS[proportion]
+    // Several columns: the first column against each other, each column's tracks carrying its weight. One column: rows.
+    if (c > 1) preset.widths = Array.from({ length: tracks }, (_, t) => (Math.floor(t / per) === 0 ? first : other))
+    else preset.heights = Array.from({ length: r }, (_, t) => (t === 0 ? first : other))
+  }
+  // A short centred or full-width row keeps its own guide space, so it never widens the plots above it (§7).
+  if ((lastRow === 'center' || lastRow === 'full') && k < c) preset.free = Array.from({ length: k }, (_, j) => first + j)
+  return preset
+}
+
+/** One big plot (the first cell, or the last for right and bottom) beside or above the other n − 1 in one line (§2). */
+function featuredPreset(n: number, choice: Extract<Normalised, { kind: 'featured' }>): LayoutPreset {
+  if (n < 3 || n > 6) bad('A featured layout needs 3 to 6 plots.')
+  const m = n - 1, { side, proportion } = choice
+  const others = (from: number) => LETTERS.slice(from, from + m)
+  const design =
+    side === 'left' ? Array.from({ length: m }, (_, i) => `A${LETTERS[i + 1]}`).join('\n')
+      : side === 'right' ? Array.from({ length: m }, (_, i) => `${LETTERS[i]}${LETTERS[m]}`).join('\n')
+        : side === 'top' ? `${'A'.repeat(m)}\n${others(1)}`
+          : `${others(0)}\n${LETTERS[m]!.repeat(m)}`
+  const preset: LayoutPreset = { design, slots: n, choice: { kind: 'featured', side, proportion } }
+  if (proportion !== 'equal') {
+    // The big plot's track against the strip's: first for left and top, last for right and bottom.
+    const [big, strip] = WEIGHTS[proportion]
+    const weights = side === 'left' || side === 'top' ? [big, strip] : [strip, big]
+    if (side === 'left' || side === 'right') preset.widths = weights
+    else preset.heights = weights
+  }
+  // Featured bottom draws what a full last row draws at equal weights, so it isolates its spanning slot the same way.
+  if (side === 'bottom') preset.free = [m]
+  return preset
 }
 
 /**
@@ -124,6 +160,5 @@ function gridPreset(n: number, choice: Extract<Normalised, { kind: 'grid' }>): L
 export function layoutFor(choice: LayoutChoice, n: number): LayoutPreset {
   const count = checkCount(n)
   const normalised = checkChoice(choice, count)
-  if (normalised.kind === 'featured') return bad('Featured layouts are not available yet.')
-  return gridPreset(count, normalised)
+  return normalised.kind === 'featured' ? featuredPreset(count, normalised) : gridPreset(count, normalised)
 }
