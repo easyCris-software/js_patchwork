@@ -357,6 +357,28 @@ describe.each(['plotly2', 'plotly4'] as const)('composition walkthroughs with %s
     for (const p of pooled) expect(one[0]!.box.left).toBeGreaterThanOrEqual(p.left + p.width)
   })
 
+  // Layout picker §7: a centred last plot's own legend stays in its own cell, so the two plots above stay equal.
+  walk('compose-free-guides', async page => {
+    const out = await page.evaluate(async ({ W, H }) => {
+      const { __api: api, __e2e: e } = window as any
+      const legend = { data: [{ type: 'scatter', mode: 'markers', name: 'one', x: [1, 2], y: [1, 2] }, { type: 'scatter', mode: 'markers', name: 'two', x: [1, 2], y: [2, 1] }] }
+      const read = async (free?: number[]) => {
+        const gd = await e.draw(api.compose(api.wrap([e.fig(), e.fig(), legend], { design: 'AABB\n#CC#', ...(free && { free }) }), { width: W, height: H }))
+        const cell = e.panels(gd)[2].cell, s = gd._fullLayout._size
+        return {
+          a: e.axisBox(gd, 0) as Box, b: e.axisBox(gd, 1) as Box, c: e.axisBox(gd, 2) as Box,
+          cell: { left: s.l + cell.x0 * s.w, top: s.t + (1 - cell.y1) * s.h, width: (cell.x1 - cell.x0) * s.w, height: (cell.y1 - cell.y0) * s.h } as Box,
+          legend: e.box(gd.querySelector('.infolayer .legend .bg')) as Box,
+        }
+      }
+      return { shared: await read(), freed: await read([2]) }
+    }, { W, H })
+    expect(out.shared.b.width - out.shared.a.width, 'without free, C\'s legend widens B').toBeGreaterThan(1)
+    near(out.freed.a.width, out.freed.b.width)
+    inside(out.freed.legend, out.freed.cell)
+    expect(out.freed.legend.left).toBeGreaterThanOrEqual(right(out.freed.c) - 1)
+  })
+
   walk('compose-secondary-axis', async page => {
     const out = await page.evaluate(async ({ W, H }) => {
       const { __api: api, __e2e: e } = window as any

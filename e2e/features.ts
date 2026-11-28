@@ -17,6 +17,7 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'compose-collected-colour-bars', area: 'compose', title: 'Collected colour bars, shown once beside the scope' },
   { id: 'compose-shared-colour-scales', area: 'compose', title: 'Shared colour scales collect into one bar' },
   { id: 'compose-legends-per-panel', area: 'compose', title: 'Each plot keeps its own legend beside it; collecting pools them' },
+  { id: 'compose-free-guides', area: 'compose', title: "A short row's guides stay in their own cell" },
   { id: 'compose-secondary-axis', area: 'compose', title: 'Secondary axes inside their cell' },
   { id: 'compose-domain-traces', area: 'compose', title: 'Domain traces such as pies' },
   { id: 'compose-brackets', area: 'compose', title: 'Data-coordinate brackets' },
