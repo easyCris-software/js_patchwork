@@ -1,7 +1,9 @@
+import { DEFAULT_GAP } from '../compose'
 import { parseDesign } from '../design'
+import { areaRect, FULL_RECT, resolveGap, TrackSpaceError } from '../geometry'
 import { ComposeError } from '../errors'
 import { declaredAreas, freeSlots, gridHints, placeChildren, trackSizes } from '../placement'
-import type { Area, LayoutSpec } from '../types'
+import type { Area, LayoutSpec, Rect } from '../types'
 import { RecipeError } from './errors'
 import { layoutChoices, layoutFor, type LayoutChoice, type LayoutFamily } from './layouts'
 import { findNode, replaceAt } from './tree'
@@ -119,7 +121,78 @@ export function arrangeGroup(recipe: Recipe, groupId: string, choice: LayoutChoi
   const kept = Object.fromEntries(Object.entries(group.layout).filter(([k]) => !PLACEMENT_KEYS.has(k))) as LayoutSpec
   const layout: LayoutSpec = { ...kept, ...placement }
   if (sameArrangement(group, { layout, children: cells })) return recipe
-  return replaceAt(recipe, found.path, { ...group, layout, children: cells })
+  const moved = movedCells(recipe, group, { layout, children: cells })
+  return replaceAt(recipe, found.path, { ...group, layout, children: cells.map(c => (moved.has(c.id) ? withoutGuides(c) : c)) })
+}
+
+/**
+ * `node` without stored legend and colour-bar positions (guides plan, M3): a panel's `legend` and `colorbars`, a group's
+ * `legend` and its whole subtree's. A node with none is returned as it is.
+ */
+export function withoutGuides(node: RecipeNode): RecipeNode {
+  if (node.kind === 'spacer') return node
+  if (node.kind === 'panel') {
+    if (node.legend === undefined && node.colorbars === undefined) return node
+    const { legend: _legend, colorbars: _bars, ...rest } = node
+    return rest
+  }
+  const children = node.children.map(withoutGuides)
+  if (node.legend === undefined && children.every((c, i) => c === node.children[i])) return node
+  const { legend: _legend, ...rest } = node
+  return { ...rest, children }
+}
+
+/** Each placed cell's slot rectangle in a unit container, with the recipe's gaps (or compose's defaults). */
+function slotRects({ layout, children }: Laid, gap: { requested: { x: number; y: number }; explicit: { x: boolean; y: boolean } }): Map<string, Rect> {
+  const placement = placeChildren(layout, children.length)
+  const tracks = { widths: trackSizes(layout.widths, placement.ncol), heights: trackSizes(layout.heights, placement.nrow) }
+  const resolved = resolveGap(gap.requested, gap.explicit, FULL_RECT, placement.ncol, placement.nrow)
+  const rects = new Map<string, Rect>()
+  children.forEach((child, i) => {
+    const area = placement.areas[i]
+    if (child.kind !== 'spacer' && area !== undefined) rects.set(child.id, areaRect(area, tracks, FULL_RECT, resolved))
+  })
+  return rects
+}
+
+/** Each placed cell's position as structure: its area on the grid and the relative weights of every track. */
+function slotShapes({ layout, children }: Laid): Map<string, string> {
+  const placement = placeChildren(layout, children.length)
+  const weights = `${relative(trackSizes(layout.widths, placement.ncol)).join(',')}|${relative(trackSizes(layout.heights, placement.nrow)).join(',')}`
+  const shapes = new Map<string, string>()
+  children.forEach((child, i) => {
+    const area = placement.areas[i]
+    if (child.kind !== 'spacer' && area !== undefined) shapes.set(child.id, `${placement.ncol}x${placement.nrow}|${key(area)}|${weights}`)
+  })
+  return shapes
+}
+
+/**
+ * The cells whose stored guide positions no longer fit (layout picker §3): those whose slot rectangle changed (compared
+ * in a unit container with the same gaps on both sides, so fonts and figure size never count), those placed only now,
+ * and those whose isolation changed. When the gaps leave no room on either side, positions are compared as structure.
+ */
+function movedCells(r: Recipe, before: Laid, after: Laid): Set<string> {
+  const gap = r.options?.gap ?? {}
+  const spec = { requested: { x: gap.x ?? DEFAULT_GAP.x, y: gap.y ?? DEFAULT_GAP.y }, explicit: { x: gap.x !== undefined, y: gap.y !== undefined } }
+  let old: Map<string, string | Rect>, next: Map<string, string | Rect>
+  let differ: (a: string | Rect, b: string | Rect) => boolean
+  try {
+    old = slotRects(before, spec); next = slotRects(after, spec)
+    differ = (a, b) => { const p = a as Rect, q = b as Rect; return [p.x0 - q.x0, p.x1 - q.x1, p.y0 - q.y0, p.y1 - q.y1].some(d => Math.abs(d) > 1e-9) }
+  } catch (e) {
+    if (!(e instanceof TrackSpaceError)) throw e
+    old = slotShapes(before); next = slotShapes(after)
+    differ = (a, b) => a !== b
+  }
+  const isolatedIn = ({ layout, children }: Laid) => { const slots = freeSlots(layout); return new Set(children.filter((_, i) => slots.has(i)).map(c => c.id)) }
+  const wasIsolated = isolatedIn(before), isIsolated = isolatedIn(after)
+  const moved = new Set<string>()
+  for (const [id, now] of next) {
+    const then = old.get(id)
+    if (then === undefined || differ(then, now) || wasIsolated.has(id) !== isIsolated.has(id)) moved.add(id)
+  }
+  return moved
 }
 
 /** A family's variants in canonical order: last rows left, center, right, full; proportions equal, 2:1, 1:2. */

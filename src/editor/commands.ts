@@ -1,4 +1,5 @@
 import { keyFromAxisId } from '../axes'
+import { withoutGuides } from '../recipe/arrange'
 import { copyRange } from '../recipe/edits'
 import { RecipeError } from '../recipe/errors'
 import { checkAxisCompatibility } from '../recipe/facts'
@@ -169,16 +170,7 @@ const caught = (error: unknown): CommandOutcome => {
 
 /** Every stored legend and colour-bar position removed, so each guide returns to its strip (guides plan, M3). */
 export function resetGuides(ctx: CommandContext): CommandOutcome {
-  const clear = (node: RecipeNode): RecipeNode => {
-    if (node.kind === 'spacer') return node
-    if (node.kind === 'panel') {
-      const { legend: _legend, colorbars: _bars, ...rest } = node
-      return node.legend === undefined && node.colorbars === undefined ? node : rest
-    }
-    const { legend: _legend, ...rest } = node
-    return { ...(node.legend === undefined ? node : rest), children: node.children.map(clear) }
-  }
-  return done({ ...ctx.recipe, root: clear(ctx.recipe.root) as RecipeComposition }, 'Legends and colour bars reset.',
+  return done({ ...ctx.recipe, root: withoutGuides(ctx.recipe.root) as RecipeComposition }, 'Legends and colour bars reset.',
     { code: 'nothing-to-reset', message: 'No legend or colour bar was moved.' })
 }
 

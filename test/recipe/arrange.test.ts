@@ -1,6 +1,7 @@
 // Layout picker, Tasks 7–9: recognising, applying and cleaning up after a group's layout (spec §1, §3).
 import { describe, expect, it } from 'vitest'
-import { arrangeGroup, currentChoice, sameArrangement } from '../../src/recipe/arrange'
+import { arrangeGroup, currentChoice, sameArrangement, withoutGuides } from '../../src/recipe/arrange'
+import { allPanels, findPanel } from '../../src/recipe/tree'
 import { parseRecipe } from '../../src/recipe/parse'
 import type { LayoutChoice } from '../../src/recipe/layouts'
 import type { Recipe, RecipeComposition, RecipeNode, RecipePanel } from '../../src/recipe/types'
@@ -128,5 +129,60 @@ describe('arrangeGroup', () => {
     expect(() => arrangeGroup(deepFreeze(root({}, ...Array.from({ length: 27 }, (_, i) => `p${i + 2}`))), 'g1', { kind: 'grid', columns: 1 })).toThrow(expect.objectContaining({ code: 'too-many-cells' }))
     expect(() => arrangeGroup(r, 'g1', { kind: 'grid', columns: 2, lastRow: 'center', proportion: '2:1' })).toThrow(expect.objectContaining({ code: 'bad-value' }))
     expect(() => arrangeGroup(r, 'g1', { kind: 'grid', columns: 4 })).toThrow(expect.objectContaining({ code: 'bad-value' }))
+  })
+})
+
+describe('guide reset', () => {
+  const at = { x: 0.9, y: 0.9, xanchor: 'left', yanchor: 'top' } as const
+  const guided = (id: string): RecipePanel => ({ kind: 'panel', id, source: 'a', legend: at, colorbars: { 'trace:0': at } })
+  const kept = (r: Recipe) => allPanels(r).filter(p => p.legend !== undefined).map(p => p.id)
+  it('clears only the guides of slots that moved', () => {
+    const r = root({ design: 'AB\nCD' }, guided('p2'), guided('p3'), guided('p4'))
+    const out = arrangeGroup(r, 'g1', { kind: 'grid', columns: 2, lastRow: 'right' })
+    expect(out.root.layout).toEqual({ design: 'AB\n#C' })
+    expect(kept(out)).toEqual(['p2', 'p3'])
+    expect(findPanel(out, 'p4')).toEqual({ kind: 'panel', id: 'p4', source: 'a' })
+    expect(findPanel(out, 'p2')).toBe(r.root.children[0])
+  })
+  it('clears the guides of a slot whose isolation changed', () => {
+    const out = arrangeGroup(root({ design: 'AB\nCC' }, guided('p2'), guided('p3'), guided('p4')), 'g1', { kind: 'grid', columns: 2, lastRow: 'full' })
+    expect(out.root.layout).toEqual({ design: 'AB\nCC', free: [2] })
+    expect(kept(out)).toEqual(['p2', 'p3'])
+  })
+  it('clears every guide when every slot moves, and none for a repeat pick', () => {
+    const r = root({}, guided('p2'), guided('p3'), guided('p4'))
+    expect(kept(arrangeGroup(r, 'g1', { kind: 'grid', columns: 1 }))).toEqual([])
+    expect(arrangeGroup(r, 'g1', { kind: 'grid', columns: 3 })).toBe(r)
+  })
+  it("clears a moved nested group's subtree, keeping the target group's own legend", () => {
+    const base = root({}, guided('p2'), { tree: true, layout: { guides: 'collect' }, items: [guided('p3'), guided('p4')] })
+    const r: Recipe = { ...base, root: { ...base.root, legend: at, children: [base.root.children[0]!, { ...(base.root.children[1] as RecipeComposition), legend: at }] } }
+    const out = arrangeGroup(r, 'g1', { kind: 'grid', columns: 1 })
+    expect(out.root.legend).toEqual(at)
+    const nested = out.root.children[1] as RecipeComposition
+    expect(nested.legend).toBeUndefined()
+    expect(nested.children.map(c => (c as RecipePanel).colorbars)).toEqual([undefined, undefined])
+    expect(nested.layout).toEqual({ guides: 'collect' })
+  })
+  it('clears the guides of a child the old design dropped', () => {
+    const out = arrangeGroup(root({ design: 'AB' }, 'p2', 'p3', guided('p4')), 'g1', { kind: 'grid', columns: 2 })
+    expect(kept(out)).toEqual([])
+  })
+  it('compares structurally when explicit gaps leave no room, either way', () => {
+    const seven = Array.from({ length: 7 }, (_, i) => guided(`p${i + 2}`))
+    const crowded = { ...root({}, ...seven), options: { gap: { x: 0.3 } } }
+    const full = arrangeGroup(crowded, 'g1', { kind: 'grid', columns: 4, lastRow: 'full' })
+    expect(full.root.layout.design).toBe('AAABBBCCCDDD\nEEEEFFFFGGGG')
+    expect(kept(full)).toEqual([])
+    const back = arrangeGroup({ ...full, root: { ...full.root, children: seven } }, 'g1', { kind: 'grid', columns: 3 })
+    expect(back.root.layout).toEqual({ design: 'ABC\nDEF\nGHI' })
+    expect(kept(back)).toEqual([])
+  })
+})
+
+describe('withoutGuides', () => {
+  it('returns untouched nodes as they are', () => {
+    const plain = root({}, 'p2', { tree: true, layout: {}, items: ['p3'] })
+    expect(withoutGuides(plain.root)).toBe(plain.root)
   })
 })
