@@ -61,7 +61,8 @@ Try the [example page](examples/browser/index.html); its **Edit this figure** li
 - `ncol`, `nrow`, `byrow`
 - `widths`, `heights`: relative sizes, recycled
 - `design`: a string such as `"AAB\nCCB"`, or `area()`s
-- `free`: design slots (zero-based, in child order) whose legends and colour bars stay inside their own cell: `{ design: 'AABB\n#CC#', free: [2] }` keeps a centred last plot's legend from widening the two plots above it. It sets aside guide space only, not every alignment R's `free()` changes- `guides`: `'auto' | 'collect' | 'keep'`, and `mergeLegends: false` to list identical legend entries apart
+- `free`: design slots (zero-based, in child order) whose legends and colour bars stay inside their own cell: `{ design: 'AABB\n#CC#', free: [2] }` keeps a centred last plot's legend from widening the two plots above it. It sets aside guide space only, not every alignment R's `free()` changes
+- `guides`: `'auto' | 'collect' | 'keep'`, and `mergeLegends: false` to list identical legend entries apart
 - `axes`, `axisTitles`: `'keep'` (default), `'collect'`, `'collect_x'` or `'collect_y'`
 - `tagLevel`: `'keep' | 'new'`
 
@@ -73,6 +74,7 @@ compose(wrap([a, b, c], layout)) // { design: 'AABB\n#CC#', free: [2] }
 ```
 
 A choice is `{ kind: 'grid', columns, lastRow?, proportion? }` (`lastRow`: `'left'`, `'center'`, `'right'` or `'full'`) or `{ kind: 'featured', side, proportion? }`; `proportion` is `'equal'`, `'2:1'` or `'1:2'`. A layout holds at most 26 slots, so 26 plots in four columns fit on the right but not on the left.
+
 **Annotation:**
 - `title`, `subtitle`, `caption`
 - `tagLevels`: `'A' | 'a' | '1' | 'I' | 'i'`, a list of levels, or `[['custom', 'labels']]`
