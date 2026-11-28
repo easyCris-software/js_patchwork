@@ -6,6 +6,9 @@ export {
 } from './edits'
 export { RecipeError, type RecipeErrorCode } from './errors'
 export { checkAxisCompatibility, type Problem, type ProblemCode } from './facts'
+export {
+  layoutChoices, layoutFor, type FeaturedSide, type LastRow, type LayoutChoice, type LayoutFamily, type LayoutPreset, type Proportion,
+} from './layouts'
 export { linkAxes, unlinkAxes } from './links'
 export { parseRecipe } from './parse'
 export { equalSizes } from './sizes'
