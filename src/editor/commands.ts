@@ -170,7 +170,7 @@ const caught = (error: unknown): CommandOutcome => {
 
 /** Every stored legend and colour-bar position removed, so each guide returns to its strip (guides plan, M3). */
 export function resetGuides(ctx: CommandContext): CommandOutcome {
-  return done({ ...ctx.recipe, root: withoutGuides(ctx.recipe.root) as RecipeComposition }, 'Legends and colour bars reset.',
+  return done({ ...ctx.recipe, root: withoutGuides(ctx.recipe.root) }, 'Legends and colour bars reset.',
     { code: 'nothing-to-reset', message: 'No legend or colour bar was moved.' })
 }
 

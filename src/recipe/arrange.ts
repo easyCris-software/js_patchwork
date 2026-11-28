@@ -68,6 +68,7 @@ function arrangementOf({ layout, children }: Laid): Arrangement | undefined {
     })
     const declared = declaredAreas(layout)
     for (const area of declared?.areas.slice(children.length) ?? []) fillable.push(key(area))
+    // freeSlots has checked every slot against the declared areas, so each index names one.
     const isolated = declared === undefined ? [] : [...freeSlots(layout)].map(slot => key(declared.areas[slot]!))
     return {
       nrow: placement.nrow, ncol: placement.ncol, cells, placedAll, fillable: fillable.sort(),
@@ -129,17 +130,18 @@ export function arrangeGroup(recipe: Recipe, groupId: string, choice: LayoutChoi
  * `node` without stored legend and colour-bar positions (guides plan, M3): a panel's `legend` and `colorbars`, a group's
  * `legend` and its whole subtree's. A node with none is returned as it is.
  */
-export function withoutGuides(node: RecipeNode): RecipeNode {
-  if (node.kind === 'spacer') return node
-  if (node.kind === 'panel') {
-    if (node.legend === undefined && node.colorbars === undefined) return node
-    const { legend: _legend, colorbars: _bars, ...rest } = node
-    return rest
+export function withoutGuides<T extends RecipeNode>(node: T): T {
+  const n: RecipeNode = node
+  if (n.kind === 'spacer') return node
+  if (n.kind === 'panel') {
+    if (n.legend === undefined && n.colorbars === undefined) return node
+    const { legend: _legend, colorbars: _bars, ...rest } = n
+    return rest as T
   }
-  const children = node.children.map(withoutGuides)
-  if (node.legend === undefined && children.every((c, i) => c === node.children[i])) return node
-  const { legend: _legend, ...rest } = node
-  return { ...rest, children }
+  const children = n.children.map(child => withoutGuides(child))
+  if (n.legend === undefined && children.every((c, i) => c === n.children[i])) return node
+  const { legend: _legend, ...rest } = n
+  return { ...rest, children } as T
 }
 
 /** Each placed cell's slot rectangle in a unit container, with the recipe's gaps (or compose's defaults). */
@@ -175,23 +177,29 @@ function slotShapes({ layout, children }: Laid): Map<string, string> {
 function movedCells(r: Recipe, before: Laid, after: Laid): Set<string> {
   const gap = r.options?.gap ?? {}
   const spec = { requested: { x: gap.x ?? DEFAULT_GAP.x, y: gap.y ?? DEFAULT_GAP.y }, explicit: { x: gap.x !== undefined, y: gap.y !== undefined } }
-  let old: Map<string, string | Rect>, next: Map<string, string | Rect>
-  let differ: (a: string | Rect, b: string | Rect) => boolean
+  const moved = new Set<string>()
   try {
-    old = slotRects(before, spec); next = slotRects(after, spec)
-    differ = (a, b) => { const p = a as Rect, q = b as Rect; return [p.x0 - q.x0, p.x1 - q.x1, p.y0 - q.y0, p.y1 - q.y1].some(d => Math.abs(d) > 1e-9) }
+    // An old layout compose cannot place at all says nothing about where its guides belong: every cell has moved.
+    placeChildren(before.layout, before.children.length)
+    freeSlots(before.layout)
+  } catch (e) {
+    if (e instanceof ComposeError) return new Set(after.children.map(c => c.id))
+    throw e
+  }
+  try {
+    const old = slotRects(before, spec), next = slotRects(after, spec)
+    for (const [id, now] of next) {
+      const then = old.get(id)
+      if (then === undefined || [then.x0 - now.x0, then.x1 - now.x1, then.y0 - now.y0, then.y1 - now.y1].some(d => Math.abs(d) > 1e-9)) moved.add(id)
+    }
   } catch (e) {
     if (!(e instanceof TrackSpaceError)) throw e
-    old = slotShapes(before); next = slotShapes(after)
-    differ = (a, b) => a !== b
+    const old = slotShapes(before), next = slotShapes(after)
+    for (const [id, now] of next) if (old.get(id) !== now) moved.add(id)
   }
   const isolatedIn = ({ layout, children }: Laid) => { const slots = freeSlots(layout); return new Set(children.filter((_, i) => slots.has(i)).map(c => c.id)) }
   const wasIsolated = isolatedIn(before), isIsolated = isolatedIn(after)
-  const moved = new Set<string>()
-  for (const [id, now] of next) {
-    const then = old.get(id)
-    if (then === undefined || differ(then, now) || wasIsolated.has(id) !== isIsolated.has(id)) moved.add(id)
-  }
+  for (const { id } of after.children) if (wasIsolated.has(id) !== isIsolated.has(id)) moved.add(id)
   return moved
 }
 

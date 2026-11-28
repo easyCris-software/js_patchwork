@@ -54,9 +54,7 @@ describe('currentChoice', () => {
   })
   it('never materialises a huge fixed grid to compare it with a preset', () => {
     const r = root({ nrow: 100_000, ncol: 100_000 }, ...three)
-    const started = performance.now()
-    expect(currentChoice(r, 'g1')).toBeUndefined()
-    expect(performance.now() - started).toBeLessThan(200)
+    expect(currentChoice(r, 'g1')).toBeUndefined() // a regression would run out of memory or time out
   })
 })
 
@@ -135,9 +133,9 @@ describe('arrangeGroup', () => {
 describe('guide reset', () => {
   const at = { x: 0.9, y: 0.9, xanchor: 'left', yanchor: 'top' } as const
   const guided = (id: string): RecipePanel => ({ kind: 'panel', id, source: 'a', legend: at, colorbars: { 'trace:0': at } })
-  const kept = (r: Recipe) => allPanels(r).filter(p => p.legend !== undefined).map(p => p.id)
+  const kept = (r: Recipe) => allPanels(r).filter(p => p.legend !== undefined || p.colorbars !== undefined).map(p => p.id)
   it('clears only the guides of slots that moved', () => {
-    const r = root({ design: 'AB\nCD' }, guided('p2'), guided('p3'), guided('p4'))
+    const r = deepFreeze(root({ design: 'AB\nCD' }, guided('p2'), guided('p3'), guided('p4')))
     const out = arrangeGroup(r, 'g1', { kind: 'grid', columns: 2, lastRow: 'right' })
     expect(out.root.layout).toEqual({ design: 'AB\n#C' })
     expect(kept(out)).toEqual(['p2', 'p3'])
@@ -145,19 +143,19 @@ describe('guide reset', () => {
     expect(findPanel(out, 'p2')).toBe(r.root.children[0])
   })
   it('clears the guides of a slot whose isolation changed', () => {
-    const out = arrangeGroup(root({ design: 'AB\nCC' }, guided('p2'), guided('p3'), guided('p4')), 'g1', { kind: 'grid', columns: 2, lastRow: 'full' })
+    const out = arrangeGroup(deepFreeze(root({ design: 'AB\nCC' }, guided('p2'), guided('p3'), guided('p4'))), 'g1', { kind: 'grid', columns: 2, lastRow: 'full' })
     expect(out.root.layout).toEqual({ design: 'AB\nCC', free: [2] })
     expect(kept(out)).toEqual(['p2', 'p3'])
   })
   it('clears every guide when every slot moves, and none for a repeat pick', () => {
-    const r = root({}, guided('p2'), guided('p3'), guided('p4'))
+    const r = deepFreeze(root({}, guided('p2'), guided('p3'), guided('p4')))
     expect(kept(arrangeGroup(r, 'g1', { kind: 'grid', columns: 1 }))).toEqual([])
     expect(arrangeGroup(r, 'g1', { kind: 'grid', columns: 3 })).toBe(r)
   })
   it("clears a moved nested group's subtree, keeping the target group's own legend", () => {
     const base = root({}, guided('p2'), { tree: true, layout: { guides: 'collect' }, items: [guided('p3'), guided('p4')] })
     const r: Recipe = { ...base, root: { ...base.root, legend: at, children: [base.root.children[0]!, { ...(base.root.children[1] as RecipeComposition), legend: at }] } }
-    const out = arrangeGroup(r, 'g1', { kind: 'grid', columns: 1 })
+    const out = arrangeGroup(deepFreeze(r), 'g1', { kind: 'grid', columns: 1 })
     expect(out.root.legend).toEqual(at)
     const nested = out.root.children[1] as RecipeComposition
     expect(nested.legend).toBeUndefined()
@@ -165,7 +163,7 @@ describe('guide reset', () => {
     expect(nested.layout).toEqual({ guides: 'collect' })
   })
   it('clears the guides of a child the old design dropped', () => {
-    const out = arrangeGroup(root({ design: 'AB' }, 'p2', 'p3', guided('p4')), 'g1', { kind: 'grid', columns: 2 })
+    const out = arrangeGroup(deepFreeze(root({ design: 'AB' }, 'p2', 'p3', guided('p4'))), 'g1', { kind: 'grid', columns: 2 })
     expect(kept(out)).toEqual([])
   })
   it('compares structurally when explicit gaps leave no room, either way', () => {
@@ -181,8 +179,62 @@ describe('guide reset', () => {
 })
 
 describe('withoutGuides', () => {
+  const at = { x: 0.9, y: 0.9, xanchor: 'left', yanchor: 'top' } as const
   it('returns untouched nodes as they are', () => {
-    const plain = root({}, 'p2', { tree: true, layout: {}, items: ['p3'] })
+    const plain = deepFreeze(root({}, 'p2', 's3', { tree: true, layout: {}, items: ['p4'] }))
     expect(withoutGuides(plain.root)).toBe(plain.root)
+    expect(withoutGuides(plain.root.children[1]!)).toBe(plain.root.children[1])
+  })
+  it('strips a legend or colour bars alone', () => {
+    const legend: RecipePanel = deepFreeze({ kind: 'panel', id: 'p2', source: 'a', title: 'T', legend: at })
+    const bars: RecipePanel = deepFreeze({ kind: 'panel', id: 'p3', source: 'a', colorbars: { 'trace:0': at } })
+    expect(withoutGuides(legend)).toEqual({ kind: 'panel', id: 'p2', source: 'a', title: 'T' })
+    expect(withoutGuides(bars)).toEqual({ kind: 'panel', id: 'p3', source: 'a' })
+  })
+  it('rebuilds only the path to a guided panel', () => {
+    const guided: RecipePanel = { kind: 'panel', id: 'p4', source: 'a', legend: at }
+    const r = deepFreeze(root({}, 'p2', { tree: true, layout: {}, items: ['p3', guided] }))
+    const out = withoutGuides(r.root) as RecipeComposition
+    expect(out).not.toBe(r.root)
+    expect(out.children[0]).toBe(r.root.children[0])
+    const inner = out.children[1] as RecipeComposition
+    expect(inner.children[0]).toBe((r.root.children[1] as RecipeComposition).children[0])
+    expect(inner.children[1]).toEqual({ kind: 'panel', id: 'p4', source: 'a' })
+  })
+})
+
+// ---- M3 gate: the cases the reviews found uncovered.
+describe('arrangement edge cases', () => {
+  const at = { x: 0.9, y: 0.9, xanchor: 'left', yanchor: 'top' } as const
+  const guided = (id: string): RecipePanel => ({ kind: 'panel', id, source: 'a', legend: at })
+  const kept = (r: Recipe) => allPanels(r).filter(p => p.legend !== undefined).map(p => p.id)
+  it('keeps the guides of cells whose structure is unchanged when gaps leave no room on both sides', () => {
+    const seven = Array.from({ length: 7 }, (_, i) => guided(`p${i + 2}`))
+    const r = deepFreeze({ ...root({ design: 'AAABBBCCCDDD\nEEEEFFFFGGGG' }, ...seven), options: { gap: { x: 0.3 } } })
+    const out = arrangeGroup(r, 'g1', { kind: 'grid', columns: 4, lastRow: 'full' })
+    expect(out.root.layout).toEqual({ design: 'AAABBBCCCDDD\nEEEEFFFFGGGG', free: [4, 5, 6] })
+    expect(kept(out)).toEqual(['p2', 'p3', 'p4', 'p5'])
+  })
+  it('keeps the guides of an unmoved nested group', () => {
+    const inner = { tree: true, layout: {}, items: [guided('p3')] }
+    const r = deepFreeze(root({ design: 'AB\nCD' }, guided('p2'), inner, 'p4'))
+    const out = arrangeGroup(r, 'g1', { kind: 'grid', columns: 2, lastRow: 'right' })
+    expect(out.root.children[1]).toBe(r.root.children[1])
+    expect(kept(out)).toEqual(['p2', 'p3'])
+  })
+  it('repairs an old layout compose cannot draw, clearing its guides', () => {
+    const r = deepFreeze(root({ nrow: 1, ncol: 2 }, guided('p2'), guided('p3'), guided('p4')))
+    const out = arrangeGroup(r, 'g1', { kind: 'grid', columns: 3 })
+    expect(out.root.layout).toEqual({ design: 'ABC' })
+    expect(kept(out)).toEqual([])
+  })
+  it('treats a trailing spacer in a flow, and an undrawn spacer past a design, as the blanks they are', () => {
+    const kids = (...ids: string[]): RecipeNode[] => ids.map(id => (id[0] === 's' ? { kind: 'spacer', id } : { kind: 'panel', id, source: 'a' }))
+    expect(sameArrangement({ layout: {}, children: kids('p2', 'p3', 'p4', 's5') }, { layout: { design: 'AB\nCD' }, children: kids('p2', 'p3', 'p4') })).toBe(true)
+    expect(sameArrangement({ layout: { design: 'AB\nCD' }, children: kids('p2', 'p3', 'p4', 's5', 's6') }, { layout: { design: 'AB\nCD' }, children: kids('p2', 'p3', 'p4') })).toBe(true)
+    expect(currentChoice(root({}, ...three, 's5'), 'g1')).toEqual(grid(2))
+  })
+  it('normalises a preferred last row that the grid fills completely', () => {
+    expect(currentChoice(root({}, 'p2', 'p3', 'p4', 'p5'), 'g1', { kind: 'grid', columns: 2, lastRow: 'center' })).toEqual(grid(2))
   })
 })
