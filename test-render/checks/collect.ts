@@ -237,6 +237,13 @@ export async function editorCollectToggleKeepsTitles(page: Page) {
   expect(await command(page, ['p3'], 'Collect axes')).toBe('Axes collected.')
   expect(await layouts()).toEqual({ g2: { axes: 'collect', axisTitles: 'keep' }, g5 })
   expect(await statusText(page)).toBe('Axes collected.')
+  // Axes off with titles still shared says both, never "Axes collected." (maintainer review, 2026-11-27).
+  await applyOp(page, 'setAxisCollection', 'g2', 'collect', 'collect')
+  expect(await command(page, ['p3'], 'Collect axes')).toBe('Axes no longer collected. Axis titles collected.')
+  expect(await layouts()).toEqual({ g2: { axes: undefined, axisTitles: 'collect' }, g5 })
+  expect(await page.evaluate(() => __editor.figure.layout.meta.compose.collectedAxes.filter((r: any) => r.group === 'g2').map((r: any) => r.kind)), 'only title runs')
+    .toEqual(expect.arrayContaining(['titles']))
+  expect(await page.evaluate(() => __editor.figure.layout.meta.compose.collectedAxes.some((r: any) => r.group === 'g2' && r.kind === 'axes'))).toBe(false)
 }
 
 /**

@@ -52,7 +52,7 @@ Keep the existing command methods and refusal codes. A successful `CommandResult
 | Make uniform | Plots made uniform. | `already-uniform` — Plots are already uniform. |
 | Copy x range | x range copied from A. | `already-ranged` — The x range is already saved on the targets. |
 | Link / Unlink x | x axes linked. / x axes unlinked. | `already-linked` / `not-linked` |
-| Collect axes | Axes collected. / Axes no longer collected. | `already-collected` |
+| Collect axes | Axes collected. / Axes no longer collected. / Axes no longer collected. Axis titles collected. (axes off, titles still shared; maintainer review) | `already-collected` |
 | Reset guides | Legends and colour bars reset. | `nothing-to-reset` |
 | Remove from layout | Removed A. / Removed 2 plots. | With no selection, explain “Select a plot to remove.” |
 

@@ -259,9 +259,13 @@ export const commands = {
    */
   collectAxes(ctx: CommandContext, axes: AxisCollection | undefined, axisTitles: AxisCollection | undefined): CommandOutcome {
     try {
-      const off = (axes === undefined || axes === 'keep') && (axisTitles === undefined || axisTitles === 'keep')
+      // The axis setting is reported on its own; titles are named when they stay shared without the axes (maintainer
+      // review, 2026-11-27). Absent titles follow the axes.
+      const axesOn = axes !== undefined && axes !== 'keep'
+      const titlesOn = axisTitles === undefined ? axesOn : axisTitles !== 'keep'
+      const message = axesOn ? 'Axes collected.' : titlesOn ? 'Axes no longer collected. Axis titles collected.' : 'Axes no longer collected.'
       return done(setAxisCollection(ctx.recipe, lowestGroup(ctx.recipe, ctx.selection), axes, axisTitles),
-        off ? 'Axes no longer collected.' : 'Axes collected.', { code: 'already-collected', message: 'Axes are already set that way.' })
+        message, { code: 'already-collected', message: 'Axes are already set that way.' })
     } catch (e) { return caught(e) }
   },
 
