@@ -64,6 +64,8 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-match-appearance': { run: checks.editorMatchAppearance },
   'editor-equal-sizes': { run: checks.editorEqualSizes },
   'editor-make-uniform': { run: checks.editorMakeUniform },
+  'editor-equal-widths-spanning': { run: checks.editorEqualWidthsSpanning },
+  'editor-uniform-appearance': { run: checks.editorUniformAppearance, opts: { recipe: 'collect' } },
   'editor-command-outcomes': { run: checks.editorCommandOutcomes, opts: { delay: true } },
   'editor-layout-limited': { run: checks.editorLayoutLimited, opts: { recipe: 'nested' } },
   'editor-already-done': { run: checks.editorAlreadyDone, opts: { recipe: 'collect' } },

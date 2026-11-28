@@ -245,11 +245,12 @@ export async function editorAlreadyDoneEdges(page: Page) {
     expect(result.warnings, method).toContainEqual(absent)
     await afterRender(page, () => page.evaluate(() => __editor.undo()))
   }
-  // Panels that span two rows: Make uniform refuses as Equal sizes does, though their drawn sizes agree.
+  // Panels that span two rows and already draw alike (layout picker §5): what is drawn is checked first, so both
+  // commands report it unchanged instead of refusing the spanning holders.
   await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(['f', 'f'], { design: 'AB\nAB' }))))
   const equal = await call(page, ['p2', 'p3'], 'equalSizes', 'both')
-  expect(equal).toMatchObject({ ok: false, code: 'spans-tracks' })
-  expect(await call(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ ok: false, code: 'spans-tracks' })
+  expect(equal).toMatchObject({ ok: true, changed: false, code: 'already-equal' })
+  expect(await call(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ ok: true, changed: false, code: 'already-uniform' })
 }
 
 /** A difference on a target's secondary axis alone still needs matching (Task 3; the default demo's B has an overlaying y2). */
@@ -383,4 +384,71 @@ export async function editorResetGuides(page: Page) {
   // One undo restores both drops.
   await afterRender(page, () => page.evaluate(() => __editor.undo()))
   expect(await stored()).toEqual(dragged)
+}
+
+/** Opens another document in the demo editor and waits for its first render (layout picker, Task 11). */
+const openRecipe = (page: Page, keys: string[], layout: object) =>
+  afterRender(page, () => page.evaluate(({ keys, layout }) => { __editor.setRecipe(__api.createRecipe(keys, layout)) }, { keys, layout }))
+/** The selected panels' drawn plotting sizes, as fractions of the figure. */
+const drawnSizes = (page: Page, ids: string[]) => page.evaluate(ids => ids.map(id => {
+  const r = __editor.figure.layout.meta.compose.panels.find((p: any) => p.id === id).rect
+  return { w: r.x1 - r.x0, h: r.y1 - r.y0 }
+}), ids)
+
+/**
+ * Equal sizes judges what is drawn first (layout picker §5): plots spanning two tracks that already draw alike are
+ * already equal; a needed change still refuses a spanning holder.
+ */
+export async function editorEqualWidthsSpanning(page: Page) {
+  await openRecipe(page, ['a', 'a', 'c'], { design: 'AABB\n#CC#', free: [2] })
+  expect(await apiCommand(page, ['p2', 'p3'], 'equalSizes', 'width'), 'A and B span two columns each').toMatchObject({ ok: true, changed: false, code: 'already-equal' })
+  expect(await apiCommand(page, ['p2', 'p3'], 'equalSizes', 'height')).toMatchObject({ ok: true, changed: false, code: 'already-equal' })
+  await openRecipe(page, ['a', 'a', 'a'], { design: 'AABB\n#CC#', free: [2] })
+  expect(await apiCommand(page, ['p2', 'p4'], 'equalSizes', 'both'), 'A and the centred C without guides').toMatchObject({ ok: true, changed: false, code: 'already-equal' })
+  await openRecipe(page, ['a', 'a', 'a', 'a'], {})
+  expect(await apiCommand(page, [], 'arrange', { kind: 'featured', side: 'left' })).toMatchObject({ ok: true, changed: true })
+  expect(await apiCommand(page, ['p2', 'p3'], 'equalSizes', 'width'), 'the tall A and B draw equally wide').toMatchObject({ ok: true, changed: false, code: 'already-equal' })
+  expect(await apiCommand(page, ['p2', 'p3'], 'equalSizes', 'height'), 'evening the heights needs a spanning track').toMatchObject({ ok: false, code: 'spans-tracks' })
+}
+
+/**
+ * Make uniform compares appearance as well as sizes (layout picker §5): equal sizes with different styles commit the
+ * styles; a refused size edit leaves the styles as they were; what it says matches what it draws.
+ */
+export async function editorUniformAppearance(page: Page) {
+  // The collect demo's four copies of one plot: same sizes, one restyled.
+  await applyOp(page, 'setAxisStyle', ['p3'], 'both', { tickfont: { size: 20 } })
+  const before = await drawnSizes(page, ['p2', 'p3'])
+  expect(await apiCommand(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ ok: true, changed: true, message: 'Plots made uniform.' })
+  expect(await apiCommand(page, ['p2', 'p3'], 'matchAppearance'), 'the styles now match').toMatchObject({ ok: true, changed: false, code: 'already-matched' })
+  const after = await drawnSizes(page, ['p2', 'p3'])
+  after.forEach((s, k) => { expect(Math.abs(s.w - before[k]!.w)).toBeLessThan(1e-9); expect(Math.abs(s.h - before[k]!.h)).toBeLessThan(1e-9) })
+
+  // Featured left: A is taller than B, and evening heights needs A's spanning row. Nothing changes, styles included.
+  await openRecipe(page, ['f', 'f', 'f', 'f'], {})
+  expect(await apiCommand(page, [], 'arrange', { kind: 'featured', side: 'left' })).toMatchObject({ ok: true, changed: true })
+  await applyOp(page, 'setAxisStyle', ['p3'], 'both', { gridcolor: 'red', showgrid: true })
+  const styled = await page.evaluate(() => JSON.stringify(__editor.recipe))
+  expect(await apiCommand(page, ['p2', 'p3'], 'makeUniform')).toMatchObject({ ok: false, code: 'spans-tracks' })
+  expect(await page.evaluate(() => JSON.stringify(__editor.recipe))).toBe(styled)
+
+  // Nested: g2 collects axes, so its gaps follow its tick labels and matching a font changes a plot's size.
+  await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.parseRecipe({
+    format: 'js-patchwork.recipe', version: 1, nextId: 8,
+    root: { kind: 'composition', id: 'g1', layout: { nrow: 1 }, children: [
+      { kind: 'composition', id: 'g2', layout: { nrow: 1, axes: 'collect' }, children: [{ kind: 'panel', id: 'p3', source: 'f' }, { kind: 'panel', id: 'p4', source: 'f' }] },
+      { kind: 'composition', id: 'g5', layout: { nrow: 1 }, children: [{ kind: 'panel', id: 'p6', source: 'f' }, { kind: 'panel', id: 'p7', source: 'f' }] },
+    ] },
+  }))))
+  await applyOp(page, 'setAxisStyle', ['p6'], 'both', { tickfont: { size: 24 } })
+  const [plain] = await drawnSizes(page, ['p3'])
+  expect(await apiCommand(page, ['p6', 'p3'], 'matchAppearance')).toMatchObject({ ok: true, changed: true })
+  const [matched] = await drawnSizes(page, ['p3'])
+  expect(Math.abs(matched!.w - plain!.w), 'the style-only change moves p3').toBeGreaterThan(1e-4)
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  const result = await apiCommand(page, ['p6', 'p3'], 'makeUniform')
+  expect(result).toMatchObject({ ok: true })
+  const [a, b] = await drawnSizes(page, ['p6', 'p3'])
+  const equal = Math.abs(a!.w - b!.w) <= 1e-9 && Math.abs(a!.h - b!.h) <= 1e-9
+  expect(equal, `"${result.message}" against widths ${a!.w} / ${b!.w}, heights ${a!.h} / ${b!.h}`).toBe(result.message === 'Plots made uniform.')
 }

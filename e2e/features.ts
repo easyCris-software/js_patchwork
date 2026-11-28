@@ -72,6 +72,8 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-tag-reverts', area: 'editor', title: 'An edited tag reverts with a warning' },
   { id: 'editor-match-appearance', area: 'editor', title: 'Match appearance' },
   { id: 'editor-equal-sizes', area: 'editor', title: 'Equal sizes' },
+  { id: 'editor-equal-widths-spanning', area: 'editor', title: 'Equal sizes accepts spanning plots that already draw alike' },
+  { id: 'editor-uniform-appearance', area: 'editor', title: 'Make uniform matches appearance and says what it draws' },
   { id: 'editor-make-uniform', area: 'editor', title: 'Make uniform' },
   { id: 'editor-command-outcomes', area: 'editor', title: 'Commands say whether they changed anything' },
   { id: 'editor-layout-limited', area: 'editor', title: 'Equal sizes explains a nested layout it cannot even out' },

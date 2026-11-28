@@ -150,6 +150,21 @@ function sizesEqual(ctx: CommandContext, dimensions: readonly Dimension[]): bool
   })
 }
 
+/**
+ * Whether the selected panels' plotting areas agree in `dimensions` in the figure `next` will draw (layout picker §5):
+ * every selected panel must be drawn; without a projection, the current drawing decides.
+ */
+function projectedEqual(ctx: CommandContext, next: Recipe, dimensions: readonly Dimension[]): boolean {
+  if (ctx.project === undefined) return sizesEqual(ctx, dimensions)
+  const panels = (ctx.project(next).layout.meta as { compose: ComposeMeta }).compose.panels
+  const rects = ctx.selection.map(id => panels.find(p => p.id === id)?.rect)
+  if (rects.length === 0 || rects.some(r => r === undefined)) return false
+  return dimensions.every(dim => {
+    const sizes = rects.map(r => (dim === 'width' ? r!.x1 - r!.x0 : r!.y1 - r!.y0))
+    return sizes.every(s => Math.abs(s - sizes[0]!) <= 1e-9)
+  })
+}
+
 /** "Widths still differ because of the nested layout." for the dimensions nesting keeps apart. */
 function stillDiffer(differing: readonly Dimension[]): string {
   const text = differing.map(d => `${d}s`).join(' and ')
@@ -272,13 +287,14 @@ export const commands = {
   equalSizes(ctx: CommandContext, dimension: 'width' | 'height' | 'both'): CommandOutcome {
     const missing = needs(ctx, 2)
     if (missing) return missing
+    if (dimension !== 'width' && dimension !== 'height' && dimension !== 'both') return fail('bad-value', "dimension is 'width', 'height' or 'both'")
+    if (new Set(ctx.selection).size !== ctx.selection.length) return fail('bad-value', 'a panel is listed twice')
+    const dimensions: Dimension[] = dimension === 'both' ? ['width', 'height'] : [dimension]
+    // Plotting areas that already agree need no new weights (Task 3), even when a plot spans several tracks: what is
+    // drawn is checked before the weight edit, which refuses spanning holders (layout picker §5).
+    if (sizesEqual(ctx, dimensions)) return done(ctx.recipe, 'Sizes evened.', { code: 'already-equal', message: 'Sizes are already equal.' })
     try {
       const { recipe, warnings } = equalSizes(ctx.recipe, { panels: [...ctx.selection], dimension })
-      const dimensions: Dimension[] = dimension === 'both' ? ['width', 'height'] : [dimension]
-      // Plotting areas that already agree need no new weights (Task 3).
-      if (sizesEqual(ctx, dimensions)) {
-        return done(ctx.recipe, 'Sizes evened.', { code: 'already-equal', message: 'Sizes are already equal.' }, warnings.filter(w => w.code !== 'sizes-not-equal'))
-      }
       const sized = projectedSizes(ctx, recipe, warnings, dimensions)
       if (sized.differing.length === 0) return done(recipe, 'Sizes evened.', { code: 'already-equal', message: 'Sizes are already equal.' }, sized.warnings)
       const why = stillDiffer(sized.differing)
@@ -336,9 +352,11 @@ export const commands = {
       const matched = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1) })
       const styled = appearanceMatches(ctx, ['text', 'axes']) ? ctx.recipe : matched
       const absent = missingSources(ctx)
-      // Equal sizes runs first even when the drawn sizes agree, so what it refuses (spans-tracks) is refused here too.
+      // Sizes are judged on what the styled plots will draw: matching a font can change tick-label room, and so the
+      // sizes (layout picker §5). Only a size change still needed runs Equal sizes, which refuses a spanning holder.
+      const equalNow = styled === ctx.recipe ? sizesEqual(ctx, ['width', 'height']) : projectedEqual(ctx, styled, ['width', 'height'])
+      if (equalNow) return done(styled, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, absent)
       const { recipe, warnings } = equalSizes(styled, { panels: [...ctx.selection], dimension: 'both' })
-      if (sizesEqual(ctx, ['width', 'height'])) return done(styled, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, absent)
       const sized = projectedSizes(ctx, recipe, warnings, ['width', 'height'])
       if (sized.differing.length === 0) return done(recipe, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, [...sized.warnings, ...absent])
       const why = stillDiffer(sized.differing)
