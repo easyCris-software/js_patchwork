@@ -18,6 +18,8 @@ export interface Case {
   expected: Expected
   /** Required exactly when `expected` is not `match`; shown in the report. */
   reason?: string
+  /** The note keys a partial case accepts as its declared difference (layout picker, revised after measurement). */
+  allowed?: readonly string[]
   /**
    * The declared verdict against R's second rendering with upstream's p3 guide visible: present exactly on the
    * cases whose R expression uses p3 or pw. Declared before the colour-bar implementation (guides plan, Task 2).

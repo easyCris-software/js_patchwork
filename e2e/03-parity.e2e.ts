@@ -346,10 +346,15 @@ it.each(['plotly2', 'plotly4'] as const)('benchmark-picker-parity: the layout pi
       if ('failed' in js) throw new Error(`${c.id}: ${js.failed}`)
       measuredJs[c.id] = js
       if (js.panels.length !== r.panels.length) problems.push(`${c.id}: ${r.panels.length} panels in R, ${js.panels.length} in JS`)
+      // The isolated peers: JS promises equal widths within 1 px (a failure is a problem); R's own unevenness is a
+      // measured difference that makes the verdict partial and appears in the published row (maintainer review).
+      const peersOf = (layout: Layout) => c.peers.map(k => width(layout.panels[k - 1]!))
+      const uneven = (peers: number[]) => peers.length > 0 && Math.max(...peers) - Math.min(...peers) > 1
+      const px = (peers: number[]) => peers.map(w => w.toFixed(1)).join(' / ')
+      if (uneven(peersOf(js))) problems.push(`${c.id}: JS peers ${c.peers.join(',')} are ${px(peersOf(js))} px`)
+      const peerNote = uneven(peersOf(r)) ? `peers: R ${px(peersOf(r))} px vs JS ${px(peersOf(js))} px` : undefined
       for (const [side, layout] of [['R', r], ['JS', js]] as const) {
-        // The isolated peers draw equally wide in each renderer, and the guides belong to the plots that own them.
-        const peers = c.peers.map(k => width(layout.panels[k - 1]!))
-        if (peers.length > 0 && Math.max(...peers) - Math.min(...peers) > 1) problems.push(`${c.id}: ${side} peers ${c.peers.join(',')} are ${peers.map(w => w.toFixed(1)).join(' / ')} px`)
+        // The guides belong to the plots that own them.
         const owners = PINNED_OWNERS[c.id]
         if (owners !== undefined && layout.observations['guides.owners'] !== owners) problems.push(`${c.id}: ${side} guide owners ${String(layout.observations['guides.owners'])}, expected ${owners}`)
         if (c.id === 'picker-featured-1to2') {
@@ -366,8 +371,10 @@ it.each(['plotly2', 'plotly4'] as const)('benchmark-picker-parity: the layout pi
         const jsGap = 'failed' in unfreed ? NaN : width(unfreed.panels[1]!) - width(unfreed.panels[0]!)
         if (!(rGap > 20) || !(jsGap > 20)) problems.push(`${c.id}: unfreed control gap R ${rGap?.toFixed(1)} px, JS ${jsGap.toFixed(1)} px (each must exceed 20)`)
       }
-      const { verdict, notes } = compareLayouts(r, js, c.required)
-      rows.push({ id: c.id, group: c.group, mirrors: c.mirrors, required: c.required, expected: c.expected, verdict, notes })
+      const compared = compareLayouts(r, js, c.required)
+      const notes = peerNote === undefined ? compared.notes : [...compared.notes, peerNote]
+      const verdict = peerNote !== undefined && compared.verdict === 'match' ? 'partial' : compared.verdict
+      rows.push({ id: c.id, group: c.group, mirrors: c.mirrors, required: c.required, expected: c.expected, verdict, notes, ...(c.reason && { reason: c.reason }), ...(c.allowed && { allowed: c.allowed }) })
     }
     // The evidence is written before the gate, so a failing run still shows what was measured.
     await writeFile(resolve(dir, 'picker-parity.json'), JSON.stringify(rows, null, 1))

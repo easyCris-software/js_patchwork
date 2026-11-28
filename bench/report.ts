@@ -64,7 +64,7 @@ export function renderReport(input: { parity: ParityRow[]; picker?: ParityRow[];
   // The layout picker's cases (layout picker plan, Task 14), kept apart so the tally above stays the original 41.
   if (picker !== undefined) {
     out.push('## Layout picker', '',
-      'Shapes the editor\'s Layout picker writes, against R patchwork with `free()` on each plot the picker isolates. Declared before they were measured; they passed on Plotly.js 2.35.2 and 4.3.0, each with its own peer-width and guide-owner checks, and are not counted above.', '',
+      `Shapes the editor's Layout picker writes, against R patchwork with \`free()\` on each plot the picker isolates: ${counts(picker.map(p => p.verdict))} (${picker.length} cases), not counted above. They were declared before they were measured; two were revised to partial after measurement, each accepting one named difference given in its reasons. They passed on Plotly.js 2.35.2 and 4.3.0, each with its own peer-width and guide-owner checks.`, '',
       table(['group', 'id', 'reference', 'required', 'expected layout', 'measured layout', 'reasons'], picker.map(p => [
         p.group, p.id, p.mirrors, p.required.length > 0 ? p.required.join(', ') : '—', p.expected,
         p.verdict === p.expected ? p.verdict : `**${p.verdict}**`, [p.reason, ...p.notes].filter(Boolean).join('; ') || '—',

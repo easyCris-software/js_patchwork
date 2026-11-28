@@ -23,6 +23,8 @@ export interface ParityRow {
   /** The declared verdict of the upstream-guide comparison, present exactly when R renders that variant. */
   expectedUpstream?: Exclude<Verdict, 'unsupported'>
   reason?: string
+  /** Note keys (before the colon) a partial case declares as its accepted difference, e.g. `p3 relative height`. */
+  allowed?: readonly string[]
 }
 
 /**
@@ -150,8 +152,9 @@ export function compareLayouts(r: Layout, js: Layout, required: readonly string[
  * Whether a note is one a partial case declared: about one of its required observations (`p*.` matching any
  * panel), or about legend containers when it requires colour bars, since a colour bar is a legend container.
  */
-function declaredNote(note: string, required: readonly string[]): boolean {
+function declaredNote(note: string, required: readonly string[], allowed: readonly string[] = []): boolean {
   const key = note.slice(0, note.indexOf(':'))
+  if (allowed.includes(key)) return true
   if (key === 'legend containers') return required.includes('guides.colorbars')
   return required.some(r => (r.startsWith('p*.') ? new RegExp(`^p\\d+\\.${r.slice(3).replace(/\./g, '\\.')}$`).test(key) : r === key))
 }
@@ -167,7 +170,7 @@ export function checkExpectations(rows: readonly ParityRow[]): string[] {
     const upstream = upstreamMessages(row, notes)
     if (row.verdict !== row.expected) return [`${row.id}: expected ${row.expected}, measured ${row.verdict}${notes(row.notes)}`, ...upstream]
     if (row.verdict !== 'partial') return upstream
-    return [...row.notes.filter(note => !declaredNote(note, row.required)).map(note => `${row.id}: partial for an undeclared reason (${note})`), ...upstream]
+    return [...row.notes.filter(note => !declaredNote(note, row.required, row.allowed)).map(note => `${row.id}: partial for an undeclared reason (${note})`), ...upstream]
   })
 }
 

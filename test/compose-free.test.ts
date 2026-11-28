@@ -188,3 +188,25 @@ describe('isolated guide budget', () => {
     expect((c.rect.y1 - c.rect.y0) * (260 - 90)).toBeGreaterThanOrEqual(64 - 1e-6)
   })
 })
+
+// ---- Maintainer review: Centre with collected axes keeps its top pair independent, with correct domains and ranges.
+it('leaves a centred design\'s axes uncollected, each on its own plotting area', () => {
+  const named = { ...mt1, data: [{ ...mt1.data[0]!, name: 'one', showlegend: true }, { ...mt1.data[0]!, name: 'two', showlegend: true }] }
+  const r = compose(wrap([mt1, mt1, named], { design: 'AABB\n#CC#', free: [2], axes: 'collect' }), size)
+  // A documented limitation (README): the centred row interrupts the pair's shared row, so nothing is collected.
+  expect(((r.layout.meta as { compose: { collectedAxes?: Array<{ kind: string }> } }).compose.collectedAxes ?? []).filter(run => run.kind === 'axes')).toEqual([])
+  for (const p of panels(r)) {
+    const x = r.layout[p.axes.x[0]!.replace(/^x/, 'xaxis')] as Layout, y = r.layout[p.axes.y[0]!.replace(/^y/, 'yaxis')] as Layout
+    expect(x.domain, `${p.id} x domain`).toEqual([p.rect.x0, p.rect.x1])
+    expect(y.domain, `${p.id} y domain`).toEqual([p.rect.y0, p.rect.y1])
+    for (const axis of [x, y]) { expect(axis.matches, `${p.id} untied`).toBeUndefined(); expect(axis.showticklabels, `${p.id} labels shown`).not.toBe(false) }
+  }
+  // Collection sizes each column gap from the tick labels at that boundary, so the pair can differ by label room (a
+  // documented limitation). C's legend adds nothing to it: the difference equals that of a plain C.
+  const [a, b] = panels(r)
+  const plain = panels(compose(wrap([mt1, mt1, mt1], { design: 'AABB\n#CC#', free: [2], axes: 'collect' }), size))
+  expect(w(a!) - w(b!), "C's legend does not leak into the gaps").toBeCloseTo(w(plain[0]!) - w(plain[1]!), 9)
+  const [ka, kb] = panels(compose(wrap([mt1, mt1, named], { design: 'AABB\n#CC#', free: [2] }), size))
+  expect(Math.abs(w(ka!) - w(kb!)), 'equal without collection').toBeLessThan(1e-9)
+})
+

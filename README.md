@@ -195,7 +195,7 @@ editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
 - `{ ok: true, changed: false, code, message, warnings }`: nothing needed doing (`code` such as `already-matched` or `already-uniform`), with no undo step.
 - `{ ok: false, code, reason }`: refused, changing nothing. A command called while the plot is still drawing the latest change is refused with `code: 'not-ready'`; call it again after the next `render` event.
 
-An unchanged result emits no `change` event. Its `code` is one of `already-matched`, `already-equal`, `already-uniform`, `already-ranged`, `already-linked`, `not-linked`, `already-collected`, `nothing-to-reset`, `layout-limited` or `already-arranged`.
+An unchanged result emits no `change` event. Its `code` is one of `already-matched`, `already-equal`, `already-uniform`, `already-ranged`, `already-linked`, `not-linked`, `already-collected`, `nothing-to-reset`, `layout-limited`, `already-arranged` or `appearance-unchecked` (Make uniform: the sizes match, but a missing plot's appearance could not be checked).
 
 | Command | What it does |
 |---|---|
@@ -245,7 +245,8 @@ function FigureEditor({ recipe, sources, onSave }) {
 - **Gaps are fixed fractions** of the figure, so very long labels between plots can need a larger `gap`.
 - **Legend sizes are estimated** from their labels. A bold or unusual font can draw a legend wider than its space; the editor measures it and corrects the room.
 - **Automatic colours continue across panels.** Plotly colours traces by their position in the whole figure, so three plots that are each blue on their own become blue, orange and green. Set explicit colours to keep each plot's own.
-- **Isolated slots set aside guide space only.** `layout.free` keeps a slot's legends and colour bars in its own cell; R's `free()` also frees the panel's alignment, so a freed plot there can draw shorter or shift its neighbours. Two offset last-row plots beside different strips can still draw unequal data areas. An isolated slot's bottom guides take at most 35% of its cell, so a horizontal colour bar or legend under a short centred plot can crowd at small sizes.
+- **Isolated slots set aside guide space only.** `layout.free` keeps a slot's legends and colour bars in its own cell; R's `free()` also frees the panel's alignment, so a freed plot there can draw shorter or shift its neighbours. Two offset last-row plots beside different strips can still draw unequal data areas. An isolated slot's guides first use any strip its tracks already reserve; beyond that, a right-side guide takes at most 35% of the slot's cell, and a bottom guide at most 35% of the group's height while the plot keeps 64 px. Only a guide given less room than it needs warns.
+- **Centre keeps the top pair's axes apart.** With `axes: 'collect'`, a centred last row (`AABB / #CC#`) interrupts the shared row of the two plots above it, so each keeps its own axes; the Left and Full layouts collect them. Collection also sizes each gap from the tick labels at that boundary, so there the two plots above can differ by label room (a few pixels to a few dozen), whatever guides the centred plot draws.
 - **Many-track designs share the default gap.** The default gap is capped by the number of tracks, so a Full last row that needs many tracks (seven plots in four columns need 12) draws narrower gutters than a plain grid; set `gap` to keep wider ones.
 - **Conflicting bar modes are refused.** A stacked-bar plot beside a grouped-bar plot throws `mode-conflict`; `onModeConflict: 'first'` keeps the first and warns.
 

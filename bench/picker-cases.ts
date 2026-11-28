@@ -14,14 +14,17 @@ function preset(choice: LayoutChoice, n: number) {
 }
 
 /**
- * Declared before they were measured (spec gate 5). Recorded apart from the 41 original declarations, whose tally they
+ * Declared before they were measured (spec gate 5); two were revised to partial after measurement, each accepting one
+ * named difference (maintainer review, 2026-11-28). Recorded apart from the 41 original declarations, whose tally they
  * leave unchanged. JS takes each layout from the picker's own presets.
  */
 export const PICKER_CASES: ReadonlyArray<PickerCase> = [
   {
     id: 'picker-full-3in2', group: 'picker', mirrors: 'Full last row: AB / CC, the short row isolated',
     r: 'wrap_plots(p1, p2, free(p1), design = "AB\\nCC")',
-    js: js(group(['p1', 'p2', 'p1'], preset({ kind: 'grid', columns: 2, lastRow: 'full' }, 3))), required: [], expected: 'match', peers: [1, 2],
+    js: js(group(['p1', 'p2', 'p1'], preset({ kind: 'grid', columns: 2, lastRow: 'full' }, 3))), required: [], peers: [1, 2],
+    expected: 'partial', allowed: ['p3 relative height'],
+    reason: 'R free() also frees the top and bottom edges, so the bottom plot draws at 0.79 of the top plots\' height (214.7 vs 270.3 px; with side = "lr" all three are 242.5 px). JS isolates guide space only: three equal heights. Revised after measurement.',
   },
   {
     id: 'picker-centre-legend', group: 'picker', mirrors: 'Centred last row with its own long legend: AABB / #CC#',
@@ -37,6 +40,8 @@ export const PICKER_CASES: ReadonlyArray<PickerCase> = [
   {
     id: 'picker-centre-5', group: 'picker', mirrors: 'Five plots, two centred with legends: AABBCC / #DDEE#',
     r: 'wrap_plots(p1, p1, p1, free(p_l1), free(p_l1), design = "AABBCC\\n#DDEE#")',
-    js: js(group(['p1', 'p1', 'p1', 'p_l1', 'p_l1'], preset({ kind: 'grid', columns: 3, lastRow: 'center' }, 5))), required: ['guides.owners'], expected: 'match', peers: [1, 2, 3],
+    js: js(group(['p1', 'p1', 'p1', 'p_l1', 'p_l1'], preset({ kind: 'grid', columns: 3, lastRow: 'center' }, 5))), required: ['guides.owners'], peers: [1, 2, 3],
+    expected: 'partial', allowed: ['peers'],
+    reason: 'R draws the middle top plot wider (255.3 / 262.6 / 255.3 px), even with side = "lr"; JS keeps the three equal within 1 px. Revised after measurement.',
   },
 ]

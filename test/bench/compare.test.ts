@@ -70,3 +70,10 @@ it('M6 gate fix: reports a partial case whose notes go beyond its declared obser
     'bars: partial for an undeclared reason (p2.grid: R "on" vs JS "off")',
   ])
 })
+
+it('accepts only the differences a partial case names, and still reports any other', () => {
+  const row = (notes: string[], allowed?: readonly string[]): ParityRow => ({ id: 'full', group: 'picker', mirrors: 'full', required: [], expected: 'partial', verdict: 'partial', notes, ...(allowed && { allowed }) })
+  expect(checkExpectations([row(['p3 relative height: R 0.79 vs JS 1.00'], ['p3 relative height'])])).toEqual([])
+  expect(checkExpectations([row(['p2 relative height: R 0.79 vs JS 1.00'], ['p3 relative height'])])).toEqual(['full: partial for an undeclared reason (p2 relative height: R 0.79 vs JS 1.00)'])
+  expect(checkExpectations([row(['p3 relative height: R 0.79 vs JS 1.00'])])).toEqual(['full: partial for an undeclared reason (p3 relative height: R 0.79 vs JS 1.00)'])
+})
