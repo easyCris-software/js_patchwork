@@ -238,3 +238,15 @@ describe('arrangement edge cases', () => {
     expect(currentChoice(root({}, 'p2', 'p3', 'p4', 'p5'), 'g1', { kind: 'grid', columns: 2, lastRow: 'center' })).toEqual(grid(2))
   })
 })
+
+// ---- Final review: the preferred family survives a change of its own ratio (spec §2).
+describe('preferred family', () => {
+  it('keeps the preferred family at another ratio before falling back to catalogue order', () => {
+    // Three plots, AB / CC isolated: Full and Featured bottom draw the same picture at equal weights.
+    const r = root({ design: 'AB\nCC', free: [2] }, 'p2', 'p3', 'p4')
+    expect(currentChoice(r, 'g1', { kind: 'featured', side: 'bottom', proportion: '2:1' })).toEqual({ kind: 'featured', side: 'bottom', proportion: 'equal' })
+    expect(currentChoice(r, 'g1', { kind: 'grid', columns: 2, lastRow: 'full', proportion: '1:2' })).toEqual(grid(2, 'full'))
+    expect(currentChoice(r, 'g1', { kind: 'featured', side: 'top', proportion: '2:1' }), 'a family that no longer describes it').toEqual(grid(2, 'full'))
+    expect(currentChoice(r, 'g1', { kind: 'featured', side: 'nowhere' } as never)).toEqual(grid(2, 'full'))
+  })
+})

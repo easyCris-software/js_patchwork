@@ -84,6 +84,10 @@ export async function editorLayoutRatio(page: Page) {
   expect(await layout(page)).toMatchObject({ design: 'AB\nCC', heights: [1, 2], free: [2] })
   const [top, bottom] = [await plotBox(page, 'p2'), await plotBox(page, 'p4')]
   expect(Math.abs(bottom.height / top.height - 2), `bottom ${bottom.height} vs top ${top.height}`).toBeLessThanOrEqual(0.1)
+  // Undo returns to Featured bottom at Equal: the panel keeps the chosen shape and its row ratio (spec §2).
+  await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
+  await expect.poll(() => pressed(page)).toEqual(['Featured bottom'])
+  expect(await panel(page).getByRole('group', { name: 'Featured row : other row' }).isVisible()).toBe(true)
 }
 
 /** Centre with 2:1 active applies Centre and Equal together, as one step. */

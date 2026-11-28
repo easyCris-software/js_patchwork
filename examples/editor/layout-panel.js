@@ -85,7 +85,11 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
     shown = state
     const focused = panel.contains(document.activeElement) ? document.activeElement.dataset.key : undefined
     let target = ed.layoutTarget(prefer)
-    if (prefer !== undefined && !sameFamily(target.current, prefer)) { prefer = undefined; target = ed.layoutTarget() }
+    // The chosen shape stays while its family still describes the group, at whatever ratio it now has (spec §2).
+    if (prefer !== undefined) {
+      if (sameFamily(target.current, prefer)) prefer = target.current
+      else { prefer = undefined; target = ed.layoutTarget() }
+    }
     const n = target.cells, current = target.current
     const name = group => (group === ed.recipe.root.id ? 'the whole figure' : `group ${group}`)
     // What every control below was drawn for: a click checks it is still so before applying anything.

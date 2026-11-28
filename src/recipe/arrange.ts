@@ -5,7 +5,7 @@ import { ComposeError } from '../errors'
 import { declaredAreas, freeSlots, gridHints, placeChildren, trackSizes } from '../placement'
 import type { Area, LayoutSpec, Rect } from '../types'
 import { RecipeError } from './errors'
-import { layoutChoices, layoutFor, type LayoutChoice, type LayoutFamily } from './layouts'
+import { layoutChoices, layoutFor, type FeaturedSide, type LayoutChoice, type LayoutFamily } from './layouts'
 import { findNode, replaceAt } from './tree'
 import type { Recipe, RecipeComposition, RecipeNode } from './types'
 
@@ -219,6 +219,15 @@ function movedCells(r: Recipe, before: Laid, after: Laid): Set<string> {
   return moved
 }
 
+/** The family a host's preferred choice belongs to, or undefined for anything that is not a choice's shape. */
+function familyOf(prefer: unknown): LayoutFamily | undefined {
+  if (typeof prefer !== 'object' || prefer === null) return undefined
+  const p = prefer as { kind?: unknown; columns?: unknown; side?: unknown }
+  if (p.kind === 'grid' && Number.isSafeInteger(p.columns)) return { kind: 'grid', columns: p.columns as number }
+  if (p.kind === 'featured' && typeof p.side === 'string') return { kind: 'featured', side: p.side as FeaturedSide }
+  return undefined
+}
+
 /** A family's variants in canonical order: last rows left, center, right, full; proportions equal, 2:1, 1:2. */
 function variantsOf(family: LayoutFamily): LayoutChoice[] {
   if (family.kind === 'featured') return PROPORTIONS.map(proportion => ({ ...family, proportion }))
@@ -249,6 +258,12 @@ export function currentChoice(r: Recipe, groupId: string, prefer?: LayoutChoice)
   if (prefer !== undefined) {
     const preferred = describes(prefer)
     if (preferred !== undefined) return preferred
+    // The preferred family at another ratio or last row (an undo, say): the host keeps the shape the person chose (§2).
+    const family = familyOf(prefer)
+    for (const variant of family === undefined ? [] : variantsOf(family)) {
+      const choice = describes(variant)
+      if (choice !== undefined) return choice
+    }
   }
   for (const family of layoutChoices(n)) {
     for (const variant of variantsOf(family)) {
