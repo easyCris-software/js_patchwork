@@ -5,6 +5,10 @@ import {
 } from '../serve'
 import { explore, freshEditor, handle, rootIds } from './helpers'
 
+/**
+ * Grips select and Shift adds; Escape anywhere on the page deselects, after a drag or add-text mode has taken its own
+ * Escape, never one typed in a field or already handled, and in every editor on the page.
+ */
 export async function editorSelect(page: Page) {
   await page.evaluate(() => { (window as any).__selections = []; window.__editor.on('selection', (e: { ids: string[] }) => (window as any).__selections.push(e.ids)) })
   await page.locator(handle('p3')).click()
@@ -15,6 +19,85 @@ export async function editorSelect(page: Page) {
   expect(await page.locator('.jsp-card.jsp-selected').count()).toBe(2)
   expect(await page.locator(handle('p3')).getAttribute('aria-label')).toBe(GRIP_HELP('Panel B'))
   expect(await page.locator(handle('p2')).getAttribute('aria-label')).toBe(GRIP_HELP('Panel A, Treatment response'))
+
+  // Escape clears the whole selection from wherever focus is, even a toolbar button outside the editor.
+  const selected = () => page.evaluate(() => window.__editor.selection)
+  await page.keyboard.press('Escape')
+  expect(await selected(), 'Escape deselects').toEqual([])
+  expect(await page.evaluate(() => (window as any).__selections.at(-1)), 'and says so').toEqual([])
+  expect(await page.locator('.jsp-card.jsp-selected').count()).toBe(0)
+  await page.locator(handle('p3')).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).focus()
+  await page.keyboard.press('Escape')
+  expect(await selected(), 'Escape from the toolbar').toEqual([])
+  // A drag under way takes the first Escape; the next one deselects.
+  await page.locator(handle('p3')).click()
+  const box = (await page.locator(handle('p3')).boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x - 60, box.y + 80, { steps: 5 })
+  expect(await page.locator('.jsp-preview').count()).toBe(1)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  expect(await page.locator('.jsp-preview').count(), 'Escape cancels the drag').toBe(0)
+  expect(await selected(), 'and keeps the selection').toEqual(['p3'])
+  await page.keyboard.press('Escape')
+  expect(await selected(), 'the next Escape deselects').toEqual([])
+  // Escape typed in a text field, or one another handler already used, keeps the selection.
+  await page.locator(handle('p3')).click()
+  await page.evaluate(() => {
+    const field = document.createElement('input')
+    field.id = 'jsp-check-field'
+    const used = document.createElement('button')
+    used.id = 'jsp-check-used'
+    used.addEventListener('keydown', e => { if (e.key === 'Escape') e.preventDefault() })
+    document.body.append(field, used)
+  })
+  await page.locator('#jsp-check-field').focus()
+  await page.keyboard.press('Escape')
+  expect(await selected(), 'Escape in a text field').toEqual(['p3'])
+  await page.locator('#jsp-check-used').focus()
+  await page.keyboard.press('Escape')
+  expect(await selected(), 'an Escape another handler used').toEqual(['p3'])
+  await page.evaluate(() => { document.getElementById('jsp-check-field')?.remove(); document.getElementById('jsp-check-used')?.remove() })
+  // Add-text mode takes the first Escape and keeps the selection.
+  await page.evaluate(() => window.__editor.startText())
+  expect(await page.locator('.jsp-text-mode').count()).toBe(1)
+  await page.keyboard.press('Escape')
+  expect(await page.locator('.jsp-text-mode').count(), 'Escape leaves add-text mode').toBe(0)
+  expect(await selected(), 'and keeps the selection').toEqual(['p3'])
+  // With two editors on the page, one Escape clears both selections: an editor's own Escape is not another handler's.
+  const both = () => page.evaluate(() => [window.__editor.selection, (window as any).__second.selection])
+  await page.evaluate(async () => {
+    const w = window as any, host = document.createElement('div')
+    host.id = 'jsp-check-second'
+    host.style.cssText = 'width:400px;height:300px'
+    document.body.append(host)
+    w.__second = w.__createEditor(host, { plotly: w.Plotly, recipe: w.__api.createRecipe(['a']), sources: w.__sources })
+    await new Promise<void>(done => { const off = w.__second.on('render', () => { off(); done() }) })
+    w.__second.select([w.__second.recipe.root.children[0].id])
+  })
+  expect((await both()).map(ids => ids.length), 'a plot selected in each editor').toEqual([1, 1])
+  await page.keyboard.press('Escape')
+  expect(await both(), 'one Escape clears every editor').toEqual([[], []])
+  // With nothing selected, Escape says nothing and is left unhandled for the page.
+  const events = await page.evaluate(() => (window as any).__selections.length)
+  await page.evaluate(() => {
+    const w = window as any
+    w.__escapes = []
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') w.__escapes.push(e.defaultPrevented) })
+  })
+  await page.keyboard.press('Escape')
+  expect(await page.evaluate(() => [(window as any).__selections.length, (window as any).__escapes]), 'no event, not handled').toEqual([events, [false]])
+  // A destroyed editor stops listening: a selection it kept is never cleared on it (that would throw "destroyed").
+  await page.evaluate(() => {
+    const w = window as any
+    w.__second.select([w.__second.recipe.root.children[0].id])
+    w.__second.destroy()
+    document.getElementById('jsp-check-second')?.remove()
+  })
+  await page.keyboard.press('Escape')
+  expect(await page.evaluate(() => (window as any).__escapes), 'nothing handled it').toEqual([false, false])
 }
 /** Every grip's box, and every drawn legend, legend scrollbar and colour bar box: what a grip must never cover (M2 gate). */
 const gripsAndGuides = (page: Page) => page.evaluate(() => {
@@ -34,8 +117,8 @@ export async function editorGripClearOfGuides(page: Page) {
   await expectGripsClearOfGuides(page)
 }
 
-/** A grip's name and tooltip: what the panel is, and how to select and move it (Task 6). */
-const GRIP_HELP = (name: string) => `${name}: click or press Enter to select; drag or press Alt+Arrow to move`
+/** A grip's name and tooltip: what the panel is, and how to select, deselect and move it (Task 6). */
+const GRIP_HELP = (name: string) => `${name}: click or press Enter to select, Escape to deselect; drag or press Alt+Arrow to move`
 
 /**
  * Grips are visible without hovering, name how to select and move, show a focus ring, and in a cramped row stay
@@ -48,7 +131,7 @@ export async function editorGripVisible(page: Page) {
   for (const g of grips) {
     expect(g.opacity, `${g.label} is visible at rest`).toBeGreaterThanOrEqual(0.5)
     expect(g.title, 'the tooltip says what the name says').toBe(g.label)
-    expect(g.label).toMatch(/: click or press Enter to select; drag or press Alt\+Arrow to move$/)
+    expect(g.label).toMatch(/: click or press Enter to select, Escape to deselect; drag or press Alt\+Arrow to move$/)
   }
   await expectGripsClearOfGuides(page)
   await page.keyboard.press('Shift') // keyboard modality, so focus shows its ring

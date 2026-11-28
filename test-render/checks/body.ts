@@ -168,7 +168,10 @@ export async function editorBodyDragSwap(page: Page) {
   expect(await cursorAt(await bodyOf(page, 'p2')), 'no grab cue in Explore').not.toBe('grab')
 }
 
-/** A click on a plot's body selects it (Shift adds); after a drag only the drag's own click is swallowed. */
+/**
+ * A click on a plot's body selects it (Shift adds) and leaves focus on its handle, where Enter toggles it and Escape
+ * deselects; after a drag only the drag's own click is swallowed.
+ */
 export async function editorBodyClickSelects(page: Page) {
   const click = async (id: string, modifiers: Array<'Shift'> = []) => {
     const at = await bodyOf(page, id)
@@ -184,6 +187,18 @@ export async function editorBodyClickSelects(page: Page) {
   expect(await selection(page), 'a drag selects nothing').toEqual(['p3', 'p2'])
   await click('p4')
   expect(await selection(page), 'the next ordinary click still selects').toEqual(['p4'])
+  // The click puts keyboard focus on the plot's handle, as a click on the handle does: Enter then toggles the plot out
+  // and back in, and Escape clears the selection.
+  expect(await page.evaluate(() => {
+    const focused = document.activeElement
+    return focused?.classList.contains('jsp-handle') ? focused.closest('.jsp-card')?.getAttribute('data-slot-id') : null
+  }), 'focus is on the clicked plot\'s handle').toBe('p4')
+  await page.keyboard.press('Enter')
+  expect(await selection(page), 'Enter deselects a clicked plot').toEqual([])
+  await page.keyboard.press('Enter')
+  expect(await selection(page), 'and selects it again').toEqual(['p4'])
+  await page.keyboard.press('Escape')
+  expect(await selection(page), 'Escape deselects').toEqual([])
 }
 
 /** Gestures that must not swap: release outside, Escape, a crossing that comes back, a drop on itself, a gap, an axis margin. */

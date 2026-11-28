@@ -97,6 +97,11 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       else api.apply(r => swapNodes(r, id, target), 'swap')
     },
     select: (id, add) => api.select([id], { add }),
+    deselect: () => {
+      if (selection.length === 0) return false
+      api.select([])
+      return true
+    },
     add: (into, at) => { if (confirmed()) emit('add', { into, at }) },
     text: (px, py) => addTextAt(px, py),
     interrupted: () => emit('warning', { code: 'move-reverted', message: 'That move could not be saved; drag it again.' }),

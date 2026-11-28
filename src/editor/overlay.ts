@@ -28,6 +28,8 @@ export interface OverlayHandlers {
   /** Resolve the neighbour from the latest installed card positions when the edit can run. */
   move(id: string, neighbour: () => string | undefined): void
   select(id: string, add: boolean): void
+  /** Escape on the page: clear the selection. Returns whether anything was selected. */
+  deselect(): boolean
   add(into: string, at: number): void
   /** Add-text mode: a click at overlay pixel (x, y). */
   text(x: number, y: number): void
@@ -53,7 +55,7 @@ export function holeOf(key: string): { into: string; at: number } | undefined {
 
 const DRAG_START_PX = 4
 /** What a grip's name and tooltip say after the panel's name (Task 6). */
-export const GRIP_HELP = 'click or press Enter to select; drag or press Alt+Arrow to move'
+export const GRIP_HELP = 'click or press Enter to select, Escape to deselect; drag or press Alt+Arrow to move'
 const MOVE_HELP = 'drag or press Alt+Arrow to move'
 const CSS = `
 .jsp-overlay .jsp-card { position: absolute; box-sizing: border-box; pointer-events: none; border-radius: 3px; }
@@ -97,6 +99,11 @@ type Box = { left: number; top: number; width: number; height: number }
 const contains = (b: Box, x: number, y: number) => x >= b.left && x <= b.left + b.width && y >= b.top && y <= b.top + b.height
 const centre = (b: Box) => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 })
 const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }
+/** Escapes an editor has deselected on: they still clear every other editor on the page, though marked handled. */
+const deselecting = new WeakSet<Event>()
+/** A field the user types in, Plotly's title editor included: its Escape is its own. */
+const typing = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.isContentEditable || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement)
 
 /**
  * Card boxes over the plot: one per placed panel or spacer, plus add-only blanks. Only handles and add buttons take
@@ -191,7 +198,13 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     // The destination is where the pointer is released, judged against the cards as drawn now.
     const p = local(e), target = moved ? targetAt(p.x, p.y, from) : undefined
     endDrag()
-    if (!moved) { handlers.select(from, add); return }
+    if (!moved) {
+      handlers.select(from, add)
+      // A click on a plot's body puts keyboard focus on its handle, as a press on the handle does, so Enter, Delete and
+      // Alt+Arrow act on the plot just clicked. The redraw the selection made has replaced the handles.
+      cards.get(from)?.querySelector<HTMLElement>('.jsp-handle')?.focus({ preventScroll: true })
+      return
+    }
     swallowClick()
     if (target === undefined) return
     const hole = holeOf(target)
@@ -203,6 +216,15 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
   const swallowClick = () => { swallowing = true; setTimeout(() => { swallowing = false }, 0) }
   const onClickCapture = (e: MouseEvent) => { if (swallowing) { swallowing = false; e.preventDefault(); e.stopPropagation() } }
   window.addEventListener('click', onClickCapture, true)
+
+  // Escape anywhere on the page clears the selection, after everything else has had its turn: a drag takes it first and
+  // stops it, text placement and any other handler that marks it handled keep it, and so does a field. An Escape that
+  // deselected is marked handled, yet still reaches every other editor on the page.
+  const onDeselectKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || typing(e.target) || (e.defaultPrevented && !deselecting.has(e))) return
+    if (handlers.deselect()) { e.preventDefault(); deselecting.add(e) }
+  }
+  window.addEventListener('keydown', onDeselectKey)
 
   // Arrange: a press on a plot's body starts moving that plot (Task 5). Not prevented, so Plotly still sees the press
   // (its axes are locked while arranging); decorations, controls and native-interaction plots keep their gestures.
@@ -426,6 +448,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
       host?.removeEventListener('pointerdown', onBodyDown, true)
       host?.removeEventListener('mousedown', onBodyMouseDown, true)
       window.removeEventListener('click', onClickCapture, true)
+      window.removeEventListener('keydown', onDeselectKey)
       root.removeEventListener('pointerdown', onTextPointerDown, true)
       root.removeEventListener('click', onTextClick, true)
       host?.removeEventListener('mousemove', onHover)
