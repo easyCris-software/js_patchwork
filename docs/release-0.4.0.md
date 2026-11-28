@@ -1,5 +1,7 @@
 # Releasing js-patchwork 0.4.0
 
+> Superseded: 0.4.0 was not published. Release [0.5.0](release-0.5.0.md) instead; the notes below still describe the changes up to 0.4.0.
+
 0.3.0 was prepared but never published. 0.4.0 is 0.3.0 plus the editor usability work, so publish 0.4.0 instead. The [0.3.0 note](release-0.3.0.md) still describes everything up to 0.3.0, and users upgrading from v0.2 need both notes.
 
 ## What to tell users
