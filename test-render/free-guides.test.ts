@@ -1,7 +1,7 @@
 // Layout picker, Task 6: isolated guide space and the picker's shapes, drawn on both Plotly bundles (spec §7, gate 3).
 import type { Page } from 'playwright-core'
 import { describe, expect, it } from 'vitest'
-import { compose, layoutFor, wrap, type ComposeResult, type Figure, type LayoutChoice, type LayoutSpec } from '../src/index'
+import { compose, layoutFor, wrap, type Figure, type LayoutChoice, type LayoutSpec } from '../src/index'
 import { heat, p1, pA } from './legend-figures'
 import { measure, type Box, type Measured } from './measure'
 import { openPage, useBrowser } from './serve'
@@ -131,6 +131,3 @@ describe.each(['plotly2', 'plotly4'])('isolated guide space on %s', bundle => {
     expect(a).toBeGreaterThan(0); near(a!, b!, 1, 'exported')
   }))
 })
-
-// Keep the result type in use for readers of the helpers above.
-export type { ComposeResult }

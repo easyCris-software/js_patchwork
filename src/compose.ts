@@ -30,7 +30,6 @@ import { sizeMargins, type MarginCap, type MarginRequest, type SizedMargins } fr
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
 const TITLE_BAND = 30, SUBTITLE_BAND = 20, CAPTION_BAND = 30
-const NO_SLOTS: ReadonlySet<number> = new Set()
 /** Plotly's default annotation font size, and the subtitle's lift above the plot area. */
 const DEFAULT_TITLE_SIZE = 12, SUBTITLE_SHIFT = 24
 
@@ -463,16 +462,22 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   /** Each group's validated isolated design slots (layout picker §7), read once per pass; one shared empty set without `free`. */
   const isolated = new Map<CompositionNode, ReadonlySet<number>>()
   const isolatedOf = (node: CompositionNode): ReadonlySet<number> => {
-    if (node.layout.free === undefined) return NO_SLOTS
+    if (node.layout.free === undefined) return freeSlots(node.layout) // the shared empty set, without parsing
     let slots = isolated.get(node)
     if (slots === undefined) isolated.set(node, slots = freeSlots(node.layout))
     return slots
+  }
+  /** Checks `free` on a group and every group inside it, for a group compose does not walk. */
+  const checkFreeIn = (node: CompositionNode): void => {
+    isolatedOf(node)
+    for (const raw of node.children) { const child = toNode(raw); if (child.kind === 'composition') checkFreeIn(child) }
   }
   /**
    * A composition's track strips before capping: each column takes the widest right strip of the children ending
    * in it, each row the tallest bottom strip. A panel brings its own strips (none inside a collect scope, whose
    * bars stand in the scope's strip); a nested group brings its trailing strips, so guide space lines up across
-   * nesting levels as patchwork aligns it.
+   * nesting levels as patchwork aligns it. An isolated slot (`layout.free`) brings none: its strips come out of its
+   * own cell (`isolatedRect`), so they never widen the plots it shares a track with.
    */
   const trackStripsOf = (node: CompositionNode, mode: GuidesMode, placement: Placement) => {
     const cols = new Array<number>(placement.ncol).fill(0), rows = new Array<number>(placement.nrow).fill(0)
@@ -728,6 +733,8 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       const child = toNode(raw)
       const area = placement.areas[i]
       if (area === undefined) {
+        // A dropped group is never walked; its `free` is still checked, as a recipe's is (M2 gate).
+        if (child.kind === 'composition') checkFreeIn(child)
         const skipped = child.kind === 'composition' ? panelOccurrences(child) : child.kind === 'panel' ? [child] : []
         for (const panel of skipped) dropped.push({ node: panel, occurrence: occurrence++, warning })
         return

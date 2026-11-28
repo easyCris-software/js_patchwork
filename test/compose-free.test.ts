@@ -1,10 +1,11 @@
 // Layout picker, Tasks 4–5: an isolated design slot keeps its own guides inside its own cell (spec §7).
 import { describe, expect, it } from 'vitest'
-import { compose, composeRecipe, createRecipe, setLegendPosition, wrap } from '../src/index'
+import { compose, composeRecipe, createRecipe, setLegendPosition, spacer, wrap } from '../src/index'
 import type { ComposeResult, Figure, Layout, PanelMeta } from '../src/types'
 import { heat, p1, pA, pB } from '../test-render/legend-figures'
 import { fixedX, p1 as mt1, size } from './collect/fixtures'
 
+const CENTRED_DESIGN = 'AABB\n#CC#'
 const centred = (c: Figure, free?: number[], options = {}) => compose(wrap([p1(), p1(), c], { design: 'AABB\n#CC#', ...(free && { free }) }), options)
 const meta = (r: ComposeResult) => (r.layout.meta as { compose: { panels: PanelMeta[]; legends: Array<{ id: string; owner: { kind: string; panel?: string } }> } }).compose
 const panels = (r: ComposeResult) => meta(r).panels
@@ -118,4 +119,40 @@ describe('isolation in context', () => {
     const [ia, ib] = panels(column([1]))
     expect(w(ib!)).toBeLessThan(w(ia!) - 1e-6)
     expect(runs(column([1]))).toEqual([])
-  })})
+  })
+})
+
+// ---- M2 gate: the paths the reviews found untested.
+describe('isolation edge cases', () => {
+  const hLegend = () => pA({ orientation: 'h' })
+  it('keeps a horizontal legend under an isolated C, in its cell', () => {
+    // At 700 x 450 the legend needs more than 35% of C's half-height cell and crowds; at 960 x 900 it fits.
+    const r = centred(hLegend(), [2], { width: 960, height: 900 }); const [a, b, c] = panels(r)
+    expect(r.warnings.filter(x => x.code === 'guides-crowded')).toEqual([])
+    expect(Math.abs(w(a!) - w(b!))).toBeLessThan(1e-9)
+    expect(c!.rect.y0).toBeGreaterThan(c!.cell.y0)
+    const legend = legendOf(r, c!.id)
+    expect(legend.y as number).toBeLessThanOrEqual(c!.rect.y0)
+    expect(legend.y as number).toBeGreaterThanOrEqual(c!.cell.y0)
+  })
+  it('caps a crowded bottom strip at 35% of the cell and names the crowded plot', () => {
+    const r = centred(hbar(), [2], { width: 960, height: 260 }); const c = panels(r)[2]!
+    const crowded = r.warnings.filter(x => x.code === 'guides-crowded')
+    expect(crowded.length).toBeGreaterThan(0)
+    expect(crowded.some(x => x.panels?.includes(c.id))).toBe(true)
+    expect((c.rect.y1 - c.rect.y0) / (c.cell.y1 - c.cell.y0)).toBeGreaterThanOrEqual(0.65 - 1e-9)
+  })
+  it('accepts an isolated blank, spacer or vacancy, with nothing to keep', () => {
+    expect(panels(compose(wrap([p1(), p1(), spacer()], { design: CENTRED_DESIGN, free: [2] })))).toEqual(panels(compose(wrap([p1(), p1(), spacer()], { design: CENTRED_DESIGN }))))
+    expect(panels(compose(wrap([p1(), p1()], { design: CENTRED_DESIGN, free: [2] })))).toEqual(panels(compose(wrap([p1(), p1()], { design: CENTRED_DESIGN }))))
+  })
+  it('isolates by design slot when the design drops children', () => {
+    const r = compose(wrap([p1(), p1(), pA(), p1()], { design: CENTRED_DESIGN, free: [2] }))
+    expect(r.warnings.some(x => x.code === 'dropped-panels')).toBe(true)
+    const [a, b] = panels(r)
+    expect(Math.abs(w(a!) - w(b!))).toBeLessThan(1e-9)
+  })
+  it('refuses an invalid free on a nested group the design drops', () => {
+    expect(() => compose(wrap([p1(), wrap([p1()], { design: 'A', free: [3] })], { design: 'A' }))).toThrow(expect.objectContaining({ code: 'invalid-area' }))
+  })
+})
