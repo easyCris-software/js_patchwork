@@ -1,5 +1,7 @@
 import { keyFromAxisId } from '../axes'
-import { withoutGuides } from '../recipe/arrange'
+import { ComposeError } from '../errors'
+import { TrackSpaceError } from '../geometry'
+import { arrangeGroup, blanksOf, cellsOf, currentChoice, withoutGuides } from '../recipe/arrange'
 import { copyRange } from '../recipe/edits'
 import { RecipeError } from '../recipe/errors'
 import { checkAxisCompatibility } from '../recipe/facts'
@@ -14,7 +16,8 @@ import { discoverAxes } from '../remap'
 import type { AxisCollection, ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
 import { LINE_STYLE_KEYS, TEXT_STYLE_KEYS } from '../recipe/types'
 import { drawnAnnotationFont, drawnAxisStyle, liveAxisFacts, liveRange } from './plotly-facts'
-import type { CommandResult, NoChangeCode } from './types'
+import type { LayoutChoice } from '../recipe/layouts'
+import type { CommandResult, LayoutTarget, NoChangeCode } from './types'
 
 type Letter = 'x' | 'y'
 
@@ -174,6 +177,44 @@ export function resetGuides(ctx: CommandContext): CommandOutcome {
     { code: 'nothing-to-reset', message: 'No legend or colour bar was moved.' })
 }
 
+/** Every panel or group that stores a dragged legend or colour bar. */
+function guideOwners(r: Recipe): Set<string> {
+  const owners = new Set<string>()
+  const visit = (node: RecipeNode) => {
+    if (node.kind === 'panel' && (node.legend !== undefined || node.colorbars !== undefined)) owners.add(node.id)
+    if (node.kind === 'composition') { if (node.legend !== undefined) owners.add(node.id); node.children.forEach(visit) }
+  }
+  visit(r.root)
+  return owners
+}
+
+/** "A", "A and B", "A, B and C". */
+const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`)
+
+/**
+ * The `guides-reset` warning for an edit that removed stored legend or colour-bar positions (layout picker §3), naming
+ * each owner once, a panel by its drawn tag and a group by its id; none when nothing was removed.
+ */
+function guidesReset(ctx: CommandContext, next: Recipe): ComposeWarning[] {
+  const kept = guideOwners(next)
+  const reset = [...guideOwners(ctx.recipe)].filter(id => !kept.has(id))
+  if (reset.length === 0) return []
+  const names = reset.map(id => (findNode(ctx.recipe, id)?.node.kind === 'panel' ? tagOf(ctx, id) : id))
+  return [{ code: 'guides-reset', message: `The moved legends and colour bars of ${listed(names)} returned to their automatic places.`, panels: reset }]
+}
+
+/**
+ * The group `arrange` acts on for `selection` (layout picker §4), its cells and fillable blanks, and the choice that
+ * describes it (`prefer` while it still does). Pure; never throws for a selection the recipe no longer holds.
+ */
+export function layoutTarget(recipe: Recipe, selection: readonly string[], prefer?: LayoutChoice): LayoutTarget {
+  let group: string
+  try { group = lowestGroup(recipe, selection) } catch (e) { if (!(e instanceof RecipeError)) throw e; group = recipe.root.id }
+  const node = findNode(recipe, group)!.node as RecipeComposition
+  const current = currentChoice(recipe, group, prefer)
+  return { group, cells: cellsOf(node).length, blanks: blanksOf(node), ...(current !== undefined && { current }) }
+}
+
 /** A panel's drawn tag (A, B, …), else its id: how messages name it. */
 function tagOf(ctx: CommandContext, panel: string) {
   const meta = (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
@@ -258,6 +299,31 @@ export const commands = {
       const message = axesOn ? 'Axes collected.' : titlesOn ? 'Axes no longer collected. Axis titles collected.' : 'Axes no longer collected.'
       return done(setAxisCollection(ctx.recipe, lowestGroup(ctx.recipe, ctx.selection), axes, axisTitles),
         message, { code: 'already-collected', message: 'Axes are already set that way.' })
+    } catch (e) { return caught(e) }
+  },
+
+  /**
+   * Lays out the lowest group holding the selection as `choice` (layout picker §4). The complete edit is drawn at the
+   * current size first: explicit gaps that leave it no room refuse it, and nothing is recorded.
+   */
+  arrange(ctx: CommandContext, choice: LayoutChoice): CommandOutcome {
+    const unchanged = { code: 'already-arranged', message: 'The plots are already laid out that way.' } as const
+    try {
+      const groupId = lowestGroup(ctx.recipe, ctx.selection)
+      const next = arrangeGroup(ctx.recipe, groupId, choice)
+      if (next === ctx.recipe) return done(next, 'Layout changed.', unchanged)
+      try {
+        ctx.project?.(next)
+      } catch (e) {
+        if (e instanceof TrackSpaceError) return fail('invalid-size', "The figure's gaps leave no room for this layout; reduce the gap or pick fewer columns.")
+        if (e instanceof ComposeError) return fail(e.code, e.message)
+        throw e
+      }
+      const groupOf = (r: Recipe) => findNode(r, groupId)!.node as RecipeComposition
+      const before = blanksOf(groupOf(ctx.recipe)), after = blanksOf(groupOf(next))
+      const removed = Math.max(0, before - after)
+      const message = removed === 0 ? 'Layout changed.' : `Layout changed. ${removed} empty ${removed === 1 ? 'slot was' : 'slots were'} removed.`
+      return done(next, message, unchanged, guidesReset(ctx, next))
     } catch (e) { return caught(e) }
   },
 

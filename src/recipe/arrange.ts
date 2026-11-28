@@ -39,6 +39,22 @@ export function cellsOf(group: RecipeComposition): RecipeNode[] {
   return group.children.filter(child => child.kind !== 'spacer')
 }
 
+/**
+ * The group's fillable blanks (layout picker §4): its drawn spacers and its declared vacancies, counted without listing
+ * a fixed grid's cells. A spacer past a design's capacity is not drawn and does not count; 0 for a layout compose refuses.
+ */
+export function blanksOf(group: RecipeComposition): number {
+  try {
+    const capacity = capacityOf(group.layout, group.children.length)
+    if (group.children.length === 0) return capacity
+    const { areas } = placeChildren(group.layout, group.children.length)
+    return capacity - group.children.filter((child, i) => child.kind !== 'spacer' && areas[i] !== undefined).length
+  } catch (e) {
+    if (e instanceof ComposeError) return 0
+    throw e
+  }
+}
+
 /** Every slot a layout declares, or the children it places when it flows, counted without listing them. */
 function capacityOf(layout: LayoutSpec, count: number): number {
   if (layout.design !== undefined) return typeof layout.design === 'string' ? parseDesign(layout.design).length : layout.design.length

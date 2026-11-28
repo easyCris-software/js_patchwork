@@ -1,3 +1,4 @@
+import type { LayoutChoice } from '../recipe/layouts'
 import type { Recipe, SourceMap } from '../recipe/types'
 import type { AxisCollection, ComposeOptions, ComposeResult, ComposeWarning } from '../types'
 
@@ -64,6 +65,15 @@ export interface EditorEvents {
 export type NoChangeCode =
   | 'already-matched' | 'already-equal' | 'already-uniform' | 'already-ranged' | 'already-linked' | 'not-linked'
   | 'already-collected' | 'nothing-to-reset' | 'layout-limited'
+  /** `arrange`: the group is already laid out as the choice asks (layout picker §4). */
+  | 'already-arranged'
+
+/**
+ * The group `arrange` acts on now (layout picker §4): the lowest group holding the selection, the root with none; how many
+ * plots and groups it lays out, its fillable blanks (drawn spacers and declared vacancies), and the picker choice that
+ * describes its layout, absent for a custom one.
+ */
+export interface LayoutTarget { group: string; cells: number; blanks: number; current?: LayoutChoice }
 
 /**
  * A command's outcome. `changed` says whether a recipe edit was committed (one undo step); an unchanged success adds
@@ -132,6 +142,19 @@ export interface Editor {
    * `collect-axes`); a call that changes nothing adds none.
    */
   collectAxes(axes: AxisCollection | undefined, axisTitles?: AxisCollection | undefined): CommandResult
+  /**
+   * Lays out the group `layoutTarget()` names as `choice` (layout picker §4), as one undo step (cause `arrange`): plots keep
+   * their ids, order and edits. The edit is drawn at the current size and gaps before it is recorded, and refused with
+   * `invalid-size` when explicit gaps leave it no room. A repeat pick changes nothing (`already-arranged`); `need-cells`,
+   * `too-many-cells` and `bad-value` refuse. Legends and colour bars whose slot moved return to their automatic places,
+   * named in a `guides-reset` warning. The selection is kept.
+   */
+  arrange(choice: LayoutChoice): CommandResult
+  /**
+   * The group `arrange` would act on now and what it holds (see `LayoutTarget`). `prefer` names the choice a host showed
+   * last: it is reported as current while it still describes the group, so two equivalent shapes do not swap places.
+   */
+  layoutTarget(prefer?: LayoutChoice): LayoutTarget
   /**
    * Exports the canonical figure (no editor chrome, placeholders or transient selections) at its size times `scale`,
    * through the host's `toImage`, as a data URL the host downloads or saves as it likes. Waits for the current

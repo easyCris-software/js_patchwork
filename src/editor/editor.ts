@@ -7,7 +7,7 @@ import { movePanel, swapNodes } from '../recipe/structure'
 import { allPanels, findNode } from '../recipe/tree'
 import type { Recipe, RecipeComposition, RecipeNode, SourceMap } from '../recipe/types'
 import type { ComposeMeta, ComposeResult, Layout } from '../types'
-import { commands, resetGuides, type CommandContext, type CommandOutcome } from './commands'
+import { commands, layoutTarget, resetGuides, type CommandContext, type CommandOutcome } from './commands'
 import { History } from './history'
 import { createOverlay, GRIP_HELP, holeOf } from './overlay'
 import { mapEvent, type PlotlyEvent } from './map-events'
@@ -402,6 +402,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     resetGuides: () => run('reset-guides', ctx => resetGuides(ctx)),
     removeSelected: () => run('remove', ctx => commands.remove(ctx)),
     collectAxes: (axes, axisTitles) => run('collect-axes', ctx => commands.collectAxes(ctx, axes, axisTitles)),
+    arrange: choice => run('arrange', ctx => commands.arrange(ctx, choice)),
+    layoutTarget(prefer) { check(); return layoutTarget(history.current, selection, prefer) },
     get recipe() { return history.current },
     get mode() { return mode },
     setMode(next) {

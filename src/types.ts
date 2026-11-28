@@ -60,6 +60,8 @@ export type ComposeWarningCode =
   | 'guides-crowded' | 'legends-merged' | 'axes-kept' | 'margin-capped'
   /** Raised by the editor only: a move a person made could not be kept, and the figure shows why (editor usability §2). */
   | 'move-reverted'
+  /** Raised by the editor only: a new layout moved the slots of dragged legends or colour bars, which went back to their automatic places (layout picker §3). */
+  | 'guides-reset'
 export interface ComposeWarning { code: ComposeWarningCode; message: string; panels?: string[] }
 export interface ComposeOptions {
   gap?: { x?: number; y?: number }
