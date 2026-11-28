@@ -61,6 +61,26 @@ export async function editorRemoveByKey(page: Page) {
     const grip = document.querySelector('.jsp-card[data-slot-id="s5"] .jsp-handle')!, r = grip.getBoundingClientRect()
     return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === grip
   }), "the blank's grip is above its Add button").toBe(true)
+
+  // Six plots in a row, the first with long y labels: removing it narrows the left margin, so the cards move left and
+  // the next plot's card covers the removed card's old place. Focus still goes to the blank, and a second Delete
+  // removes nothing (maintainer review, 2026-11-27).
+  await afterRender(page, () => page.evaluate(() => {
+    const labels = ['A rather long category label, first', 'Another long category label, second', 'The third long category label']
+    __editor.setSources({ ...__sources, long: { data: [{ type: 'bar', orientation: 'h', x: [3, 2, 1], y: labels }], layout: {} } })
+    __editor.setRecipe(__api.createRecipe(['long', 'a', 'a', 'a', 'a', 'a'], { nrow: 1 }))
+  }))
+  await page.waitForFunction(() => document.querySelectorAll('.jsp-card[data-slot-id^="p"]').length === 6)
+  const first = await cardRect(page, 'p2')
+  await page.locator('.jsp-card[data-slot-id="p2"] .jsp-handle').focus()
+  await afterRender(page, () => page.keyboard.press('Delete'))
+  expect(await children(page)).toEqual(['spacer s8', 'panel p3', 'panel p4', 'panel p5', 'panel p6', 'panel p7'])
+  const next = await cardRect(page, 'p3'), [cx, cy] = [first.x + first.width / 2, first.y + first.height / 2]
+  expect(cx >= next.x && cx <= next.x + next.width && cy >= next.y && cy <= next.y + next.height, "the next plot's card covers the old place").toBe(true)
+  expect(await page.evaluate(() => document.activeElement?.closest('.jsp-card')?.getAttribute('data-slot-id')), 'focus on the blank').toBe('s8')
+  await page.keyboard.press('Delete')
+  await page.waitForTimeout(300)
+  expect(await order(page), 'a second Delete removes nothing').toEqual(['p3', 'p4', 'p5', 'p6', 'p7'])
 }
 
 /**

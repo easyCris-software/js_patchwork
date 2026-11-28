@@ -34,10 +34,11 @@ export interface OverlayHandlers {
   /** A plot drag already under way was ended by a redraw; nothing was moved (editor usability, Task 7). */
   interrupted(): void
   /**
-   * The × on a panel's card, or Delete on its focused grip: remove that panel, keeping its slot (Task 11). Returns
-   * whether it did; a press while the plot redraws, or on a panel already gone, does nothing.
+   * The × on a panel's card, or Delete on its focused grip: remove that panel, keeping its slot (Task 11). Returns the
+   * id of the blank it leaves, or undefined when it did nothing: a press while the plot redraws, or on a panel already
+   * gone.
    */
-  remove(id: string): boolean
+  remove(id: string): string | undefined
   /** A panel dropped on an empty cell the layout shows: slot `at` of composition `into` (Task 11). */
   place(id: string, into: string, at: number): void
 }
@@ -116,7 +117,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
   let cards = new Map<string, HTMLElement>()
   let bodies = new Map<string, Box>() // plotting areas a body press can move, by panel id
   let panels = new Set<string>() // placed panel ids: only panels move into empty cells or have a remove control
-  let refocusAt: { x: number; y: number } | undefined // where focus goes after a removal: the blank it leaves
+  let refocusTo: string | undefined // where focus goes after a removal: the blank it leaves, by id
   let arranging = false
   let drag: { id: string; pointerId: number; x: number; y: number; add: boolean; moved: boolean; target?: string; preview?: HTMLElement; box: Box } | undefined
 
@@ -126,15 +127,11 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
   }
   const cardAt = (x: number, y: number, except?: string) => [...boxes].find(([id, b]) => id !== except && contains(b, x, y))?.[0]
   /**
-   * Removes panel `id`, whose card is `box`; once the layout redraws, focus goes to the blank it leaves. A removal that
-   * does nothing (pressed mid-redraw) leaves focus where the next redraw puts it, never on whatever took that place.
+   * Removes panel `id`; once the layout redraws, focus goes to the blank it leaves, wherever the redraw puts that blank
+   * (a narrower margin moves every card). A removal that does nothing (pressed mid-redraw) leaves focus where the next
+   * redraw puts it, never on whatever took that place; a refused repeat keeps the blank an earlier removal named.
    */
-  const remove = (id: string, box: Box) => {
-    // A refused press (a repeat, or a second click, before the redraw) keeps the place an earlier removal set.
-    const earlier = refocusAt
-    refocusAt = centre(box)
-    if (!handlers.remove(id)) refocusAt = earlier
-  }
+  const remove = (id: string) => { refocusTo = handlers.remove(id) ?? refocusTo }
   /** Where a dragged node would land: a card, or for a panel an empty cell too (Task 11). */
   const targetAt = (x: number, y: number, from: string) => {
     const key = cardAt(x, y, from)
@@ -265,7 +262,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     button.addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handlers.select(id, true); return }
       // Delete or Backspace on a panel's focused grip removes it (Task 11); text inputs keep those keys.
-      if ((e.key === 'Delete' || e.key === 'Backspace') && panels.has(id)) { e.preventDefault(); remove(id, box); return }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && panels.has(id)) { e.preventDefault(); remove(id); return }
       const direction = e.altKey ? ARROWS[e.key] : undefined
       if (!direction) return
       e.preventDefault()
@@ -275,7 +272,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
   }
 
   /** The × that removes a panel from the layout, keeping its slot (Task 11). Named before any retagging. */
-  const makeRemove = (id: string, name: string, box: Box) => {
+  const makeRemove = (id: string, name: string) => {
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'jsp-remove'
@@ -284,7 +281,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     button.setAttribute('aria-label', label)
     button.title = label
     button.addEventListener('pointerdown', e => e.stopPropagation()) // a press here is the button's, never a drag
-    button.addEventListener('click', () => remove(id, box))
+    button.addEventListener('click', () => remove(id))
     return button
   }
 
@@ -376,7 +373,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
           card.append(handle)
           if (slot.kind === 'panel') {
             // The × sits just left of the grip, inside the plotting area's corner (Task 11).
-            const remove = makeRemove(slot.id, view.names?.[slot.id] ?? `Panel ${slot.id}`, box)
+            const remove = makeRemove(slot.id, view.names?.[slot.id] ?? `Panel ${slot.id}`)
             Object.assign(remove.style, { right: `${right + 28}px`, top: `${top}px` })
             card.append(remove)
           }
@@ -401,11 +398,10 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
         place(card, box)
       }
       // After a removal, focus goes to the blank the removed panel left.
-      if (refocusAt !== undefined) {
-        const key = cardAt(refocusAt.x, refocusAt.y)
-        const target = key === undefined ? undefined : cards.get(key)?.querySelector<HTMLElement>('.jsp-handle, .jsp-add')
+      if (refocusTo !== undefined) {
+        const target = cards.get(refocusTo)?.querySelector<HTMLElement>('.jsp-handle, .jsp-add')
         if (target) refocus = target
-        refocusAt = undefined
+        refocusTo = undefined
       }
       if (view.emptyRoot !== undefined && view.slots.length === 0) {
         const card = document.createElement('div')

@@ -4,8 +4,8 @@ import { parseRecipe } from '../recipe/parse'
 import { resolveSource } from '../recipe/sources'
 import { addNote } from '../recipe/edits'
 import { movePanel, swapNodes } from '../recipe/structure'
-import { allPanels } from '../recipe/tree'
-import type { Recipe, SourceMap } from '../recipe/types'
+import { allPanels, findNode } from '../recipe/tree'
+import type { Recipe, RecipeComposition, RecipeNode, SourceMap } from '../recipe/types'
 import type { ComposeMeta, ComposeResult, Layout } from '../types'
 import { commands, resetGuides, type CommandContext, type CommandOutcome } from './commands'
 import { History } from './history'
@@ -103,10 +103,15 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     // The × or Delete on a grip: one undo step, reported as a command result (Task 11). A second press on a control
     // whose panel is already gone, before the redraw, does nothing; so does a press while the plot redraws.
     remove: id => {
-      if (!confirmed() || !allPanels(history.current).some(p => p.id === id)) return false
+      const found = confirmed() ? findNode(history.current, id) : undefined
+      if (found?.node.kind !== 'panel') return undefined
       const result = run('remove', ctx => commands.remove({ ...ctx, selection: [id] }))
       emit('command', { cause: 'remove', result })
-      return result.ok && result.changed
+      if (!(result.ok && result.changed)) return undefined
+      // The blank takes the removed panel's place in the tree.
+      let node: RecipeNode = history.current.root
+      for (const i of found.path) node = (node as RecipeComposition).children[i]!
+      return node.kind === 'spacer' ? node.id : undefined
     },
     place: (id, into, at) => { if (confirmed()) api.apply(r => movePanel(r, id, { into, at }), 'move') },
   })
