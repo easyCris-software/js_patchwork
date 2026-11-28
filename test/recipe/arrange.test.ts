@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { arrangeGroup, currentChoice, sameArrangement, withoutGuides } from '../../src/recipe/arrange'
 import { allPanels, findPanel } from '../../src/recipe/tree'
 import { parseRecipe } from '../../src/recipe/parse'
-import type { LayoutChoice } from '../../src/recipe/layouts'
+import { layoutFor, type LayoutChoice } from '../../src/recipe/layouts'
 import type { Recipe, RecipeComposition, RecipeNode, RecipePanel } from '../../src/recipe/types'
 import type { LayoutSpec } from '../../src/types'
 import { deepFreeze } from '../helpers'
@@ -249,4 +249,16 @@ describe('preferred family', () => {
     expect(currentChoice(r, 'g1', { kind: 'featured', side: 'top', proportion: '2:1' }), 'a family that no longer describes it').toEqual(grid(2, 'full'))
     expect(currentChoice(r, 'g1', { kind: 'featured', side: 'nowhere' } as never)).toEqual(grid(2, 'full'))
   })
+})
+
+// ---- Maintainer review: a preference only resolves an alias among the catalogue's shapes (spec §3: custom otherwise).
+it('reads a programmatic shape outside the catalogue as custom, whatever the host prefers', () => {
+  const { slots: _s, choice: _c, ...layout } = layoutFor({ kind: 'grid', columns: 5 }, 7)
+  const r = root(layout, 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8')
+  expect(currentChoice(r, 'g1')).toBeUndefined()
+  expect(currentChoice(r, 'g1', { kind: 'grid', columns: 5 })).toBeUndefined()
+  expect(currentChoice(r, 'g1', { kind: 'grid', columns: 5, lastRow: 'right' })).toBeUndefined()
+  // In the catalogue, a preferred alias still wins.
+  const full = root({ design: 'AB\nCC', free: [2] }, 'p2', 'p3', 'p4')
+  expect(currentChoice(full, 'g1', { kind: 'featured', side: 'bottom' })).toEqual({ kind: 'featured', side: 'bottom', proportion: 'equal' })
 })

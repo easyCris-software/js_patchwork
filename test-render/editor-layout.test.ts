@@ -151,4 +151,14 @@ describe.each(['plotly2', 'plotly4'])('editor.arrange with %s', bundle => {
     await openParsed(page, recipe({ design: 'AB\nCD' }, [panel('p2'), blank('s3'), panel('p4')]))
     expect(await page.evaluate(() => __editor.layoutTarget())).toMatchObject({ cells: 2, blanks: 2 })
   }))
+
+  it('says it could not check a missing plot instead of calling the plots uniform', () => withEditor(bundle, async page => {
+    await openRecipe(page, ['a', 'gone'])
+    await apiCommand(page, ['p2', 'p3'], 'makeUniform')
+    const before = await page.evaluate(() => ({ recipe: JSON.stringify(__editor.recipe), undo: __editor.canUndo }))
+    const again = await apiCommand(page, ['p2', 'p3'], 'makeUniform')
+    expect(again).toMatchObject({ ok: true, changed: false, code: 'appearance-unchecked', message: 'Sizes match. Appearance could not be checked for this plot.' })
+    expect(again.warnings).toContainEqual(expect.objectContaining({ code: 'missing-source' }))
+    expect(await page.evaluate(() => ({ recipe: JSON.stringify(__editor.recipe), undo: __editor.canUndo }))).toEqual(before)
+  }))
 })

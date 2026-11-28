@@ -30,6 +30,8 @@ import { sizeMargins, type MarginCap, type MarginRequest, type SizedMargins } fr
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
 const TITLE_BAND = 30, SUBTITLE_BAND = 20, CAPTION_BAND = 30
+/** The plot height an isolated slot's bottom guides always leave it, in CSS px (layout picker, maintainer review). */
+const MIN_ISOLATED_PLOT_PX = 64
 /** Plotly's default annotation font size, and the subtitle's lift above the plot area. */
 const DEFAULT_TITLE_SIZE = 12, SUBTITLE_SHIFT = 24
 
@@ -516,15 +518,21 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   }
   /**
    * An isolated panel's plotting area (layout picker §7): its own strips come out of its own cell, after crediting what
-   * its tracks already reserve at its trailing edges. Each side takes at most 35% of the cell; a capped one warns.
+   * its tracks already reserve at its trailing edges, and only the shortfall is taken from the plot. On the right a
+   * guide may have up to 35% of the cell; below, up to 35% of the group's height while the plot keeps 64 px (a short row
+   * under others has little height of its own). Only a guide given less room than it needs warns (maintainer review).
    */
-  const isolatedRect = (rect: Rect, cell: Rect, own: { r: number; b: number }, placedIndex: number): Rect => {
-    const needR = Math.min(own.r, 0.35 * (cell.x1 - cell.x0)), needB = Math.min(own.b, 0.35 * (cell.y1 - cell.y0))
-    if (needR < own.r || needB < own.b) {
+  const isolatedRect = (rect: Rect, cell: Rect, group: Rect, own: { r: number; b: number }, placedIndex: number): Rect => {
+    const creditR = cell.x1 - rect.x1, creditB = rect.y0 - cell.y0
+    const roomR = Math.max(creditR, 0.35 * (cell.x1 - cell.x0))
+    const spareB = Math.max(0, rect.y1 - rect.y0 - MIN_ISOLATED_PLOT_PX / plotPx.height)
+    const roomB = Math.max(creditB, Math.min(0.35 * (group.y1 - group.y0), creditB + spareB))
+    const givenR = Math.min(own.r, roomR), givenB = Math.min(own.b, roomB)
+    if (givenR < own.r - 1e-12 || givenB < own.b - 1e-12) {
       const crowd = { warning: crowdedWarning(), placedIndexes: [placedIndex] }
       warnings.push(crowd.warning); crowded.push(crowd)
     }
-    return { ...rect, x1: rect.x1 - Math.max(0, needR - (cell.x1 - rect.x1)), y0: rect.y0 + Math.max(0, needB - (rect.y0 - cell.y0)) }
+    return { ...rect, x1: rect.x1 - Math.max(0, givenR - creditR), y0: rect.y0 + Math.max(0, givenB - creditB) }
   }
   const reserveScope = (node: CompositionNode, container: Rect, scope: number): Rect => {
     let { r, b } = scopeStripOf(node)
@@ -744,7 +752,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
       if (child.kind === 'panel') {
         // The panel's bars stand beyond its own axis labels on that side (M1 gate, reviewers A2 and B4).
         const own = mode === 'collect' ? undefined : stripOf(child)
-        if (own !== undefined && isolatedSlots.has(i)) rect = isolatedRect(rect, cell, own, placed.length)
+        if (own !== undefined && isolatedSlots.has(i)) rect = isolatedRect(rect, cell, container, own, placed.length)
         let frame: GuideFrame = {
           panel: rect,
           right: { x0: Math.min(rect.x1 + (own?.roomR ?? 0), cell.x1), x1: cell.x1, y0: rect.y0, y1: rect.y1 },

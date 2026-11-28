@@ -350,13 +350,17 @@ export const commands = {
       const matched = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1) })
       const styled = appearanceMatches(ctx, ['text', 'axes']) ? ctx.recipe : matched
       const absent = missingSources(ctx)
+      // Uniform only when it can be checked: a missing plot's appearance cannot be, so nothing to do says so (maintainer review).
+      const uniform = absent.length === 0
+        ? { code: 'already-uniform' as const, message: 'Plots are already uniform.' }
+        : { code: 'appearance-unchecked' as const, message: `Sizes match. Appearance could not be checked for ${absent.length === 1 ? 'this plot' : 'these plots'}.` }
       // Sizes are judged on what the styled plots will draw: matching a font can change tick-label room, and so the
       // sizes (layout picker §5). Only a size change still needed runs Equal sizes, which refuses a spanning holder.
       const equalNow = styled === ctx.recipe ? sizesEqual(ctx, ['width', 'height']) : projectedEqual(ctx, styled, ['width', 'height'])
-      if (equalNow) return done(styled, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, absent)
+      if (equalNow) return done(styled, 'Plots made uniform.', uniform, absent)
       const { recipe, warnings } = equalSizes(styled, { panels: [...ctx.selection], dimension: 'both' })
       const sized = projectedSizes(ctx, recipe, warnings, ['width', 'height'])
-      if (sized.differing.length === 0) return done(recipe, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, [...sized.warnings, ...absent])
+      if (sized.differing.length === 0) return done(recipe, 'Plots made uniform.', uniform, [...sized.warnings, ...absent])
       const why = stillDiffer(sized.differing)
       return done(recipe, `Plots made as uniform as the layout allows; ${why[0]!.toLowerCase()}${why.slice(1)}`, { code: 'layout-limited', message: why }, [...sized.warnings, ...absent])
     } catch (e) { return caught(e) }

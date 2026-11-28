@@ -67,6 +67,8 @@ export type NoChangeCode =
   | 'already-collected' | 'nothing-to-reset' | 'layout-limited'
   /** `arrange`: the group is already laid out as the choice asks (layout picker §4). */
   | 'already-arranged'
+  /** `makeUniform`: sizes already agree, but a missing plot's appearance could not be checked (nothing was changed). */
+  | 'appearance-unchecked'
 
 /**
  * The group `arrange` acts on now (layout picker §4): the lowest group holding the selection, the root with none; how many

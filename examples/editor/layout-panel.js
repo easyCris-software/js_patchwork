@@ -28,11 +28,12 @@ function el(tag, props = {}, ...children) {
   return node
 }
 
-/** A small picture of a design: occupied areas shaded, fillable blanks outlined, `#` left plain. */
-function thumbnail(design, cells) {
+/** A small picture of a design at its weights: occupied areas shaded, fillable blanks outlined, `#` left plain. */
+function thumbnail(design, cells, widths, heights) {
   const rows = design.split('\n'), grid = el('div', { className: 'layout-thumb', ariaHidden: 'true', dataset: { design } })
-  grid.style.gridTemplateColumns = `repeat(${rows[0].length}, 1fr)`
-  grid.style.gridTemplateRows = `repeat(${rows.length}, 1fr)`
+  const tracks = (weights, count) => (weights ? weights.map(w => `${w}fr`).join(' ') : `repeat(${count}, 1fr)`)
+  grid.style.gridTemplateColumns = tracks(widths, rows[0].length)
+  grid.style.gridTemplateRows = tracks(heights, rows.length)
   const seen = new Map()
   rows.forEach((row, r) => [...row].forEach((ch, c) => {
     if (ch === '#') return
@@ -58,7 +59,8 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
   const panel = el('section', { id: 'layout-panel', hidden: true, ariaLabelledby: 'layout-heading' })
   button.after(panel)
 
-  // Listeners on the open editor only, rebound when Reopen opens another; the shape last picked, while it still applies.
+  // Listeners on the open editor only, rebound when Reopen opens another; the shape last picked, as `{ group, choice }`,
+  // for that group only, while it still applies there (a nested group never inherits it: maintainer review).
   let bound, offs = [], prefer
   const bind = () => {
     const ed = editor()
@@ -84,11 +86,12 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
     if (!force && shown && Object.keys(state).every(k => state[k] === shown[k])) return
     shown = state
     const focused = panel.contains(document.activeElement) ? document.activeElement.dataset.key : undefined
-    let target = ed.layoutTarget(prefer)
-    // The chosen shape stays while its family still describes the group, at whatever ratio it now has (spec §2).
-    if (prefer !== undefined) {
-      if (sameFamily(target.current, prefer)) prefer = target.current
-      else { prefer = undefined; target = ed.layoutTarget() }
+    let target = ed.layoutTarget()
+    // The chosen shape stays while its family still describes its own group, at whatever ratio it now has (spec §2).
+    if (prefer !== undefined && prefer.group === target.group) {
+      const kept = ed.layoutTarget(prefer.choice)
+      if (sameFamily(kept.current, prefer.choice)) { target = kept; prefer = { group: target.group, choice: kept.current } }
+      else prefer = undefined
     }
     const n = target.cells, current = target.current
     const name = group => (group === ed.recipe.root.id ? 'the whole figure' : `group ${group}`)
@@ -96,7 +99,7 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
     const drawn = { group: target.group, cells: n, recipe: ed.recipe }
     const tryFor = choice => { try { return api.layoutFor(choice, n).choice } catch (error) { return error } }
     const apply = choice => {
-      const now = editor().layoutTarget(prefer)
+      const now = editor().layoutTarget()
       if (now.group !== drawn.group || now.cells !== drawn.cells || editor().recipe !== drawn.recipe) {
         render(true)
         show(`The ${now.group !== drawn.group ? 'selection' : 'figure'} changed; pick again for ${name(now.group)}.`)
@@ -104,7 +107,7 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
       }
       const result = editor().arrange(choice)
       report(result)
-      if (result.ok) prefer = api.layoutFor(choice, n).choice
+      if (result.ok) prefer = { group: drawn.group, choice: api.layoutFor(choice, n).choice }
       render()
     }
 
@@ -113,8 +116,11 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
       el('p', { className: 'layout-current' }, current ? `Current: ${describe(current)}` : 'Custom layout'),
     )
     if (target.blanks > 0) panel.append(el('p', {}, `This group has ${plural(target.blanks, 'empty slot')}.`))
+    // Focus returns to the control it was on, or to the heading when a redraw removed that control.
+    const restoreFocus = () => { if (focused) (panel.querySelector(`[data-key="${CSS.escape(focused)}"]`) ?? panel.querySelector('#layout-heading')).focus() }
     if (n === 0 || n > 26) {
       panel.append(el('p', { className: 'layout-reason' }, n === 0 ? 'There are no plots to lay out here.' : `This group has ${n} plots; a layout holds at most 26.`))
+      restoreFocus()
       return
     }
 
@@ -135,7 +141,7 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
         item.append(el('p', { className: 'layout-reason', id: noteId }, choice.message))
       } else {
         const preset = api.layoutFor(choice, n), blanks = preset.slots - n
-        shape.append(thumbnail(preset.design, n), el('span', {}, familyLabel(family)))
+        shape.append(thumbnail(preset.design, n, preset.widths, preset.heights), el('span', {}, familyLabel(family)))
         item.append(el('p', { className: 'layout-note', id: noteId }, `${plural(blanks, 'empty slot')} after this; ${target.blanks} now.`))
         shape.addEventListener('click', () => apply(choice))
       }
@@ -171,8 +177,7 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
         : current.columns > 1 ? 'First column : other columns' : 'First row : other rows'
       options(label, RATIOS, 'ratio', proportion => ({ ...current, proportion }), v => current.proportion === v)
     }
-    // Focus returns to the control it was on, or to the heading when a redraw removed that control.
-    if (focused) (panel.querySelector(`[data-key="${CSS.escape(focused)}"]`) ?? panel.querySelector('#layout-heading')).focus()
+    restoreFocus()
   }
 
   return { refresh: () => { if (!panel.hidden) render(true) } }

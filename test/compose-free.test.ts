@@ -135,7 +135,7 @@ describe('isolation edge cases', () => {
     expect(legend.y as number).toBeLessThanOrEqual(c!.rect.y0)
     expect(legend.y as number).toBeGreaterThanOrEqual(c!.cell.y0)
   })
-  it('caps a crowded bottom strip at 35% of the cell and names the crowded plot', () => {
+  it('caps a crowded bottom strip, keeping most of the plot, and names the crowded plot', () => {
     const r = centred(hbar(), [2], { width: 960, height: 260 }); const c = panels(r)[2]!
     const crowded = r.warnings.filter(x => x.code === 'guides-crowded')
     expect(crowded.length).toBeGreaterThan(0)
@@ -154,5 +154,37 @@ describe('isolation edge cases', () => {
   })
   it('refuses an invalid free on a nested group the design drops', () => {
     expect(() => compose(wrap([p1(), wrap([p1()], { design: 'A', free: [3] })], { design: 'A' }))).toThrow(expect.objectContaining({ code: 'invalid-area' }))
+  })
+})
+
+// ---- Maintainer review: bottom guides take their room from the group's height, and only a real shortfall warns.
+describe('isolated guide budget', () => {
+  const crowded = (r: ComposeResult) => r.warnings.filter(x => x.code === 'guides-crowded')
+  it('gives a horizontal legend under a centred plot its room at 700 x 450, without crowding', () => {
+    const r = centred(pA({ orientation: 'h' }), [2]); const [a, b, c] = panels(r)
+    expect(crowded(r)).toEqual([])
+    expect(Math.abs(w(a!) - w(b!))).toBeLessThan(1e-9)
+    const legend = legendOf(r, c!.id)
+    expect(legend.y as number).toBeLessThanOrEqual(c!.rect.y0)
+    expect(legend.y as number).toBeGreaterThan(c!.cell.y0)
+    expect((c!.rect.y1 - c!.rect.y0) * 360, "C's plot keeps at least 64 px").toBeGreaterThanOrEqual(64 - 1e-6) // 450 - 40 - 50
+  })
+  it('gives a horizontal colour bar under a centred plot its room at 960 x 640, without crowding', () => {
+    const r = centred(hbar(), [2], { width: 960, height: 640 }); const c = panels(r)[2]!
+    expect(crowded(r)).toEqual([])
+    expect(c.rect.y0).toBeGreaterThan(c.cell.y0)
+  })
+  it('does not warn when space its column already reserves covers the guide', () => {
+    // B and the isolated D carry identical legends: D needs no room beyond B's strip.
+    const r = compose(wrap([p1(), longTitle(), p1(), longTitle()], { design: 'AB\nCD', free: [3] }))
+    expect((panels(r)[3]!.cell.x1 - panels(r)[3]!.rect.x1) / (panels(r)[3]!.cell.x1 - panels(r)[3]!.cell.x0), 'the legend needs more than 35% of the cell').toBeGreaterThan(0.35)
+    const ps = panels(r)
+    expect(crowded(r)).toEqual([])
+    expect(ps[3]!.rect.x1).toBeCloseTo(ps[1]!.rect.x1, 12)
+  })
+  it('still protects a tiny figure: a bottom guide never takes the last 64 px of the plot, and warns', () => {
+    const r = centred(hbar(), [2], { width: 960, height: 260 }); const c = panels(r)[2]!
+    expect(crowded(r).some(x => x.panels?.includes(c.id))).toBe(true)
+    expect((c.rect.y1 - c.rect.y0) * (260 - 90)).toBeGreaterThanOrEqual(64 - 1e-6)
   })
 })

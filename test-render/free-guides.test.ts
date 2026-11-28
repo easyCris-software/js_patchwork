@@ -52,9 +52,10 @@ describe.each(['plotly2', 'plotly4'])('isolated guide space on %s', bundle => {
   }))
 
   it("draws each uncrowded guide inside C's cell and clear of its plot", () => open(async page => {
-    // An isolated horizontal bar needs 39% of C's cell at 960 x 640, past the 35% cap; it fits a taller figure.
-    const TALL = { width: 960, height: 900 }
-    for (const [label, c, below, size] of [['legend', pA, false, SIZE], ['vertical bar', heat, false, SIZE], ['horizontal bar', hbar, true, TALL]] as const) {
+    // Bottom guides take their room from the group's height (maintainer review): both fit at ordinary sizes.
+    const DEFAULT = { width: 700, height: 450 }
+    const hLegend = () => pA({ orientation: 'h' })
+    for (const [label, c, below, size] of [['legend', pA, false, SIZE], ['vertical bar', heat, false, SIZE], ['horizontal bar', hbar, true, SIZE], ['horizontal legend', hLegend, true, DEFAULT]] as const) {
       const figure = draw([p1(), p1(), c()], { design: CENTRED, free: [2] }, size)
       expect(figure.warnings.filter(w => w.code === 'guides-crowded'), label).toEqual([])
       const m: Measured = await measure(page, figure, size)

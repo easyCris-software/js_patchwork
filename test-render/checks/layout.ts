@@ -2,7 +2,7 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender } from '../serve'
-import { applyOp, exportFile, exportSvg, plotBox, recipeJson, statusText } from './helpers'
+import { applyOp, exportFile, exportSvg, openParsed, plotBox, recipeJson, statusText } from './helpers'
 
 const layoutButton = (page: Page) => page.getByRole('button', { name: 'Layout', exact: true })
 const panel = (page: Page) => page.locator('#layout-panel')
@@ -96,6 +96,8 @@ export async function editorLayoutCentreEqual(page: Page) {
   await pick(page, '2 columns')
   await pick(page, '2:1')
   expect(await layout(page)).toEqual({ design: 'AB\nCD', widths: [2, 1] })
+  // The active thumbnail draws its weights (maintainer review), not equal tracks.
+  expect(await control(page, '2 columns').locator('.layout-thumb').evaluate(el => (el as HTMLElement).style.gridTemplateColumns)).toBe('2fr 1fr')
   expect(await pick(page, 'Centre')).toBe('Layout changed. 1 empty slot was removed.')
   expect(await layout(page)).toEqual({ design: 'AABB\n#CC#', free: [2] })
   await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
@@ -110,8 +112,11 @@ export async function editorLayoutCustom(page: Page) {
   await expect.poll(() => panel(page).getByText('Custom layout').isVisible()).toBe(true)
   expect(await pressed(page)).toEqual([])
   expect(await page.evaluate(() => ({ recipe: JSON.stringify(__editor.recipe), undo: __editor.canUndo }))).toEqual(before)
-  // With every plot removed, the panel says why it offers nothing and leaves the layout as it is.
-  await afterRender(page, () => page.evaluate(() => { __editor.select(['p2', 'p3', 'p4']); __editor.removeSelected() }))
+  // With every plot removed, the panel says why it offers nothing and leaves the layout as it is; focus stays in it.
+  // An edit that does not move focus itself (Remove sends focus to the emptied slot, by design): the panel keeps it.
+  await control(page, '1 column').focus()
+  await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => ['p2', 'p3', 'p4'].reduce((x: any, id: string) => __api.removePanel(x, id, { keepSlot: true }), r), 'remove')))
+  await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('layout-heading')
   const emptied = await recipeJson(page)
   await expect.poll(() => panel(page).getByText('There are no plots to lay out here.').isVisible()).toBe(true)
   expect(await recipeJson(page)).toBe(emptied)
@@ -161,6 +166,22 @@ export async function editorLayoutTarget(page: Page) {
   await stale!.evaluate(el => (el as HTMLElement).click())
   expect(await statusText(page)).toBe('The selection changed; pick again for group g5.')
   expect(await recipeJson(page)).toBe(before)
+
+  // A shape preferred in one group never describes another (maintainer review): the root and its nested group are both
+  // the Full / Featured bottom picture; preferring Featured bottom at the root must leave the nested group reading Full.
+  const panelOf = (id: string) => ({ kind: 'panel', id, source: 'f' })
+  await openParsed(page, { format: 'js-patchwork.recipe', version: 1, nextId: 8, root: { kind: 'composition', id: 'g1', layout: { design: 'AB\nCC', free: [2] }, children: [
+    panelOf('p2'), panelOf('p3'), { kind: 'composition', id: 'g4', layout: { design: 'AB\nCC', free: [2] }, children: [panelOf('p5'), panelOf('p6'), panelOf('p7')] },
+  ] } })
+  await page.evaluate(() => __editor.select([]))
+  await openPanel(page)
+  expect(await pick(page, 'Featured bottom')).toBe('The plots are already laid out that way.')
+  expect(await pressed(page)).toEqual(['Featured bottom'])
+  await page.evaluate(() => __editor.select(['p5']))
+  await expect.poll(() => panel(page).getByRole('heading').textContent()).toBe('Layout of group g4')
+  expect(await pressed(page)).toEqual(['2 columns'])
+  expect(await pick(page, '2:1')).toBe('Layout changed.')
+  expect(await page.evaluate(() => __editor.recipe.root.children[2].layout)).toEqual({ design: 'AB\nCC', free: [2], widths: [2, 1] })
 }
 
 /** After Undo the panel marks the earlier shape, never the undone one. */

@@ -255,12 +255,14 @@ export function currentChoice(r: Recipe, groupId: string, prefer?: LayoutChoice)
     const { slots, choice: normal, ...layout } = preset
     return slots === capacity && equalArrangements(actual, arrangementOf({ layout, children: cells })) ? normal : undefined
   }
-  if (prefer !== undefined) {
+  // A preference resolves an alias among the catalogue's shapes only: a shape the picker does not offer for this many
+  // plots (seven in five columns, say) stays custom, whatever a host prefers (spec §3).
+  const offered = familyOf(prefer)
+  if (prefer !== undefined && offered !== undefined && layoutChoices(n).some(f => JSON.stringify(f) === JSON.stringify(offered))) {
     const preferred = describes(prefer)
     if (preferred !== undefined) return preferred
     // The preferred family at another ratio or last row (an undo, say): the host keeps the shape the person chose (§2).
-    const family = familyOf(prefer)
-    for (const variant of family === undefined ? [] : variantsOf(family)) {
+    for (const variant of variantsOf(offered)) {
       const choice = describes(variant)
       if (choice !== undefined) return choice
     }
