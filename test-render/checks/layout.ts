@@ -4,6 +4,11 @@ import { expect } from 'vitest'
 import { afterRender } from '../serve'
 import { applyOp, exportFile, exportSvg, openParsed, plotBox, recipeJson, statusText } from './helpers'
 
+/**
+ * Polls with room for a loaded machine: the panel answers within a frame, but a full parallel run once stalled the page
+ * past expect.poll's default second (`editor-layout-shapes`, 2026-11-28 release check).
+ */
+const poll = <T>(fn: () => T | Promise<T>) => expect.poll(fn, { timeout: 5000 })
 const layoutButton = (page: Page) => page.getByRole('button', { name: 'Layout', exact: true })
 const panel = (page: Page) => page.locator('#layout-panel')
 const control = (page: Page, name: string) => panel(page).getByRole('button', { name, exact: true })
@@ -11,7 +16,7 @@ const control = (page: Page, name: string) => panel(page).getByRole('button', { 
 async function openPanel(page: Page) {
   if (await panel(page).isVisible()) return
   await layoutButton(page).click()
-  await expect.poll(() => panel(page).isVisible()).toBe(true)
+  await poll(() => panel(page).isVisible()).toBe(true)
 }
 /** Clicks a picker control and returns the status line once it has answered; waits for the render when the recipe changed. */
 async function pick(page: Page, name: string): Promise<string> {
@@ -58,7 +63,7 @@ export async function editorLayoutShapes(page: Page) {
   // 26 plots in four columns: Left needs 28 slots, so the thumbnail starts on (and shows) Right.
   await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(Array.from({ length: 26 }, () => 'a')))))
   await openPanel(page)
-  await expect.poll(() => control(page, '4 columns').isEnabled()).toBe(true)
+  await poll(() => control(page, '4 columns').isEnabled()).toBe(true)
   const shown = await preview(page, '4 columns')
   expect(shown!.split('\n').at(-1)).toBe('##YZ')
   expect(await pick(page, '4 columns')).toMatch(/^Layout changed\./)
@@ -79,14 +84,14 @@ export async function editorLayoutRatio(page: Page) {
   expect(await page.evaluate(() => (window as any).__changes)).toBe(0)
   expect(await page.evaluate(() => __editor.canUndo)).toBe(undoable)
   expect(await pressed(page)).toContain('Featured bottom')
-  await expect.poll(() => panel(page).getByRole('group', { name: 'Featured row : other row' }).isVisible()).toBe(true)
+  await poll(() => panel(page).getByRole('group', { name: 'Featured row : other row' }).isVisible()).toBe(true)
   expect(await pick(page, '2:1')).toBe('Layout changed.')
   expect(await layout(page)).toMatchObject({ design: 'AB\nCC', heights: [1, 2], free: [2] })
   const [top, bottom] = [await plotBox(page, 'p2'), await plotBox(page, 'p4')]
   expect(Math.abs(bottom.height / top.height - 2), `bottom ${bottom.height} vs top ${top.height}`).toBeLessThanOrEqual(0.1)
   // Undo returns to Featured bottom at Equal: the panel keeps the chosen shape and its row ratio (spec §2).
   await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
-  await expect.poll(() => pressed(page)).toEqual(['Featured bottom'])
+  await poll(() => pressed(page)).toEqual(['Featured bottom'])
   expect(await panel(page).getByRole('group', { name: 'Featured row : other row' }).isVisible()).toBe(true)
 }
 
@@ -109,32 +114,32 @@ export async function editorLayoutCustom(page: Page) {
   await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => ({ ...r, root: { ...r.root, layout: { design: 'AAB\nCDD' } } }), 'custom')))
   const before = await page.evaluate(() => ({ recipe: JSON.stringify(__editor.recipe), undo: __editor.canUndo }))
   await openPanel(page)
-  await expect.poll(() => panel(page).getByText('Custom layout').isVisible()).toBe(true)
+  await poll(() => panel(page).getByText('Custom layout').isVisible()).toBe(true)
   expect(await pressed(page)).toEqual([])
   expect(await page.evaluate(() => ({ recipe: JSON.stringify(__editor.recipe), undo: __editor.canUndo }))).toEqual(before)
   // With every plot removed, the panel says why it offers nothing and leaves the layout as it is; focus stays in it.
   // An edit that does not move focus itself (Remove sends focus to the emptied slot, by design): the panel keeps it.
   await control(page, '1 column').focus()
   await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => ['p2', 'p3', 'p4'].reduce((x: any, id: string) => __api.removePanel(x, id, { keepSlot: true }), r), 'remove')))
-  await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('layout-heading')
+  await poll(() => page.evaluate(() => document.activeElement?.id)).toBe('layout-heading')
   const emptied = await recipeJson(page)
-  await expect.poll(() => panel(page).getByText('There are no plots to lay out here.').isVisible()).toBe(true)
+  await poll(() => panel(page).getByText('There are no plots to lay out here.').isVisible()).toBe(true)
   expect(await recipeJson(page)).toBe(emptied)
   // A further redraw keeps focus there (maintainer pre-merge review): the heading is a focus target of its own.
   await afterRender(page, () => page.evaluate(() => __editor.apply((r: any) => __api.addPanel(r, 'a').recipe, 'add')))
-  await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('layout-heading')
+  await poll(() => page.evaluate(() => document.activeElement?.id)).toBe('layout-heading')
 }
 
 /** The panel works from the keyboard, keeps focus across its redraws, and Escape returns focus to Layout. */
 export async function editorLayoutKeyboard(page: Page) {
   await layoutButton(page).focus()
   await page.keyboard.press('Enter')
-  await expect.poll(() => panel(page).isVisible()).toBe(true)
+  await poll(() => panel(page).isVisible()).toBe(true)
   // Escape closes it from the Layout button too, before focus has entered the panel.
   await page.keyboard.press('Escape')
-  await expect.poll(() => panel(page).isVisible()).toBe(false)
+  await poll(() => panel(page).isVisible()).toBe(false)
   await page.keyboard.press('Enter')
-  await expect.poll(() => panel(page).isVisible()).toBe(true)
+  await poll(() => panel(page).isVisible()).toBe(true)
   const tabTo = async (name: string) => {
     for (let i = 0; i < 30; i++) {
       await page.keyboard.press('Tab')
@@ -154,17 +159,17 @@ export async function editorLayoutKeyboard(page: Page) {
   await page.waitForFunction(n => window.__renderCount > n, again)
   expect(await layout(page)).toEqual({ design: 'A\nB\nC', heights: [2, 1, 1] })
   await page.keyboard.press('Escape')
-  await expect.poll(() => panel(page).isVisible()).toBe(false)
+  await poll(() => panel(page).isVisible()).toBe(false)
   expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.textContent)).toBe('Layout')
 }
 
 /** The panel follows the selection's group, and a control drawn for another group applies nothing. */
 export async function editorLayoutTarget(page: Page) {
   await openPanel(page)
-  await expect.poll(() => panel(page).getByRole('heading').textContent()).toBe('Layout of the whole figure')
+  await poll(() => panel(page).getByRole('heading').textContent()).toBe('Layout of the whole figure')
   const stale = await control(page, '1 column').elementHandle()
   await page.evaluate(() => __editor.select(['p6']))
-  await expect.poll(() => panel(page).getByRole('heading').textContent()).toBe('Layout of group g5')
+  await poll(() => panel(page).getByRole('heading').textContent()).toBe('Layout of group g5')
   const before = await recipeJson(page)
   await stale!.evaluate(el => (el as HTMLElement).click())
   expect(await statusText(page)).toBe('The selection changed; pick again for group g5.')
@@ -181,7 +186,7 @@ export async function editorLayoutTarget(page: Page) {
   expect(await pick(page, 'Featured bottom')).toBe('The plots are already laid out that way.')
   expect(await pressed(page)).toEqual(['Featured bottom'])
   await page.evaluate(() => __editor.select(['p5']))
-  await expect.poll(() => panel(page).getByRole('heading').textContent()).toBe('Layout of group g4')
+  await poll(() => panel(page).getByRole('heading').textContent()).toBe('Layout of group g4')
   expect(await pressed(page)).toEqual(['2 columns'])
   expect(await pick(page, '2:1')).toBe('Layout changed.')
   expect(await page.evaluate(() => __editor.recipe.root.children[2].layout)).toEqual({ design: 'AB\nCC', free: [2], widths: [2, 1] })
@@ -194,12 +199,12 @@ export async function editorLayoutMarkAfterUndo(page: Page) {
   await pick(page, '1 column')
   expect(await pressed(page)).toEqual(['1 column'])
   await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
-  await expect.poll(() => pressed(page)).toEqual(['3 columns'])
+  await poll(() => pressed(page)).toEqual(['3 columns'])
   // Reopened with the panel open: the panel follows the new editor, and one pick is one undo step.
   await pick(page, '1 column')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await afterRender(page, () => page.getByRole('button', { name: 'Reopen', exact: true }).click())
-  await expect.poll(() => pressed(page)).toEqual(['1 column'])
+  await poll(() => pressed(page)).toEqual(['1 column'])
   await page.evaluate(() => { (window as any).__changes = 0; __editor.on('change', () => { (window as any).__changes++ }) })
   expect(await pick(page, '3 columns')).toBe('Layout changed.')
   expect(await page.evaluate(() => [(window as any).__changes, __editor.canUndo])).toEqual([1, true])
@@ -237,7 +242,7 @@ async function dragBody(page: Page, from: string, to: string) {
 }
 async function closePanel(page: Page) {
   if (await panel(page).isVisible()) await layoutButton(page).click()
-  await expect.poll(() => panel(page).isVisible()).toBe(false)
+  await poll(() => panel(page).isVisible()).toBe(false)
 }
 
 /** C's slot keeps its own guide space whoever fills it: through a swap, a removal, a refill and an export (gate 3). */
