@@ -15,7 +15,8 @@ export type LayoutFamily = { kind: 'grid'; columns: number } | { kind: 'featured
 
 /**
  * What a choice draws for a number of cells. `design`, `widths`, `heights` and `free` are layout keys; `slots` and
- * `choice` are metadata, to be removed before the rest is used as a layout (`const { slots, choice, ...layout } = preset`).
+ * `choice` are metadata, to be removed before the rest is used as a layout (`const { slots, choice, ...layout } = preset`):
+ * a recipe's strict parsing refuses them as unknown layout keys.
  */
 export interface LayoutPreset {
   /** Rows joined by `\n`; letter i is cell i, letters from the cell count on are fillable blanks, `#` is whitespace. */
@@ -77,14 +78,14 @@ function checkChoice(choice: unknown, n: number): Normalised {
   for (const key of Object.keys(c)) {
     if (c[key] !== undefined && !(KEYS[kind] as readonly string[]).includes(key)) bad(`A ${kind} layout has no "${key}" option.`)
   }
-  const proportion = c.proportion ?? 'equal'
+  const proportion = c.proportion === undefined ? 'equal' : c.proportion
   if (!PROPORTIONS.includes(proportion as Proportion)) bad(`Unknown proportion "${String(proportion)}"; expected equal, 2:1 or 1:2.`)
   if (kind === 'featured') {
     if (!SIDES.includes(c.side as FeaturedSide)) bad(`Unknown featured side "${String(c.side)}"; expected left, right, top or bottom.`)
     return { kind, side: c.side as FeaturedSide, proportion: proportion as Proportion }
   }
   if (!Number.isSafeInteger(c.columns) || (c.columns as number) < 1 || (c.columns as number) > n) bad(`Columns must be a whole number from 1 to ${n}.`)
-  const lastRow = c.lastRow ?? 'left'
+  const lastRow = c.lastRow === undefined ? 'left' : c.lastRow
   if (!LAST_ROWS.includes(lastRow as LastRow)) bad(`Unknown last row "${String(lastRow)}"; expected left, center, right or full.`)
   return { kind, columns: c.columns as number, lastRow: lastRow as LastRow, proportion: proportion as Proportion }
 }

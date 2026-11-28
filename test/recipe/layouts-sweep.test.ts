@@ -50,6 +50,68 @@ function expectedArea(choice: LayoutChoice, n: number, i: number): Area {
   return { t: r, l: offset + j * span + 1, b: r, r: offset + (j + 1) * span }
 }
 
+/**
+ * The §2 rules read back from the parsed areas and weights, without the generator's track arithmetic: where the short
+ * row sits, which track carries the weight and in which direction, and which slots are isolated.
+ */
+function checkRules(choice: LayoutChoice, n: number, preset: LayoutPreset, areas: Area[], nrow: number, ncol: number) {
+  const label = `${JSON.stringify(choice)} for ${n}`
+  const proportion = choice.proportion ?? 'equal'
+  const [first, other] = proportion === '2:1' ? [2, 1] : proportion === '1:2' ? [1, 2] : [1, 1]
+  /** The mean weight over an area's tracks along one direction. */
+  const mean = (weights: number[] | undefined, from: number, to: number) => {
+    if (weights === undefined) return 1
+    let sum = 0
+    for (let t = from; t <= to; t++) sum += weights[t - 1]!
+    return sum / (to - from + 1)
+  }
+  for (const w of [...(preset.widths ?? []), ...(preset.heights ?? [])]) expect(Number.isFinite(w) && w > 0, `${label} weight ${w}`).toBe(true)
+  if (proportion === 'equal') expect('widths' in preset || 'heights' in preset, `${label} equal weights`).toBe(false)
+  if (choice.kind === 'grid') {
+    const c = choice.columns, r = Math.ceil(n / c), k = n - (r - 1) * c, short = k < c
+    expect(nrow, label).toBe(r)
+    const last = areas.slice((r - 1) * c, n)
+    const lastRow = short ? choice.lastRow : 'left'
+    // Where the short row sits on the grid's own tracks.
+    if (lastRow === 'left') expect(last[0]!.l, `${label} starts the row`).toBe(1)
+    if (lastRow === 'right') expect(last.at(-1)!.r, `${label} ends the row`).toBe(ncol)
+    if (lastRow === 'center') expect(last[0]!.l - 1, `${label} centred`).toBe(ncol - last.at(-1)!.r)
+    if (lastRow === 'full') {
+      expect([last[0]!.l, last.at(-1)!.r], `${label} spans the row`).toEqual([1, ncol])
+      last.forEach((a, j) => { if (j > 0) expect(a.l, `${label} tiles the row`).toBe(last[j - 1]!.r + 1) })
+      expect(new Set(last.map(a => a.r - a.l)).size, `${label} equal spans`).toBe(1)
+    }
+    // The first column (several columns) or first row (one column) carries the weight; every other one the other.
+    if (proportion !== 'equal') {
+      if (c > 1) {
+        expect(preset.heights, label).toBeUndefined()
+        for (let i = 0; i < (r - 1) * c; i++) expect(mean(preset.widths, areas[i]!.l, areas[i]!.r), `${label} column of ${i}`).toBe(i % c === 0 ? first : other)
+      } else {
+        expect(preset.widths, label).toBeUndefined()
+        for (let i = 0; i < n; i++) expect(mean(preset.heights, areas[i]!.t, areas[i]!.b), `${label} row of ${i}`).toBe(i === 0 ? first : other)
+      }
+    }
+    const isolated = short && (lastRow === 'center' || lastRow === 'full') ? last.map((_, j) => (r - 1) * c + j) : undefined
+    expect(preset.free, `${label} free`).toEqual(isolated)
+  } else {
+    const big = choice.side === 'left' || choice.side === 'top' ? 0 : n - 1
+    const across = choice.side === 'left' || choice.side === 'right'
+    if (proportion !== 'equal') {
+      const weights = across ? preset.widths : preset.heights
+      expect(across ? preset.heights : preset.widths, `${label} other direction`).toBeUndefined()
+      const a = areas[big]!, s = areas[big === 0 ? 1 : 0]!
+      const [bigWeight, stripWeight] = across ? [mean(weights, a.l, a.r), mean(weights, s.l, s.r)] : [mean(weights, a.t, a.b), mean(weights, s.t, s.b)]
+      expect(bigWeight / stripWeight, `${label} big to strip`).toBe(first / other)
+    }
+    expect(preset.free, `${label} free`).toEqual(choice.side === 'bottom' ? [n - 1] : undefined)
+  }
+  if (preset.free) {
+    expect([...preset.free].sort((x, y) => x - y), `${label} ascending`).toEqual(preset.free)
+    expect(new Set(preset.free).size, `${label} unique`).toBe(preset.free.length)
+    for (const s of preset.free) expect(s < preset.slots && areas[s]!.b === nrow, `${label} free ${s} in the last row`).toBe(true)
+  }
+}
+
 const meta = (r: ReturnType<typeof compose>) => (r.layout.meta as { compose: { panels: PanelMeta[] } }).compose.panels
 const EPS = 1e-9
 
@@ -64,6 +126,7 @@ function checkPreset(choice: LayoutChoice, n: number, preset: LayoutPreset) {
   if (preset.widths) expect(preset.widths.length, label).toBe(cols)
   if (preset.heights) expect(preset.heights.length, label).toBe(rows.length)
   for (let i = 0; i < n; i++) expect(areas[i], `${label} cell ${i}`).toEqual(expectedArea(choice, n, i))
+  checkRules(choice, n, preset, areas, rows.length, cols)
   const { slots: _s, choice: _c, ...layout } = preset
   const out = compose(wrap(Array.from({ length: n }, () => fig()), layout))
   expect(out.warnings.filter(w => w.code === 'dropped-panels'), label).toEqual([])
