@@ -57,43 +57,63 @@ const canonical = (value: unknown): string => JSON.stringify(value, (_key, v) =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v) ?? 'undefined'
 /**
  * Tick labels and ticks axis collection hides on a run's other members, and the tick styles Plotly then leaves
- * undrawn (it resolves the font and angle only with labels, the length, width and colour only with ticks): generated,
- * not a plot's appearance. A run's members already draw alike, or they would not have collected (M1 gate).
+ * undrawn (it resolves the font and angle only with labels, the length, width and colour only with ticks). The run's
+ * kept axis shows them for every member.
  */
 const COLLECTED_KEYS: ReadonlySet<string> = new Set(['showticklabels', 'ticks', 'tickfont', 'tickangle', 'ticklen', 'tickwidth', 'tickcolor'])
 
 /**
+ * A 'missing-source' warning for each selected panel whose figure is missing (maintainer review, 2026-11-27): nothing
+ * is drawn to compare, so Match appearance and Make uniform save the style and say which plot they could not check.
+ */
+function missingSources(ctx: CommandContext): ComposeWarning[] {
+  return ctx.selection.flatMap(id => {
+    const node = findNode(ctx.recipe, id)?.node
+    if (node?.kind !== 'panel' || resolveSource(ctx.sources, node.source) !== undefined) return []
+    return [{ code: 'missing-source' as const, panels: [id],
+      message: `Panel ${tagOf(ctx, id)}'s source "${node.source}" is missing, so its appearance cannot be checked; the style is saved for when it returns.` }]
+  })
+}
+
+/**
  * Whether every target already draws the reference's appearance on the keys Match appearance copies for `parts`
  * (editor usability, Task 3). It compares what Plotly drew, defaults filled in, so an omitted default equals its
- * explicit value; every target axis of a letter, secondary ones included; and the panel title font for `text`. Ticks
- * and tick labels that axis collection hides are left out. False whenever a match cannot be established: an unplaced
- * panel, a missing source, an undrawn axis or title.
+ * explicit value; every target axis of a letter, secondary ones included; and the panel title font for `text`. A
+ * hidden member of a collected run is compared as shown: its tick labels and ticks are its run's kept axis's
+ * (maintainer review, 2026-11-27). False whenever a match cannot be established: an unplaced panel, a missing source,
+ * an undrawn axis or title.
  */
 function appearanceMatches(ctx: CommandContext, parts: ReadonlyArray<'text' | 'axes'>): boolean {
   const meta = (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
   const placed = (id: string) => meta.panels.find(p => p.id === id)
   const [from, ...to] = ctx.selection
   const reference = placed(from!), targets = to.map(placed)
-  if (reference === undefined || targets.some(t => t === undefined)) return false
+  if (reference === undefined || targets.some(t => t === undefined) || missingSources(ctx).length > 0) return false
   const node = findNode(ctx.recipe, from!)?.node
   const source = node?.kind === 'panel' ? resolveSource(ctx.sources, node.source) : undefined
   if (source === undefined) return false
   const keys = [...(parts.includes('text') ? TEXT_STYLE_KEYS : []), ...(parts.includes('axes') ? LINE_STYLE_KEYS : [])]
-  const hidden = new Set((meta.collectedAxes ?? []).filter(run => run.kind === 'axes')
-    .flatMap(run => run.members.filter(m => m.output !== run.kept.output).map(m => m.output)))
+  const shownBy = new Map((meta.collectedAxes ?? []).filter(run => run.kind === 'axes')
+    .flatMap(run => run.members.filter(m => m.output !== run.kept.output).map(m => [m.output, run.kept.output] as const)))
+  /** An axis's style as shown, or undefined when Plotly drew no such axis. */
+  const shown = (axis: string) => {
+    const drawn = drawnAxisStyle(ctx.gd, keyFromAxisId(axis), keys)
+    const kept = shownBy.get(axis)
+    if (drawn === undefined || kept === undefined) return drawn
+    const labels = drawnAxisStyle(ctx.gd, keyFromAxisId(kept), keys)
+    return labels === undefined ? undefined : { ...drawn, ...Object.fromEntries(keys.filter(k => COLLECTED_KEYS.has(k)).map(k => [k, labels[k]])) }
+  }
   const sourceAxes = discoverAxes(source.figure)
   for (const letter of ['x', 'y'] as const) {
     const first = sourceAxes[letter][0]
     if (first === undefined) continue
     const referenceAxis = reference.axisMap[first]
-    const wanted = referenceAxis === undefined ? undefined : drawnAxisStyle(ctx.gd, keyFromAxisId(referenceAxis), keys)
+    const wanted = referenceAxis === undefined ? undefined : shown(referenceAxis)
     if (wanted === undefined) return false
     for (const target of targets) {
       for (const axis of target!.axes[letter]) {
-        const drawn = drawnAxisStyle(ctx.gd, keyFromAxisId(axis), keys)
-        if (drawn === undefined) return false
-        const generated = hidden.has(axis) || hidden.has(referenceAxis!)
-        if (keys.some(key => !(generated && COLLECTED_KEYS.has(key)) && canonical(drawn[key]) !== canonical(wanted[key]))) return false
+        const drawn = shown(axis)
+        if (drawn === undefined || keys.some(key => canonical(drawn[key]) !== canonical(wanted[key]))) return false
       }
     }
   }
@@ -212,7 +232,7 @@ export const commands = {
       const next = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1), ...(parts && { parts }) })
       // Plots that already draw alike need no explicit overrides (Task 3).
       return done(appearanceMatches(ctx, parts ?? ['text', 'axes']) ? ctx.recipe : next,
-        `Appearance matched to ${tagOf(ctx, ctx.selection[0]!)}.`, { code: 'already-matched', message: 'Appearance already matches.' })
+        `Appearance matched to ${tagOf(ctx, ctx.selection[0]!)}.`, { code: 'already-matched', message: 'Appearance already matches.' }, missingSources(ctx))
     } catch (e) { return caught(e) }
   },
 
@@ -253,13 +273,14 @@ export const commands = {
       // Validate both halves, then write only the half that differs (Task 3).
       const matched = matchAppearance(ctx.recipe, ctx.sources, { from: ctx.selection[0]!, to: ctx.selection.slice(1) })
       const styled = appearanceMatches(ctx, ['text', 'axes']) ? ctx.recipe : matched
+      const absent = missingSources(ctx)
       // Equal sizes runs first even when the drawn sizes agree, so what it refuses (spans-tracks) is refused here too.
       const { recipe, warnings } = equalSizes(styled, { panels: [...ctx.selection], dimension: 'both' })
-      if (sizesEqual(ctx, ['width', 'height'])) return done(styled, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' })
+      if (sizesEqual(ctx, ['width', 'height'])) return done(styled, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, absent)
       const sized = projectedSizes(ctx, recipe, warnings, ['width', 'height'])
-      if (sized.differing.length === 0) return done(recipe, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, sized.warnings)
+      if (sized.differing.length === 0) return done(recipe, 'Plots made uniform.', { code: 'already-uniform', message: 'Plots are already uniform.' }, [...sized.warnings, ...absent])
       const why = stillDiffer(sized.differing)
-      return done(recipe, `Plots made as uniform as the layout allows; ${why[0]!.toLowerCase()}${why.slice(1)}`, { code: 'layout-limited', message: why }, sized.warnings)
+      return done(recipe, `Plots made as uniform as the layout allows; ${why[0]!.toLowerCase()}${why.slice(1)}`, { code: 'layout-limited', message: why }, [...sized.warnings, ...absent])
     } catch (e) { return caught(e) }
   },
 

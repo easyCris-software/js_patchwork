@@ -223,6 +223,28 @@ export async function editorAlreadyDoneEdges(page: Page) {
   expect(await page.evaluate(() => __editor.figure.layout.meta.compose.collectedAxes.length)).toBeGreaterThan(0)
   expect(await call(page, ['p2', 'p3'], 'matchAppearance')).toMatchObject({ ok: true, changed: false, code: 'already-matched' })
   expect(await call(page, ['p2', 'p4'], 'matchAppearance')).toMatchObject({ ok: true, changed: false, code: 'already-matched' })
+  // A hidden member shows its labels through the run's kept axis: Match compares what is shown (maintainer review,
+  // 2026-11-27). Red, red and blue y tick labels in a row; the two red plots collect their y axes.
+  await afterRender(page, () => page.evaluate(() => {
+    let r = __api.createRecipe(['f', 'f', 'f'], { nrow: 1, axes: 'collect' })
+    r = __api.setAxisStyle(r, ['p2', 'p3'], 'y', { tickfont: { color: 'red' } })
+    __editor.setRecipe(__api.setAxisStyle(r, ['p4'], 'y', { tickfont: { color: 'blue' } }))
+  }))
+  expect(await page.evaluate(() => __editor.figure.layout.meta.compose.collectedAxes.filter((run: any) => run.kind === 'axes' && run.letter === 'y')
+    .map((run: any) => run.members.map((m: any) => m.panel))), 'the red plots collect their y axes').toEqual([['p2', 'p3']])
+  expect(await callAndRender(page, ['p3', 'p4'], 'matchAppearance'), 'a hidden reference').toMatchObject({ ok: true, changed: true, message: 'Appearance matched to p3.' })
+  expect(await page.evaluate(() => __api.findPanel(__editor.recipe, 'p4').axisStyle?.y?.tickfont)).toEqual({ color: 'red' })
+  await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  expect(await callAndRender(page, ['p4', 'p3'], 'matchAppearance'), 'a hidden target').toMatchObject({ ok: true, changed: true, message: 'Appearance matched to p4.' })
+  // A plot whose figure is missing has nothing drawn to compare: the commands save the style and say which plot.
+  await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(['f', 'gone']))))
+  const absent = { code: 'missing-source', message: 'Panel p3\'s source "gone" is missing, so its appearance cannot be checked; the style is saved for when it returns.', panels: ['p3'] }
+  for (const method of ['matchAppearance', 'makeUniform']) {
+    const result = await callAndRender(page, ['p2', 'p3'], method)
+    expect(result, method).toMatchObject({ ok: true, changed: true })
+    expect(result.warnings, method).toContainEqual(absent)
+    await afterRender(page, () => page.evaluate(() => __editor.undo()))
+  }
   // Panels that span two rows: Make uniform refuses as Equal sizes does, though their drawn sizes agree.
   await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(['f', 'f'], { design: 'AB\nAB' }))))
   const equal = await call(page, ['p2', 'p3'], 'equalSizes', 'both')
