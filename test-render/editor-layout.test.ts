@@ -2,7 +2,7 @@
 import type { Page } from 'playwright-core'
 import { describe, expect, it } from 'vitest'
 import { afterRender, useBrowser, withEditor } from './serve'
-import { apiCommand, exportSvg, saveAndReopen } from './checks/helpers'
+import { apiCommand, exportSvg, openParsed, openRecipe, saveAndReopen } from './checks/helpers'
 
 useBrowser()
 
@@ -11,8 +11,6 @@ const countChanges = (page: Page) => page.evaluate(() => { (window as any).__cha
 const changes = (page: Page) => page.evaluate(() => (window as any).__changes as number)
 const recipe = (page: Page) => page.evaluate(() => JSON.stringify(__editor.recipe))
 const rootLayout = (page: Page) => page.evaluate(() => __editor.recipe.root.layout)
-/** Opens another document in the editor and waits for its first render. */
-const open = (page: Page, build: string) => afterRender(page, () => page.evaluate(code => { __editor.setRecipe(new Function('api', `return ${code}`)(__api)) }, build))
 
 describe.each(['plotly2', 'plotly4'])('editor.arrange with %s', bundle => {
   it('changes nothing for a repeat pick', () => withEditor(bundle, async page => {
@@ -27,7 +25,7 @@ describe.each(['plotly2', 'plotly4'])('editor.arrange with %s', bundle => {
   it('applies a shape as one undo step and keeps the selection', () => withEditor(bundle, async page => {
     const before = await recipe(page)
     const result = await apiCommand(page, ['p2'], 'arrange', { kind: 'grid', columns: 2, lastRow: 'center' })
-    expect(result).toMatchObject({ ok: true, changed: true, message: 'Layout changed.' })
+    expect(result).toMatchObject({ ok: true, changed: true, message: 'Layout changed.', warnings: [] })
     expect(await rootLayout(page)).toEqual({ design: 'AABB\n#CC#', free: [2] })
     expect(await page.evaluate(() => __editor.selection)).toEqual(['p2'])
     await afterRender(page, () => page.evaluate(() => __editor.undo()))
@@ -78,11 +76,11 @@ describe.each(['plotly2', 'plotly4'])('editor.arrange with %s', bundle => {
   it('refuses no plots, too many slots and an impossible combination, changing nothing', () => withEditor(bundle, async page => {
     const centred = await apiCommand(page, [], 'arrange', { kind: 'grid', columns: 2, lastRow: 'center', proportion: '2:1' })
     expect(centred).toEqual({ ok: false, code: 'bad-value', reason: 'A centred last row needs equal columns.' })
-    await open(page, `api.createRecipe(Array.from({ length: 26 }, () => 'a'))`)
+    await openRecipe(page, Array.from({ length: 26 }, () => 'a'))
     const many = await apiCommand(page, [], 'arrange', { kind: 'grid', columns: 4, lastRow: 'left' })
     expect(many).toMatchObject({ ok: false, code: 'too-many-cells', reason: expect.stringContaining('28') })
     expect(await apiCommand(page, [], 'arrange', { kind: 'grid', columns: 4, lastRow: 'right' })).toMatchObject({ ok: true, changed: true })
-    await open(page, `api.createRecipe(['a', 'b'])`)
+    await openRecipe(page, ['a', 'b'])
     await afterRender(page, () => page.evaluate(() => { __editor.select(['p2', 'p3']); __editor.removeSelected() }))
     expect(await apiCommand(page, [], 'arrange', { kind: 'grid', columns: 1 })).toMatchObject({ ok: false, code: 'need-cells', reason: 'There are no plots to lay out here.' })
   }))
@@ -101,7 +99,7 @@ describe.each(['plotly2', 'plotly4'])('editor.arrange with %s', bundle => {
   }, { delay: true }))
 
   it('refuses a layout whose explicit gaps leave no room, keeping the drawing and history', () => withEditor(bundle, async page => {
-    await open(page, `({ ...api.createRecipe(['a', 'b', 'c', 'a', 'b', 'c', 'a']), options: { gap: { x: 0.1 } } })`)
+    await openRecipe(page, ['a', 'b', 'c', 'a', 'b', 'c', 'a'], {}, { options: { gap: { x: 0.1 } } })
     const before = await recipe(page)
     const result = await apiCommand(page, [], 'arrange', { kind: 'grid', columns: 4, lastRow: 'full' })
     expect(result).toMatchObject({ ok: false, code: 'invalid-size', reason: expect.stringContaining('gaps leave no room') })
@@ -127,5 +125,30 @@ describe.each(['plotly2', 'plotly4'])('editor.arrange with %s', bundle => {
     expect(await page.evaluate(() => __editor.layoutTarget())).toEqual({ group: rootId, cells: 2, blanks: 1 })
     await afterRender(page, () => page.evaluate(() => { __editor.select(['p2', 'p4']); __editor.removeSelected() }))
     expect(await page.evaluate(() => __editor.layoutTarget())).toEqual({ group: rootId, cells: 0, blanks: 3 })
+  }))
+
+  it('names the blank positions a shape removes', () => withEditor(bundle, async page => {
+    await afterRender(page, () => page.evaluate(() => { __editor.select(['p3']); __editor.removeSelected() }))
+    expect(await apiCommand(page, [], 'arrange', { kind: 'grid', columns: 2 })).toMatchObject({ ok: true, changed: true, message: 'Layout changed. 1 empty slot was removed.' })
+    expect(await rootLayout(page)).toEqual({ design: 'AB' })
+  }))
+
+  it('names every reset owner once, by its tag', () => withEditor(bundle, async page => {
+    const at = { x: 0.3, y: 0.6, xanchor: 'left', yanchor: 'top' }
+    await afterRender(page, () => page.evaluate(at => __editor.apply((r: any) => __api.setLegendPosition(__api.setLegendPosition(r, 'p2', at), 'p3', at), 'legends'), at))
+    const result = await apiCommand(page, [], 'arrange', { kind: 'grid', columns: 1 })
+    expect(result.warnings).toEqual([{ code: 'guides-reset', panels: ['p2', 'p3'], message: 'The moved legends and colour bars of A and B returned to their automatic places.' }])
+  }))
+
+  it('keeps a preferred alias while it still describes the group, and counts only drawn blanks', () => withEditor(bundle, async page => {
+    await apiCommand(page, [], 'arrange', { kind: 'grid', columns: 2, lastRow: 'full' })
+    expect(await page.evaluate(() => __editor.layoutTarget({ kind: 'featured', side: 'bottom' }).current)).toEqual({ kind: 'featured', side: 'bottom', proportion: 'equal' })
+    expect(await page.evaluate(() => __editor.layoutTarget({ kind: 'featured', side: 'top' }).current)).toEqual({ kind: 'grid', columns: 2, lastRow: 'full', proportion: 'equal' })
+    const recipe = (layout: object, children: object[]) => ({ format: 'js-patchwork.recipe', version: 1, nextId: 9, root: { kind: 'composition', id: 'g1', layout, children } })
+    const panel = (id: string) => ({ kind: 'panel', id, source: 'a' }), blank = (id: string) => ({ kind: 'spacer', id })
+    await openParsed(page, recipe({ design: 'AB' }, [panel('p2'), panel('p3'), blank('s4')]))
+    expect(await page.evaluate(() => __editor.layoutTarget())).toMatchObject({ cells: 2, blanks: 0 })
+    await openParsed(page, recipe({ design: 'AB\nCD' }, [panel('p2'), blank('s3'), panel('p4')]))
+    expect(await page.evaluate(() => __editor.layoutTarget())).toMatchObject({ cells: 2, blanks: 2 })
   }))
 })

@@ -13,7 +13,7 @@ import { removePanel, setAxisCollection } from '../recipe/structure'
 import { allPanels, findNode, lowestGroup } from '../recipe/tree'
 import type { AxisFacts, Recipe, RecipeComposition, RecipeNode, SourceMap } from '../recipe/types'
 import { discoverAxes } from '../remap'
-import type { AxisCollection, ComposeMeta, ComposeResult, ComposeWarning, Layout } from '../types'
+import type { AxisCollection, ComposeMeta, ComposeResult, ComposeWarning, Layout, Rect } from '../types'
 import { LINE_STYLE_KEYS, TEXT_STYLE_KEYS } from '../recipe/types'
 import { drawnAnnotationFont, drawnAxisStyle, liveAxisFacts, liveRange } from './plotly-facts'
 import type { LayoutChoice } from '../recipe/layouts'
@@ -43,12 +43,11 @@ type Dimension = 'width' | 'height'
 function projectedSizes(ctx: CommandContext, next: Recipe, warnings: ComposeWarning[], dimensions: readonly Dimension[]): { warnings: ComposeWarning[]; differing: Dimension[] } {
   if (ctx.project === undefined) return { warnings, differing: warnings.some(w => w.code === 'sizes-not-equal') ? [...dimensions] : [] }
   const panels = (ctx.project(next).layout.meta as { compose: ComposeMeta }).compose.panels
-  const rect = (id: string) => panels.find(p => p.id === id)?.rect
+  const rects = ctx.selection.map(id => panels.find(p => p.id === id)?.rect)
   const out = warnings.filter(w => w.code !== 'sizes-not-equal')
   const differing: Dimension[] = []
   for (const dim of dimensions) {
-    const sizes = ctx.selection.map(id => { const r = rect(id); return r === undefined ? NaN : dim === 'width' ? r.x1 - r.x0 : r.y1 - r.y0 })
-    if (sizes.some(s => !(Math.abs(s - sizes[0]!) <= 1e-9))) {
+    if (!rectsAgree(rects, [dim])) {
       differing.push(dim)
       out.push({ code: 'sizes-not-equal', message: `Nesting keeps these panels' ${dim}s apart.`, panels: [...ctx.selection] })
     }
@@ -142,8 +141,12 @@ function appearanceMatches(ctx: CommandContext, parts: ReadonlyArray<'text' | 'a
 /** Whether the selected panels' drawn plotting areas already agree in `dimensions`, to 1e-9 of the figure. */
 function sizesEqual(ctx: CommandContext, dimensions: readonly Dimension[]): boolean {
   const meta = (ctx.figure.layout.meta as { compose: ComposeMeta }).compose
-  const rects = ctx.selection.map(id => meta.panels.find(p => p.id === id)?.rect)
-  if (rects.some(r => r === undefined)) return false
+  return rectsAgree(ctx.selection.map(id => meta.panels.find(p => p.id === id)?.rect), dimensions)
+}
+
+/** Whether plotting areas agree in `dimensions` to 1e-9 of the figure; never for none, or for one that is not drawn. */
+function rectsAgree(rects: ReadonlyArray<Rect | undefined>, dimensions: readonly Dimension[]): boolean {
+  if (rects.length === 0 || rects.some(r => r === undefined)) return false
   return dimensions.every(dim => {
     const sizes = rects.map(r => (dim === 'width' ? r!.x1 - r!.x0 : r!.y1 - r!.y0))
     return sizes.every(s => Math.abs(s - sizes[0]!) <= 1e-9)
@@ -157,12 +160,7 @@ function sizesEqual(ctx: CommandContext, dimensions: readonly Dimension[]): bool
 function projectedEqual(ctx: CommandContext, next: Recipe, dimensions: readonly Dimension[]): boolean {
   if (ctx.project === undefined) return sizesEqual(ctx, dimensions)
   const panels = (ctx.project(next).layout.meta as { compose: ComposeMeta }).compose.panels
-  const rects = ctx.selection.map(id => panels.find(p => p.id === id)?.rect)
-  if (rects.length === 0 || rects.some(r => r === undefined)) return false
-  return dimensions.every(dim => {
-    const sizes = rects.map(r => (dim === 'width' ? r!.x1 - r!.x0 : r!.y1 - r!.y0))
-    return sizes.every(s => Math.abs(s - sizes[0]!) <= 1e-9)
-  })
+  return rectsAgree(ctx.selection.map(id => panels.find(p => p.id === id)?.rect), dimensions)
 }
 
 /** "Widths still differ because of the nested layout." for the dimensions nesting keeps apart. */

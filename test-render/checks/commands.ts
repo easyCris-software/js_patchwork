@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { expect } from 'vitest'
 import { afterRender, clickText } from '../serve'
-import { apiCommand, applyOp, command, dragGuide, dragZoom, plotBox, recordWarnings, statusText, typeInto, warnings, xRange } from './helpers'
+import { apiCommand, applyOp, command, dragGuide, dragZoom, openRecipe, plotBox, recordWarnings, statusText, typeInto, warnings, xRange } from './helpers'
 
 /** Matches C's appearance to A without touching C's series colours. */
 export async function editorMatchAppearance(page: Page) {
@@ -386,9 +386,6 @@ export async function editorResetGuides(page: Page) {
   expect(await stored()).toEqual(dragged)
 }
 
-/** Opens another document in the demo editor and waits for its first render (layout picker, Task 11). */
-const openRecipe = (page: Page, keys: string[], layout: object) =>
-  afterRender(page, () => page.evaluate(({ keys, layout }) => { __editor.setRecipe(__api.createRecipe(keys, layout)) }, { keys, layout }))
 /** The selected panels' drawn plotting sizes, as fractions of the figure. */
 const drawnSizes = (page: Page, ids: string[]) => page.evaluate(ids => ids.map(id => {
   const r = __editor.figure.layout.meta.compose.panels.find((p: any) => p.id === id).rect
@@ -451,4 +448,6 @@ export async function editorUniformAppearance(page: Page) {
   const [a, b] = await drawnSizes(page, ['p6', 'p3'])
   const equal = Math.abs(a!.w - b!.w) <= 1e-9 && Math.abs(a!.h - b!.h) <= 1e-9
   expect(equal, `"${result.message}" against widths ${a!.w} / ${b!.w}, heights ${a!.h} / ${b!.h}`).toBe(result.message === 'Plots made uniform.')
+  // The collecting g2 frees a gap the other group keeps, so the widths cannot meet; heights do (layout-limited).
+  expect(result.message).toBe('Plots made as uniform as the layout allows; widths still differ because of the nested layout.')
 }

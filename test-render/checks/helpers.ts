@@ -172,3 +172,10 @@ export async function dragGuide(page: Page, selector: string, from: 'corner' | '
   })
   return box
 }
+
+/** Opens another document in the demo editor, from source keys and an optional layout and recipe fields, and waits for its first render. */
+export const openRecipe = (page: Page, keys: string[], layout: object = {}, extra: object = {}) =>
+  afterRender(page, () => page.evaluate(({ keys, layout, extra }) => { __editor.setRecipe({ ...__api.createRecipe(keys, layout), ...extra }) }, { keys, layout, extra }))
+/** Opens a recipe given as JSON in the demo editor, checked by `parseRecipe`, and waits for its first render. */
+export const openParsed = (page: Page, json: object) =>
+  afterRender(page, () => page.evaluate(json => { __editor.setRecipe(__api.parseRecipe(json)) }, json))
