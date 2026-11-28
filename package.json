@@ -1,6 +1,6 @@
 {
   "name": "js-patchwork",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Compose Plotly figures into one figure with patchwork-style layouts.",
   "type": "module",
   "license": "MIT",
@@ -29,6 +29,7 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./package.json": "./package.json",
     "./editor": {
       "import": {
         "types": "./dist/editor.d.ts",
