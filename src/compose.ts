@@ -477,9 +477,11 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   const trackStripsOf = (node: CompositionNode, mode: GuidesMode, placement: Placement) => {
     const cols = new Array<number>(placement.ncol).fill(0), rows = new Array<number>(placement.nrow).fill(0)
     const withBars = new Set<number>()
+    // An isolated slot's guides stand in its own cell, so they take no part in its tracks' strips (layout picker §7).
+    const isolatedSlots = isolatedOf(node)
     node.children.forEach((raw, i) => {
       const child = toNode(raw), area = placement.areas[i]
-      if (area === undefined || child.kind === 'spacer') return
+      if (area === undefined || child.kind === 'spacer' || isolatedSlots.has(i)) return
       let s = ZERO
       if (child.kind === 'panel') {
         s = mode === 'collect' ? ZERO : stripOf(child)
@@ -506,6 +508,18 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     }
     trailing.set(node, t)
     return t
+  }
+  /**
+   * An isolated panel's plotting area (layout picker §7): its own strips come out of its own cell, after crediting what
+   * its tracks already reserve at its trailing edges. Each side takes at most 35% of the cell; a capped one warns.
+   */
+  const isolatedRect = (rect: Rect, cell: Rect, own: { r: number; b: number }, placedIndex: number): Rect => {
+    const needR = Math.min(own.r, 0.35 * (cell.x1 - cell.x0)), needB = Math.min(own.b, 0.35 * (cell.y1 - cell.y0))
+    if (needR < own.r || needB < own.b) {
+      const crowd = { warning: crowdedWarning(), placedIndexes: [placedIndex] }
+      warnings.push(crowd.warning); crowded.push(crowd)
+    }
+    return { ...rect, x1: rect.x1 - Math.max(0, needR - (cell.x1 - rect.x1)), y0: rect.y0 + Math.max(0, needB - (rect.y0 - cell.y0)) }
   }
   const reserveScope = (node: CompositionNode, container: Rect, scope: number): Rect => {
     let { r, b } = scopeStripOf(node)
@@ -627,7 +641,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     /** Crowding warnings of the groups above whose capped strips include this group's bars. */
     crowdsAbove: ReadonlyArray<{ warning: ComposeWarning; placedIndexes: number[] }> = [],
   ) => {
-    isolatedOf(node) // an invalid `free` is refused even on an empty group
+    const isolatedSlots = isolatedOf(node) // checked first: an invalid `free` is refused even on an empty group
     const container = startsScope && scope !== undefined && node.children.length > 0 ? reserveScope(node, outer, scope) : outer
     const reserved = { r: outer.x1 - container.x1, b: container.y0 - outer.y0 }
     const count = node.children.length
@@ -718,10 +732,12 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
         for (const panel of skipped) dropped.push({ node: panel, occurrence: occurrence++, warning })
         return
       }
-      const { rect, cell } = areaRects(area, tracks, container, gaps, trackStrips)
+      const slot = areaRects(area, tracks, container, gaps, trackStrips), { cell } = slot
+      let { rect } = slot
       if (child.kind === 'panel') {
         // The panel's bars stand beyond its own axis labels on that side (M1 gate, reviewers A2 and B4).
         const own = mode === 'collect' ? undefined : stripOf(child)
+        if (own !== undefined && isolatedSlots.has(i)) rect = isolatedRect(rect, cell, own, placed.length)
         let frame: GuideFrame = {
           panel: rect,
           right: { x0: Math.min(rect.x1 + (own?.roomR ?? 0), cell.x1), x1: cell.x1, y0: rect.y0, y1: rect.y1 },
