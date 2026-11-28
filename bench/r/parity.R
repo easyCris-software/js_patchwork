@@ -30,7 +30,7 @@ label_of <- function(row) {
   paste(g$label, collapse = " ")
 }
 
-measure <- function(png, p) {
+measure <- function(png, p, owners = FALSE) {
   draw(p, png)
   on.exit(invisible(dev.off()))
   ls <- grid.ls(viewports = TRUE, grobs = TRUE, print = FALSE, fullNames = FALSE)
@@ -121,6 +121,29 @@ measure <- function(png, p) {
   obs[["guides.colorbars"]] <- sum(inBox & grepl("^bar\\.", vps$name))
   tables <- vps[inBox & grepl("^guides\\.[0-9]", vps$name), ]
   boxOf <- vapply(tables$vp, function(v) { p <- split_vp(v); paste(p[seq_len(max(grep("^guide-box", p)))], collapse = "::") }, "")
+  # Guide owners (layout picker, Task 14): each guide box's plot, by the occurrence number on the component directly
+  # under ROOT::layout: free_panel-N for a freed plot, guide-box-<side>-N for a plot's own box; panel-N or free_panel-N
+  # names that plot's panel. A numberless guide-box-<side> at that level is a collected box ("scope"). Unmatched fails.
+  if (owners) {
+    occurrence <- function(component, pattern) {
+      m <- regmatches(component, regexec(pattern, component))[[1]]
+      if (length(m) == 0) NA_integer_ else as.integer(m[length(m)])
+    }
+    panelOcc <- vapply(panels, function(pn) occurrence(split_vp(pn$vp)[3], "^(free_)?panel-([0-9]+)\\."), 0L)
+    ownerOf <- function(box) {
+      top <- split_vp(box)[3]
+      n <- occurrence(top, "^(free_panel|guide-box-[a-z]+)-([0-9]+)\\.")
+      if (is.na(n)) {
+        if (grepl("^guide-box-[a-z]+\\.", top)) return("scope")
+        stop(sprintf("guide box %s has no owner", box))
+      }
+      k <- which(panelOcc == n)
+      if (length(k) != 1) stop(sprintf("guide box %s matches %d panels", box, length(k)))
+      as.character(k)
+    }
+    owned <- vapply(unique(boxOf), ownerOf, "")
+    obs[["guides.owners"]] <- paste(owned[order(suppressWarnings(as.numeric(owned)), owned)], collapse = ",")
+  }
   # Plot titles: `title` or `title-<i>` cells of a plot table, never inside a guide box or an inner title table.
   tcells <- vps[grepl("^title(-[0-9]+)?\\.[0-9]", vps$name) & !grepl("guide-box|::title", vps$vp), ]
   tcells <- tcells[!duplicated(paste(tcells$vp, tcells$name)), ]
@@ -149,7 +172,7 @@ for (case in cases) {
   entry <- tryCatch({
     expression <- parse(text = case$r)
     p <- eval(expression)
-    if (isTRUE(case$measure)) measure(png, p) else { draw(p, png); invisible(dev.off()); list(drawn = TRUE) }
+    if (isTRUE(case$measure)) measure(png, p, isTRUE(case$owners)) else { draw(p, png); invisible(dev.off()); list(drawn = TRUE) }
   }, error = function(e) { invisible(try(dev.off(), silent = TRUE)); list(error = conditionMessage(e)) })
   if (!is.null(entry$error)) stop(sprintf("R reference %s: %s", case$id, entry$error))
   if (isTRUE(case$measure) && any(all.vars(expression) %in% names(upstream))) {
@@ -163,6 +186,12 @@ for (case in cases) {
     control <- measure(file.path(pngs, "short-label-control.png"),
                        short + short + short + p6 + plot_layout(2, 2, axes = "collect", axis_titles = "collect"))
     entry$observations$shortLabelGutterPx <- control$panels[[2]]$x0 - control$panels[[1]]$x1
+  }
+  if (case$id == "picker-centre-legend") {
+    # The unfreed control (layout picker, Task 14): without free(), C's legend widens B; the observer must see it.
+    control <- measure(file.path(pngs, "picker-centre-control.png"), wrap_plots(p1, p1, p_l2, design = "AABB\n#CC#"))
+    width <- function(r) r[["x1"]] - r[["x0"]]
+    entry$observations$unfreedPeerGapPx <- width(control$panels[[2]]) - width(control$panels[[1]])
   }
   result[[case$id]] <- entry
   cat(sprintf("%-22s %s (%.1fs)\n", case$id, if (!is.null(entry$error)) paste("ERROR", entry$error) else if (isTRUE(case$measure)) "measured" else "drawn",

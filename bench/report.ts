@@ -27,8 +27,8 @@ function comparison(dataset: Dataset, r: PerfFile, js: PerfFile) {
  * The R patchwork vs js-patchwork report (spec §11): summary, parity by case, performance, usability,
  * environment and caveats, in that order.
  */
-export function renderReport(input: { parity: ParityRow[]; rPerf: PerfFile; jsPerf: PerfFile; environment: Record<string, string> }): string {
-  const { parity, rPerf, jsPerf, environment } = input
+export function renderReport(input: { parity: ParityRow[]; picker?: ParityRow[]; rPerf: PerfFile; jsPerf: PerfFile; environment: Record<string, string> }): string {
+  const { parity, picker, rPerf, jsPerf, environment } = input
   const datasets: Dataset[] = ['mtcars-3', 'dense-9']
   const messages = checkExpectations(parity)
   const agreeing = parity.filter(p => p.verdict === p.expected).length
@@ -60,6 +60,16 @@ export function renderReport(input: { parity: ParityRow[]; rPerf: PerfFile; jsPe
       p.verdict === p.expected ? p.verdict : `**${p.verdict}**`, p.upstreamGuide?.verdict ?? p.verdict,
       [p.reason, ...p.notes, ...(p.upstreamGuide?.notes ?? []).filter(n => !p.notes.includes(n))].filter(Boolean).join('; ') || '—',
     ])), '')
+
+  // The layout picker's cases (layout picker plan, Task 14), kept apart so the tally above stays the original 41.
+  if (picker !== undefined) {
+    out.push('## Layout picker', '',
+      'Shapes the editor\'s Layout picker writes, against R patchwork with `free()` on each plot the picker isolates. Declared before they were measured; they passed on Plotly.js 2.35.2 and 4.3.0, each with its own peer-width and guide-owner checks, and are not counted above.', '',
+      table(['group', 'id', 'reference', 'required', 'expected layout', 'measured layout', 'reasons'], picker.map(p => [
+        p.group, p.id, p.mirrors, p.required.length > 0 ? p.required.join(', ') : '—', p.expected,
+        p.verdict === p.expected ? p.verdict : `**${p.verdict}**`, [p.reason, ...p.notes].filter(Boolean).join('; ') || '—',
+      ])), '')
+  }
 
   out.push('## Performance', '',
     '`inputToSvgMs` runs from prepared data to a complete SVG string in memory: build the plots and composition, render, export. It is the median of five repetitions after one warm run, at 960 × 640 px. The only ratio is JS/R `inputToSvgMs`, and only where both sides encode the same kind of output.', '',

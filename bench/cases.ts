@@ -6,7 +6,7 @@ type Api = typeof import('../src/index')
 
 export interface Case {
   id: string
-  group: 'arithmetic' | 'collect' | 'layout'
+  group: 'arithmetic' | 'collect' | 'layout' | 'picker'
   /** patchwork's snapshot title (tests/testthat at 6b1d88c). */
   mirrors: string
   /** An R expression over bench/r/common.R's plots. */
@@ -26,8 +26,8 @@ export interface Case {
 }
 
 /** A recipe tree: a source key, or a group of children with a layout. */
-type Tree = PlotKey | { kids: Tree[]; layout?: LayoutSpec }
-const group = (kids: Tree[], layout: LayoutSpec = {}): Tree => ({ kids, layout })
+export type Tree = PlotKey | { kids: Tree[]; layout?: LayoutSpec }
+export const group = (kids: Tree[], layout: LayoutSpec = {}): Tree => ({ kids, layout })
 
 /**
  * Builds a recipe from a tree, giving ids in creation order, and applies the bw treatment to the panels
@@ -46,7 +46,7 @@ function build(api: Api, plots: Plots, tree: Tree, bw: number[] = []): { recipe:
   if (treated.length > 0) recipe = api.setAxisStyle(recipe, treated, 'both', { ...BW })
   return { recipe, sources: { ...plots } }
 }
-const js = (tree: Tree, bw: number[] = []) => (plots: Plots, api: Api) => build(api, plots, tree, bw)
+export const js = (tree: Tree, bw: number[] = []) => (plots: Plots, api: Api) => build(api, plots, tree, bw)
 
 const pw = group([group([group(['p1', 'p2'], { ncol: 1 }), 'p3'], { nrow: 1 }), 'p4'], { ncol: 1 })
 const all4 = ['p1', 'p2', 'p3', 'p4'] as const

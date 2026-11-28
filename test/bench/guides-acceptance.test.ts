@@ -60,7 +60,7 @@ it('predeclares the colour-bar acceptance', () => {
 })
 
 it('gives the guide fixtures real colour bars, with the second title R uses', () => {
-  const plots = makePlots({ mpg: [21, 22.8], cyl: [6, 4], disp: [160, 108], hp: [110, 93], wt: [2.62, 2.32], gear: [4, 4] })
+  const plots = makePlots({ mpg: [21, 22.8], cyl: [6, 4], disp: [160, 108], hp: [110, 93], wt: [2.62, 2.32], gear: [4, 4], qsec: [16.46, 18.61], vs: [0, 1] })
   const marker = (k: keyof typeof plots) => (plots[k].data[0] as { marker: Record<string, any> }).marker
   expect(marker('p3').showscale).toBe(false)
   expect([marker('p3_bar').showscale, marker('p3_bar').colorbar?.title?.text]).toEqual([true, 'mpg'])

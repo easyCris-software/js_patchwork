@@ -10,7 +10,8 @@ export function evidenceDir(id: string): string {
 export function missingWalkthroughs(covered: ReadonlyArray<{ id: string; bundle: string }>, includeReport = true): string[] {
   return FEATURES.flatMap(({ id, area }) => {
     if (!includeReport && id === 'benchmark-report') return []
-    const bundles = area === 'benchmark' && id !== 'benchmark-parity' ? ['plotly2'] : ['plotly2', 'plotly4']
+    // Benchmarks run on Plotly 2 except the parity lanes, whose verdicts the report compares across both bundles.
+    const bundles = area === 'benchmark' && id !== 'benchmark-parity' && id !== 'benchmark-picker-parity' ? ['plotly2'] : ['plotly2', 'plotly4']
     return bundles.filter(bundle => !covered.some(c => c.id === id && c.bundle === bundle)).map(bundle => `${id} on ${bundle}`)
   })
 }

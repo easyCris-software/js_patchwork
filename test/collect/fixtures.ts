@@ -6,6 +6,7 @@ import { deepFreeze } from '../helpers'
 const m: Mtcars = {
   mpg: [21, 22.8, 18.7, 30.4, 15.2], cyl: [6, 4, 8, 4, 8], disp: [160, 108, 360, 75.7, 304],
   hp: [110, 93, 175, 52, 150], wt: [2.62, 2.32, 3.44, 1.62, 3.44], gear: [4, 4, 3, 4, 3],
+  qsec: [16.46, 18.61, 17.02, 18.52, 17.3], vs: [0, 1, 0, 1, 0],
 }
 const plots = makePlots(m)
 export const p1: Figure = deepFreeze(plots.p1)

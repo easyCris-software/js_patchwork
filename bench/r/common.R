@@ -42,7 +42,7 @@ draw <- function(p, png = tempfile(fileext = ".png")) {
 }
 
 write_mtcars <- function(path) {
-  jsonlite::write_json(as.list(mtcars[c("mpg", "cyl", "disp", "hp", "wt", "gear")]), path, digits = NA)
+  jsonlite::write_json(as.list(mtcars[c("mpg", "cyl", "disp", "hp", "wt", "gear", "qsec", "vs")]), path, digits = NA)
 }
 
 if (sys.nframe() == 0L) {

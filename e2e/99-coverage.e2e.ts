@@ -10,8 +10,8 @@ it('has a passing walkthrough for every registered feature on both Plotly versio
   expect(missingWalkthroughs(covered)).toEqual([])
 })
 
-it('registers 24 compose, 94 editor, 1 workflow and 3 benchmark features, each once', () => {
+it('registers 24 compose, 94 editor, 1 workflow and 4 benchmark features, each once', () => {
   const ids = FEATURES.map(f => f.id)
   expect(new Set(ids).size).toBe(ids.length)
-  expect(['compose', 'editor', 'workflow', 'benchmark'].map(area => FEATURES.filter(f => f.area === area).length)).toEqual([24, 94, 1, 3])
+  expect(['compose', 'editor', 'workflow', 'benchmark'].map(area => FEATURES.filter(f => f.area === area).length)).toEqual([24, 94, 1, 4])
 })

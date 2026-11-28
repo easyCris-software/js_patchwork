@@ -1,8 +1,8 @@
 import type { Figure } from '../src/index'
 
 /** mtcars as columns, written by bench/r/common.R. */
-export type Mtcars = Record<'mpg' | 'cyl' | 'disp' | 'hp' | 'wt' | 'gear', number[]>
-export type PlotKey = 'p1' | 'p2' | 'p3' | 'p4' | 'p5l' | 'p6' | 'p3_bar' | 'p_guides' | 'p_guides_another'
+export type Mtcars = Record<'mpg' | 'cyl' | 'disp' | 'hp' | 'wt' | 'gear' | 'qsec' | 'vs', number[]>
+export type PlotKey = 'p1' | 'p2' | 'p3' | 'p4' | 'p5l' | 'p6' | 'p3_bar' | 'p_guides' | 'p_guides_another' | 'p_l1' | 'p_l2'
 export type Plots = Record<PlotKey, Figure>
 
 type Obj = Record<string, unknown>
@@ -62,5 +62,13 @@ export function makePlots(m: Mtcars): Plots {
   const p3_bar = withBar({ title: { text: 'mpg' } })
   const p_guides = withBar({ title: { text: 'mpg' }, len: 1 })
   const p_guides_another = withBar({ title: { text: 'another' }, len: 1 })
-  return { p1, p2, p3, p4, p5l, p6, p3_bar, p_guides, p_guides_another }
+  // R's p_l1 and p_l2 (common.R): cyl vs qsec coloured by as.factor(vs), untitled, with a two-entry legend.
+  const byVs = (legendTitle: string): Figure => ({
+    data: [0, 1].map((v, k) => points(m.cyl.filter((_, i) => m.vs[i] === v), m.qsec.filter((_, i) => m.vs[i] === v), { color: ['#F8766D', '#00BFC4'][k] }))
+      .map((trace, k) => ({ ...trace, name: String(k), showlegend: true })),
+    layout: { plot_bgcolor: 'white', paper_bgcolor: 'white', xaxis: axis('cyl'), yaxis: axis('qsec'), legend: { title: { text: legendTitle } } },
+  })
+  const p_l1 = byVs('as.factor(vs)')
+  const p_l2 = byVs('a very looooooong legend title')
+  return { p1, p2, p3, p4, p5l, p6, p3_bar, p_guides, p_guides_another, p_l1, p_l2 }
 }

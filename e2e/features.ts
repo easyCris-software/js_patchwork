@@ -124,6 +124,7 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'workflow-arrange-example', area: 'workflow', title: 'A person edits the example from its reader: swap, remove, refill, move a title and legend, undo, reopen, export' },
   // Benchmark against R patchwork.
   { id: 'benchmark-parity', area: 'benchmark', title: 'Layout parity with R patchwork' },
+  { id: 'benchmark-picker-parity', area: 'benchmark', title: 'Layout picker shapes and free guide space against R' },
   { id: 'benchmark-performance', area: 'benchmark', title: 'Input-to-SVG time against R patchwork' },
   { id: 'benchmark-report', area: 'benchmark', title: 'Benchmark report' },
 ]

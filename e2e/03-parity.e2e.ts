@@ -3,7 +3,8 @@ import { resolve } from 'node:path'
 import type { Page } from 'playwright-core'
 import { beforeAll, expect, it } from 'vitest'
 import { CASES, type Case } from '../bench/cases'
-import { checkExpectations, guideContainers, compareLayouts, readingOrder, type Layout, type ParityRow, type Rect } from '../bench/compare'
+import { checkExpectations, guideContainers, guideOwners, compareLayouts, readingOrder, type Layout, type ParityRow, type Rect } from '../bench/compare'
+import { PICKER_CASES } from '../bench/picker-cases'
 import { makePlots, type Mtcars } from '../bench/plots'
 import * as api from '../src/index'
 import { BENCH_OUT as OUT, feature, headed, runR, useHarness } from './harness'
@@ -96,11 +97,20 @@ async function measureJs(page: Page, figure: api.ComposeResult): Promise<Layout>
     const cells = (figure.layout.meta as any).compose.panels.map((p: any) => ({
       x0: size.l + p.cell.x0 * size.w, x1: size.l + p.cell.x1 * size.w, y0: size.t + (1 - p.cell.y1) * size.h, y1: size.t + (1 - p.cell.y0) * size.h,
     }))
-    return { panels, titles, bars, legends, cells, axisTitles }
-  }, figure as any) as { panels: Measured[]; titles: Layout['titles']; bars: Rect[]; legends: Rect[]; cells: Rect[]; axisTitles: { x: number; y: number } }
+    const placedRects = (figure.layout.meta as any).compose.panels.map((p: any) => ({
+      x0: size.l + p.rect.x0 * size.w, x1: size.l + p.rect.x1 * size.w, y0: size.t + (1 - p.rect.y1) * size.h, y1: size.t + (1 - p.rect.y0) * size.h,
+    }))
+    return { panels, titles, bars, legends, cells, rects: placedRects, axisTitles }
+  }, figure as any) as { panels: Measured[]; titles: Layout['titles']; bars: Rect[]; legends: Rect[]; cells: Rect[]; rects: Rect[]; axisTitles: { x: number; y: number } }
   const order = readingOrder(raw.panels.map(p => p.rect))
   const panels = order.map(i => raw.panels[i]!)
-  const observations: Layout['observations'] = { 'guides.colorbars': raw.bars.length, 'axisTitles.x': raw.axisTitles.x, 'axisTitles.y': raw.axisTitles.y }
+  // Each composed panel's place in reading order, so a guide's cell names its plot as R numbers it (layout picker, Task 14).
+  const rank: number[] = []
+  readingOrder(raw.rects).forEach((cell, position) => { rank[cell] = position })
+  const observations: Layout['observations'] = {
+    'guides.colorbars': raw.bars.length, 'axisTitles.x': raw.axisTitles.x, 'axisTitles.y': raw.axisTitles.y,
+    'guides.owners': guideOwners([...raw.legends, ...raw.bars], raw.cells, rank),
+  }
   panels.forEach((p, k) => {
     for (const key of ['grid', 'xTicks', 'yTicks', 'xTitle', 'yTitle'] as const) observations[`p${k + 1}.${key}`] = p[key]
   })
@@ -263,7 +273,11 @@ async function jsSelfChecks(page: Page, js: Record<string, Layout | { failed: st
 
 beforeAll(async () => {
   runR('bench/r/common.R', OUT)
-  await writeFile(resolve(OUT, 'cases.json'), JSON.stringify(CASES.map(c => ({ id: c.id, r: c.r, measure: c.expected !== 'unsupported' }))))
+  await writeFile(resolve(OUT, 'cases.json'), JSON.stringify([
+    ...CASES.map(c => ({ id: c.id, r: c.r, measure: c.expected !== 'unsupported' })),
+    // The layout picker's cases, measured apart from the 41 (Task 14); guide owners only where a case requires them.
+    ...PICKER_CASES.map(c => ({ id: c.id, r: c.r, measure: true, owners: c.required.includes('guides.owners') })),
+  ]))
   runR('bench/r/parity.R', OUT)
 }, 600_000)
 
@@ -309,5 +323,57 @@ it.each(['plotly2', 'plotly4'] as const)('benchmark-parity: 41 cases against R p
     expect(rows).toHaveLength(41)
     expect(new Set(rows.map(row => row.id)).size).toBe(41)
     for (const row of rows) expect(Boolean(row.reason?.trim()), `${row.id} reason`).toBe(row.expected !== 'match')
+    expect(checkExpectations(rows)).toEqual([])
+  }))
+
+/** The owners each isolated case must show, pinned from the designs, not from either renderer (Task 14). */
+const PINNED_OWNERS: Record<string, string> = { 'picker-centre-legend': '3', 'picker-centre-5': '4,5' }
+
+it.each(['plotly2', 'plotly4'] as const)('benchmark-picker-parity: the layout picker against R free() on %s', bundle =>
+  feature('benchmark-picker-parity', bundle, 'compose', async page => {
+    const dir = bundle === 'plotly2' ? OUT : resolve(OUT, bundle)
+    const screenshots = resolve(dir, 'js')
+    await mkdir(screenshots, { recursive: true })
+    const rAll = JSON.parse(await readFile(resolve(OUT, 'r-parity.json'), 'utf8')) as Record<string, Layout & { error?: string }>
+    const plots = makePlots(JSON.parse(await readFile(resolve(OUT, 'mtcars.json'), 'utf8')) as Mtcars)
+    const width = (r: Rect) => r.x1 - r.x0
+    const rows: ParityRow[] = [], problems: string[] = [], measuredJs: Record<string, Layout> = {}
+    for (const c of PICKER_CASES) {
+      const r = rAll[c.id]
+      if (!r || r.error || !r.panels) throw new Error(`R did not measure ${c.id}: ${r?.error ?? 'no entry'}`)
+      const { recipe, sources } = c.js!(plots, api)
+      const js = await measureCase(page, recipe, sources, resolve(screenshots, `${c.id}.png`))
+      if ('failed' in js) throw new Error(`${c.id}: ${js.failed}`)
+      measuredJs[c.id] = js
+      if (js.panels.length !== r.panels.length) problems.push(`${c.id}: ${r.panels.length} panels in R, ${js.panels.length} in JS`)
+      for (const [side, layout] of [['R', r], ['JS', js]] as const) {
+        // The isolated peers draw equally wide in each renderer, and the guides belong to the plots that own them.
+        const peers = c.peers.map(k => width(layout.panels[k - 1]!))
+        if (peers.length > 0 && Math.max(...peers) - Math.min(...peers) > 1) problems.push(`${c.id}: ${side} peers ${c.peers.join(',')} are ${peers.map(w => w.toFixed(1)).join(' / ')} px`)
+        const owners = PINNED_OWNERS[c.id]
+        if (owners !== undefined && layout.observations['guides.owners'] !== owners) problems.push(`${c.id}: ${side} guide owners ${String(layout.observations['guides.owners'])}, expected ${owners}`)
+        if (c.id === 'picker-featured-1to2') {
+          // Reading order is A, the tall C, then B: C is twice A's width and spans both rows.
+          const [a, tall, b] = layout.panels as [Rect, Rect, Rect]
+          if (Math.abs(width(tall) / width(a) - 2) > 0.05) problems.push(`${c.id}: ${side} featured column ${width(tall).toFixed(1)} px vs ${width(a).toFixed(1)} px`)
+          if (Math.abs(tall.y0 - a.y0) > 5 || Math.abs(tall.y1 - b.y1) > 5) problems.push(`${c.id}: ${side} featured plot does not span both rows`)
+        }
+      }
+      if (c.id === 'picker-centre-legend') {
+        // The unfreed control: without isolation C's legend widens B in both renderers, so the observer sees the guide.
+        const rGap = r.observations.unfreedPeerGapPx as number
+        const unfreed = await measureCase(page, { ...recipe, root: { ...recipe.root, layout: { design: 'AABB\n#CC#' } } }, sources, resolve(screenshots, 'picker-centre-control.png'))
+        const jsGap = 'failed' in unfreed ? NaN : width(unfreed.panels[1]!) - width(unfreed.panels[0]!)
+        if (!(rGap > 20) || !(jsGap > 20)) problems.push(`${c.id}: unfreed control gap R ${rGap?.toFixed(1)} px, JS ${jsGap.toFixed(1)} px (each must exceed 20)`)
+      }
+      const { verdict, notes } = compareLayouts(r, js, c.required)
+      rows.push({ id: c.id, group: c.group, mirrors: c.mirrors, required: c.required, expected: c.expected, verdict, notes })
+    }
+    // The evidence is written before the gate, so a failing run still shows what was measured.
+    await writeFile(resolve(dir, 'picker-parity.json'), JSON.stringify(rows, null, 1))
+    await writeFile(resolve(dir, 'picker-js.json'), JSON.stringify(measuredJs, null, 1))
+    await writeFile(resolve(dir, 'picker-problems.json'), JSON.stringify(problems, null, 1))
+    expect(rows.map(row => row.id)).toEqual(PICKER_CASES.map(c => c.id))
+    expect(problems).toEqual([])
     expect(checkExpectations(rows)).toEqual([])
   }))

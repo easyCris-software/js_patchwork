@@ -12,7 +12,7 @@ export type Verdict = 'match' | 'partial' | 'differs' | 'unsupported'
 export type Expected = Exclude<Verdict, 'differs'>
 export interface ParityRow {
   id: string
-  group: 'arithmetic' | 'collect' | 'layout'
+  group: 'arithmetic' | 'collect' | 'layout' | 'picker'
   mirrors: string
   required: readonly string[]
   expected: Expected
@@ -33,6 +33,20 @@ export interface ParityRow {
  * panels line up too, but stand in different cells, so they stay apart, as R's boxes do.
  */
 export function guideContainers(boxes: readonly Rect[], cells: readonly Rect[]): number {
+  return containersOf(boxes, cells).length
+}
+
+/**
+ * Who owns each guide container (layout picker, Task 14): the reading-order number of the panel whose cell holds it,
+ * or `scope` when it stands in no cell (a collect scope's strip). `rank[i]` is cell i's 0-based reading-order position.
+ * Sorted and comma-joined, one entry per container: `3`, `4,5`.
+ */
+export function guideOwners(boxes: readonly Rect[], cells: readonly Rect[], rank: readonly number[]): string {
+  return containersOf(boxes, cells).map(cell => (cell < 0 ? 'scope' : String(rank[cell]! + 1))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).join(',')
+}
+
+/** The guide containers' cells (-1 for none), one per container, by the grouping `guideContainers` describes. */
+function containersOf(boxes: readonly Rect[], cells: readonly Rect[]): number[] {
   const parent = boxes.map((_, i) => i)
   const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)))
   // A guide starts inside its own strip, even when a crowded one runs past its cell.
@@ -45,7 +59,7 @@ export function guideContainers(boxes: readonly Rect[], cells: readonly Rect[]):
     const sideBySide = Math.abs(a.y0 - b.y0) <= 2 && apart(a.x0, a.x1, b.x0, b.x1)
     if (stacked || sideBySide) parent[root(j)] = root(i)
   }))
-  return new Set(boxes.map((_, i) => root(i))).size
+  return [...new Set(boxes.map((_, i) => root(i)))].map(i => owner[i]!)
 }
 
 /** The benchmark figure size; band tolerances are 5% of it. */
