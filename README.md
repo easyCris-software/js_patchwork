@@ -144,6 +144,7 @@ const reopened = parseRecipe(JSON.parse(saved))
 - **Refreshing data.** Pass a plot as `{ figure, revision, axisFacts }` and give it a new `revision` when its data changes. A saved zoom or link that no longer fits the new data is dropped or paused, with a warning.
 - **Edits that survive a refresh.** Give annotations and shapes a `name`, and traces a `uid`, so edits to them stay attached.
 - **Missing plots** show as empty panels with a `missing-source` warning.
+- **Older readers.** A recipe with a dragged panel title stores a `titlePosition`, which 0.4.0 added. js-patchwork 0.3.0's `parseRecipe` refuses that field, so such a recipe opens only in 0.4.0 or later; other recipes open in both. To save one for a 0.3.0 reader, first clear the position with `setPanelTitlePosition(recipe, id, undefined)`.
 
 ## Editor
 

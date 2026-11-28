@@ -1,5 +1,7 @@
 # Releasing js-patchwork 0.3.0
 
+> Superseded: 0.3.0 was not published. Release [0.4.0](release-0.4.0.md) instead; the notes below still describe the changes up to 0.3.0.
+
 ## What to tell users
 
 The editor opens in Arrange mode. Hosts upgrading from v0.2 can pass `mode: 'explore'` to keep drag-to-zoom. Users can still explore a composed figure in ordinary Plotly. The core and editor use the same conservative checks before collecting axes. If a legend interaction could change just one panel's automatic range, its labels stay independent. Explicit axis links remain available.
