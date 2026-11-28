@@ -32,9 +32,17 @@ const cellBox = (page: Page, id: string) => page.evaluate(id => {
   return { x0: g.left + s.l + c.x0 * s.w, x1: g.left + s.l + c.x1 * s.w, frameX0: g.left + s.l, frameX1: g.left + s.l + s.w }
 }, id)
 
+/** The design a shape thumbnail previews, as its picture is drawn. */
+const preview = (page: Page, name: string) => control(page, name).locator('.layout-thumb').getAttribute('data-design')
+/** The note a control's accessible description points at. */
+const noteOf = async (page: Page, name: string) => page.locator(`#${await control(page, name).getAttribute('aria-describedby')}`).textContent()
+
 /** Shapes and the short-row alignment from the visible panel; the 26-plot fallback; an active family keeps its settings. */
 export async function editorLayoutShapes(page: Page) {
   await openPanel(page)
+  // Before a pick, a thumbnail previews what it applies and says how many blanks it brings (spec §6).
+  expect(await preview(page, '2 columns')).toBe('AB\nCD')
+  expect(await noteOf(page, '2 columns')).toBe('1 empty slot after this; 0 now.')
   expect(await pick(page, '2 columns')).toBe('Layout changed.')
   // Left's fillable D has no place in the centred picture.
   expect(await pick(page, 'Centre')).toBe('Layout changed. 1 empty slot was removed.')
@@ -43,15 +51,22 @@ export async function editorLayoutShapes(page: Page) {
   expect(Math.abs(a.width - b.width), 'A and B stay equal above the centred C').toBeLessThanOrEqual(1)
   const c = await cellBox(page, 'p4')
   expect(Math.abs((c.x0 + c.x1) / 2 - (c.frameX0 + c.frameX1) / 2), "C's slot is centred").toBeLessThanOrEqual(1)
-  // The active family again: nothing changes and the alignment stays centred.
+  // The active family previews its current settings, and picking it again changes nothing.
+  expect(await preview(page, '2 columns')).toBe('AABB\n#CC#')
   expect(await pick(page, '2 columns')).toBe('The plots are already laid out that way.')
   expect(await layout(page)).toEqual({ design: 'AABB\n#CC#', free: [2] })
   // 26 plots in four columns: Left needs 28 slots, so the thumbnail starts on (and shows) Right.
   await afterRender(page, () => page.evaluate(() => __editor.setRecipe(__api.createRecipe(Array.from({ length: 26 }, () => 'a')))))
   await openPanel(page)
   await expect.poll(() => control(page, '4 columns').isEnabled()).toBe(true)
+  const shown = await preview(page, '4 columns')
+  expect(shown!.split('\n').at(-1)).toBe('##YZ')
   expect(await pick(page, '4 columns')).toMatch(/^Layout changed\./)
-  expect(((await layout(page)).design as string).split('\n').at(-1)).toBe('##YZ')
+  expect((await layout(page)).design).toBe(shown)
+  // Left is refused there, with its reason in view.
+  expect(await control(page, 'Left').isDisabled()).toBe(true)
+  expect(await noteOf(page, 'Left')).toBe('Left: This layout needs 28 slots; a layout holds at most 26.')
+  expect(await panel(page).getByText('Left: This layout needs 28 slots; a layout holds at most 26.').isVisible()).toBe(true)
 }
 
 /** Featured bottom is the same picture as Full: picking the alias adds no step, and 2:1 then weights the rows. */
@@ -91,11 +106,21 @@ export async function editorLayoutCustom(page: Page) {
   await expect.poll(() => panel(page).getByText('Custom layout').isVisible()).toBe(true)
   expect(await pressed(page)).toEqual([])
   expect(await page.evaluate(() => ({ recipe: JSON.stringify(__editor.recipe), undo: __editor.canUndo }))).toEqual(before)
+  // With every plot removed, the panel says why it offers nothing and leaves the layout as it is.
+  await afterRender(page, () => page.evaluate(() => { __editor.select(['p2', 'p3', 'p4']); __editor.removeSelected() }))
+  const emptied = await recipeJson(page)
+  await expect.poll(() => panel(page).getByText('There are no plots to lay out here.').isVisible()).toBe(true)
+  expect(await recipeJson(page)).toBe(emptied)
 }
 
 /** The panel works from the keyboard, keeps focus across its redraws, and Escape returns focus to Layout. */
 export async function editorLayoutKeyboard(page: Page) {
   await layoutButton(page).focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => panel(page).isVisible()).toBe(true)
+  // Escape closes it from the Layout button too, before focus has entered the panel.
+  await page.keyboard.press('Escape')
+  await expect.poll(() => panel(page).isVisible()).toBe(false)
   await page.keyboard.press('Enter')
   await expect.poll(() => panel(page).isVisible()).toBe(true)
   const tabTo = async (name: string) => {
@@ -142,6 +167,17 @@ export async function editorLayoutMarkAfterUndo(page: Page) {
   expect(await pressed(page)).toEqual(['1 column'])
   await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
   await expect.poll(() => pressed(page)).toEqual(['3 columns'])
+  // Reopened with the panel open: the panel follows the new editor, and one pick is one undo step.
+  await pick(page, '1 column')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await afterRender(page, () => page.getByRole('button', { name: 'Reopen', exact: true }).click())
+  await expect.poll(() => pressed(page)).toEqual(['1 column'])
+  await page.evaluate(() => { (window as any).__changes = 0; __editor.on('change', () => { (window as any).__changes++ }) })
+  expect(await pick(page, '3 columns')).toBe('Layout changed.')
+  expect(await page.evaluate(() => [(window as any).__changes, __editor.canUndo])).toEqual([1, true])
+  await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
+  expect(await layout(page)).toEqual({ design: 'A\nB\nC' })
+  expect(await page.evaluate(() => __editor.canUndo), 'the reopened document starts its own history').toBe(false)
 }
 
 // ---- Task 13: editor geometry around an isolated slot, refills, and the whole walkthrough.
@@ -232,6 +268,14 @@ export async function editorLayoutIsolatedSlot(page: Page) {
 /** Left's fillable blank and a removed plot's blank both refill, and each step undoes alone. */
 export async function editorLayoutRefill(page: Page) {
   await openPanel(page)
+  // A control drawn before a plot was removed applies nothing: the group now has fewer cells.
+  const stale = await control(page, '1 column').elementHandle()
+  await afterRender(page, () => page.evaluate(() => { __editor.select(['p4']); __editor.removeSelected() }))
+  const removed = await recipeJson(page)
+  await stale!.evaluate(el => (el as HTMLElement).click())
+  expect(await statusText(page)).toBe('The figure changed; pick again for the whole figure.')
+  expect(await recipeJson(page)).toBe(removed)
+  await afterRender(page, () => page.getByRole('button', { name: 'Undo', exact: true }).click())
   await pick(page, '2 columns')
   await closePanel(page)
   expect(await layout(page)).toEqual({ design: 'AB\nCD' })

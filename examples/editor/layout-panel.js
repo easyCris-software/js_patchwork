@@ -16,7 +16,7 @@ function describe(choice) {
   return `${familyLabel(choice)}${row}${choice.proportion !== 'equal' ? `, ${choice.proportion}` : ''}`
 }
 
-/** An element with properties and children. */
+/** An element with properties and children. `aria*` keys map to single-word ARIA attributes (`ariaPressed` → `aria-pressed`). */
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag)
   for (const [key, value] of Object.entries(props)) {
@@ -30,7 +30,7 @@ function el(tag, props = {}, ...children) {
 
 /** A small picture of a design: occupied areas shaded, fillable blanks outlined, `#` left plain. */
 function thumbnail(design, cells) {
-  const rows = design.split('\n'), grid = el('div', { className: 'layout-thumb', ariaHidden: 'true' })
+  const rows = design.split('\n'), grid = el('div', { className: 'layout-thumb', ariaHidden: 'true', dataset: { design } })
   grid.style.gridTemplateColumns = `repeat(${rows[0].length}, 1fr)`
   grid.style.gridTemplateRows = `repeat(${rows.length}, 1fr)`
   const seen = new Map()
@@ -71,7 +71,8 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
   const open = () => { bind(); panel.hidden = false; button.setAttribute('aria-expanded', 'true'); render(true) }
   const close = () => { panel.hidden = true; button.setAttribute('aria-expanded', 'false'); button.focus() }
   button.addEventListener('click', () => (panel.hidden ? open() : close()))
-  panel.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); close() } })
+  // Escape closes the panel from inside it, or from the Layout button that opened it.
+  for (const target of [panel, button]) target.addEventListener('keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); close() } })
 
   // What the panel was last drawn from. A redraw of the same recipe (a margin or legend correction) keeps the controls,
   // so a click never lands on a button being replaced.
@@ -94,7 +95,7 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
       const now = editor().layoutTarget(prefer)
       if (now.group !== drawn.group || now.cells !== drawn.cells || editor().recipe !== drawn.recipe) {
         render(true)
-        show(`The selection changed; pick again for ${name(now.group)}.`)
+        show(`The ${now.group !== drawn.group ? 'selection' : 'figure'} changed; pick again for ${name(now.group)}.`)
         return
       }
       const result = editor().arrange(choice)
@@ -104,7 +105,7 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
     }
 
     panel.replaceChildren(
-      el('h2', { id: 'layout-heading' }, `Layout of ${name(target.group)}`),
+      el('h2', { id: 'layout-heading', tabIndex: -1 }, `Layout of ${name(target.group)}`),
       el('p', { className: 'layout-current' }, current ? `Current: ${describe(current)}` : 'Custom layout'),
     )
     if (target.blanks > 0) panel.append(el('p', {}, `This group has ${plural(target.blanks, 'empty slot')}.`))
@@ -144,8 +145,10 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
         const choice = want(value), valid = tryFor(choice)
         const option = el('button', { type: 'button', textContent: text, dataset: { key: `${key}:${value}` }, ariaPressed: String(isPressed(value)) })
         if (valid instanceof Error) {
+          const reasonId = `layout-reason-${key}-${value.replace(/\W/g, '')}`
           option.disabled = true
-          group.append(option, el('p', { className: 'layout-reason' }, `${text}: ${valid.message}`))
+          option.setAttribute('aria-describedby', reasonId)
+          group.append(option, el('p', { className: 'layout-reason', id: reasonId }, `${text}: ${valid.message}`))
         } else {
           option.addEventListener('click', () => apply(choice))
           group.append(option)
@@ -164,7 +167,8 @@ export function mountLayoutPanel({ api, editor, toolbar, show, report }) {
         : current.columns > 1 ? 'First column : other columns' : 'First row : other rows'
       options(label, RATIOS, 'ratio', proportion => ({ ...current, proportion }), v => current.proportion === v)
     }
-    if (focused) panel.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus()
+    // Focus returns to the control it was on, or to the heading when a redraw removed that control.
+    if (focused) (panel.querySelector(`[data-key="${CSS.escape(focused)}"]`) ?? panel.querySelector('#layout-heading')).focus()
   }
 
   return { refresh: () => { if (!panel.hidden) render(true) } }
