@@ -4,7 +4,7 @@ import { declaredAreas, freeSlots, gridHints, placeChildren, trackSizes } from '
 import type { Area, LayoutSpec } from '../types'
 import { RecipeError } from './errors'
 import { layoutChoices, layoutFor, type LayoutChoice, type LayoutFamily } from './layouts'
-import { findNode } from './tree'
+import { findNode, replaceAt } from './tree'
 import type { Recipe, RecipeComposition, RecipeNode } from './types'
 
 /** A group's layout over its children, as `arrangeGroup` compares it. */
@@ -98,6 +98,28 @@ export function sameArrangement(a: Laid, b: Laid): boolean {
   // Two layouts with different capacities cannot match: checked first, so a huge fixed grid is never listed.
   if (capacityOf(a.layout, a.children.length) !== capacityOf(b.layout, b.children.length)) return false
   return equalArrangements(arrangementOf(a), arrangementOf(b))
+}
+
+/** The layout keys a picker choice replaces; every other key (guides, tags, axis collection, …) is kept. */
+const PLACEMENT_KEYS: ReadonlySet<string> = new Set(['design', 'nrow', 'ncol', 'byrow', 'widths', 'heights', 'free'])
+
+/**
+ * Lays out group `groupId`'s cells as `choice` (layout picker §3). Its panels and nested groups keep their ids, order
+ * and edits; only the placement keys (`design`, `nrow`, `ncol`, `byrow`, `widths`, `heights`, `free`) are replaced, and
+ * the group's old blanks are compacted. A choice that already describes the group (the same areas, blanks, weights and
+ * isolated slots) returns `recipe` itself. Allocates no id. Refuses before changing anything: `unknown-id` for no such
+ * node, `bad-value` for a panel or spacer or an invalid choice, `need-cells` and `too-many-cells` as `layoutFor`.
+ */
+export function arrangeGroup(recipe: Recipe, groupId: string, choice: LayoutChoice): Recipe {
+  const found = findNode(recipe, groupId)
+  if (!found) throw new RecipeError('unknown-id', `no composition "${groupId}"`)
+  if (found.node.kind !== 'composition') throw new RecipeError('bad-value', `"${groupId}" is not a composition`)
+  const group = found.node, cells = cellsOf(group)
+  const { slots: _slots, choice: _choice, ...placement } = layoutFor(choice, cells.length)
+  const kept = Object.fromEntries(Object.entries(group.layout).filter(([k]) => !PLACEMENT_KEYS.has(k))) as LayoutSpec
+  const layout: LayoutSpec = { ...kept, ...placement }
+  if (sameArrangement(group, { layout, children: cells })) return recipe
+  return replaceAt(recipe, found.path, { ...group, layout, children: cells })
 }
 
 /** A family's variants in canonical order: last rows left, center, right, full; proportions equal, 2:1, 1:2. */

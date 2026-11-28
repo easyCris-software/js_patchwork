@@ -1,3 +1,4 @@
+export { arrangeGroup } from './arrange'
 export { composeRecipe } from './compose-recipe'
 export { createRecipe, toRecipe } from './create'
 export {
