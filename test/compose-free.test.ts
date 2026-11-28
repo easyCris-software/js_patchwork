@@ -1,8 +1,9 @@
 // Layout picker, Tasks 4–5: an isolated design slot keeps its own guides inside its own cell (spec §7).
 import { describe, expect, it } from 'vitest'
-import { compose, wrap } from '../src/index'
+import { compose, composeRecipe, createRecipe, setLegendPosition, wrap } from '../src/index'
 import type { ComposeResult, Figure, Layout, PanelMeta } from '../src/types'
 import { heat, p1, pA, pB } from '../test-render/legend-figures'
+import { fixedX, p1 as mt1, size } from './collect/fixtures'
 
 const centred = (c: Figure, free?: number[], options = {}) => compose(wrap([p1(), p1(), c], { design: 'AABB\n#CC#', ...(free && { free }) }), options)
 const meta = (r: ComposeResult) => (r.layout.meta as { compose: { panels: PanelMeta[]; legends: Array<{ id: string; owner: { kind: string; panel?: string } }> } }).compose
@@ -54,9 +55,67 @@ describe('an isolated panel', () => {
     const legend = legendOf(r, c!.id)
     expect(legend.x as number).toBeGreaterThanOrEqual(c!.rect.x1)
   })
+  it('keeps the drawn axis domains on the shrunk plotting area', () => {
+    const r = centred(pA(), [2]); const c = panels(r)[2]!
+    const x = r.layout[c.axes.x[0]!.replace(/^x/, 'xaxis')] as { domain: [number, number] }
+    expect(x.domain[0]).toBeCloseTo(c.rect.x0, 12); expect(x.domain[1]).toBeCloseTo(c.rect.x1, 12)
+  })
   it('caps a crowded private strip at 35% of its cell and warns', () => {
     const r = centred(longTitle(), [2], { width: 300, height: 200 }); const c = panels(r)[2]!
     expect(r.warnings.some(x => x.code === 'guides-crowded')).toBe(true)
     expect(w(c) / (c.cell.x1 - c.cell.x0)).toBeGreaterThanOrEqual(0.65 - 1e-9)
   })
 })
+
+// ---- Task 5: isolation through nesting, collect scopes, dragged and ancestor-collected guides, axis collection.
+describe('isolation in context', () => {
+  it('keeps a nested group on C inside its own cell', () => {
+    const r = compose(wrap([p1(), p1(), wrap([pA()])], { design: 'AABB\n#CC#', free: [2] }))
+    const [a, b, inner] = panels(r)
+    expect(Math.abs(w(a!) - w(b!))).toBeLessThan(1e-9)
+    const legend = legendOf(r, inner!.id)
+    expect(legend.x as number).toBeGreaterThanOrEqual(inner!.rect.x1)
+    expect(legend.x as number).toBeLessThanOrEqual(inner!.cell.x1)
+  })
+  it("never lets an isolated slot's guide reach a grandparent's strip", () => {
+    // The inner design's C ends on its last column, the boundary the grandparent row shares with the peer.
+    const outer = (c: Figure, free?: number[]) => compose(wrap([wrap([p1(), p1(), c], { design: 'AB\nCC', ...(free && { free }) }), p1()], { nrow: 1 }))
+    const peer = (r: ComposeResult) => panels(r)[3]!
+    expect(peer(outer(pA(), [2]))).toEqual(peer(outer(p1(), [2])))
+    // Without isolation the same guide does reach it: the peer narrows.
+    expect(w(peer(outer(pA())))).toBeLessThan(w(peer(outer(p1()))) - 1e-6)
+  })
+  it('changes nothing in a collect scope, whose guides stand in its strip', () => {
+    const scoped = (free?: number[]) => compose(wrap([p1(), p1(), pA()], { design: 'AABB\n#CC#', guides: 'collect', ...(free && { free }) }))
+    expect(panels(scoped([2]))).toEqual(panels(scoped()))
+    expect(meta(scoped([2])).legends).toEqual(meta(scoped()).legends)
+  })
+  it('changes nothing for a legend an ancestor collects, counted once', () => {
+    const collected = (free?: number[]) => compose(wrap([wrap([p1(), p1(), pA()], { design: 'AABB\n#CC#', ...(free && { free }) })], { guides: 'collect' }))
+    expect(panels(collected([2]))).toEqual(panels(collected()))
+    expect(meta(collected([2])).legends.length).toBe(meta(collected()).legends.length)
+    expect(meta(collected([2])).legends.every(l => l.owner.kind === 'scope')).toBe(true)
+  })
+  it('changes nothing for a dragged legend, which floats', () => {
+    const recipe = (free?: number[]) => setLegendPosition(createRecipe(['a', 'b', 'c'], { design: 'AABB\n#CC#', ...(free && { free }) }), 'p4', { x: 0.9, y: 0.2, xanchor: 'left', yanchor: 'top' })
+    const sources = { a: p1(), b: p1(), c: pA() }
+    expect(panels(composeRecipe(recipe([2]), sources))).toEqual(panels(composeRecipe(recipe(), sources)))
+  })
+  it('collects an eligible pair beside an isolated row, and suspends a run whose domains isolation changed', () => {
+    const runs = (r: ComposeResult) => ((r.layout.meta as { compose: { collectedAxes?: Array<{ kind: string; letter: string; members: Array<{ panel: string }> }> } }).compose.collectedAxes ?? [])
+      .filter(run => run.kind === 'axes').map(run => `${run.letter}:${run.members.map(m => m.panel).join(',')}`)
+    // The benchmark's p1 (collect fixtures) draws provably alike; duplicating its trace under two names adds a legend.
+    const named = { ...mt1, data: [{ ...mt1.data[0]!, name: 'one', showlegend: true }, { ...mt1.data[0]!, name: 'two', showlegend: true }] }
+    const full = compose(wrap([mt1, mt1, named], { design: 'AB\nCC', free: [2], axes: 'collect' }), size)
+    const [a, b] = panels(full)
+    expect(Math.abs(w(a!) - w(b!))).toBeLessThan(1e-9)
+    expect(runs(full)).toContain(`y:${a!.id},${b!.id}`)
+    // One column: the legend-bearing B narrows only when isolated, so its x axis no longer lines up with A's.
+    // A legend click could hide a trace and change an autorange, so the column fixes its x range to be provable.
+    const column = (free?: number[]) => compose(wrap([fixedX(mt1, [10, 35]), fixedX(named, [10, 35])], { design: 'A\nB', axes: 'collect_x', ...(free && { free }) }), size)
+    const [ca, cb] = panels(column())
+    expect(runs(column())).toEqual([`x:${ca!.id},${cb!.id}`])
+    const [ia, ib] = panels(column([1]))
+    expect(w(ib!)).toBeLessThan(w(ia!) - 1e-6)
+    expect(runs(column([1]))).toEqual([])
+  })})
