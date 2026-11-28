@@ -61,10 +61,18 @@ Try the [example page](examples/browser/index.html); its **Edit this figure** li
 - `ncol`, `nrow`, `byrow`
 - `widths`, `heights`: relative sizes, recycled
 - `design`: a string such as `"AAB\nCCB"`, or `area()`s
-- `guides`: `'auto' | 'collect' | 'keep'`, and `mergeLegends: false` to list identical legend entries apart
+- `free`: design slots (zero-based, in child order) whose legends and colour bars stay inside their own cell: `{ design: 'AABB\n#CC#', free: [2] }` keeps a centred last plot's legend from widening the two plots above it. It sets aside guide space only, not every alignment R's `free()` changes- `guides`: `'auto' | 'collect' | 'keep'`, and `mergeLegends: false` to list identical legend entries apart
 - `axes`, `axisTitles`: `'keep'` (default), `'collect'`, `'collect_x'` or `'collect_y'`
 - `tagLevel`: `'keep' | 'new'`
 
+**Layout presets.** `layoutChoices(n)` lists the shapes the editor's Layout picker offers for `n` plots: grids by number of columns and, for 3 to 6 plots, one big plot on a side. `layoutFor(choice, n)` returns a choice's layout, plus `slots` and `choice` to remove before using it:
+
+```js
+const { slots, choice, ...layout } = layoutFor({ kind: 'grid', columns: 2, lastRow: 'center' }, 3)
+compose(wrap([a, b, c], layout)) // { design: 'AABB\n#CC#', free: [2] }
+```
+
+A choice is `{ kind: 'grid', columns, lastRow?, proportion? }` (`lastRow`: `'left'`, `'center'`, `'right'` or `'full'`) or `{ kind: 'featured', side, proportion? }`; `proportion` is `'equal'`, `'2:1'` or `'1:2'`. A layout holds at most 26 slots, so 26 plots in four columns fit on the right but not on the left.
 **Annotation:**
 - `title`, `subtitle`, `caption`
 - `tagLevels`: `'A' | 'a' | '1' | 'I' | 'i'`, a list of levels, or `[['custom', 'labels']]`
@@ -131,6 +139,7 @@ const reopened = parseRecipe(JSON.parse(saved))
 | Operation | What it does |
 |---|---|
 | `createRecipe(keys, layout?)`, `toRecipe(tree, sources)` | Start a recipe from plot keys, or from a `compose()` tree |
+| `arrangeGroup(r, groupId, choice)` | Lays out one group as a `layoutFor` choice: its plots keep their ids, order and edits, old blanks are compacted, and dragged legends whose slot moved return to their places. A choice that changes nothing returns `r` itself |
 | `swapNodes`, `addPanel`, `removePanel`, `movePanel`, `replaceSource`, `setTrackSizes` | Rearrange panels and resize rows and columns. `removePanel(r, id)` closes the gap in a row, column or grid; in a `design` layout, or with `{ keepSlot: true }`, it leaves an empty slot that `movePanel(r, id, { into, at })` can fill. A removed panel's notes and links go with it |
 | `setPanelTitle`, `setPanelTitlePosition`, `setAxisTitle`, `setFigureText`, `setSourceAnnotation` | Titles and where a dragged panel title stays, axis labels, figure text, a plot's own annotations |
 | `addNote`, `updateNote`, `removeNote` | Text boxes on a panel or on the page |
@@ -145,6 +154,7 @@ const reopened = parseRecipe(JSON.parse(saved))
 - **Edits that survive a refresh.** Give annotations and shapes a `name`, and traces a `uid`, so edits to them stay attached.
 - **Missing plots** show as empty panels with a `missing-source` warning.
 - **Isolated slots.** A group's `layout.free` lists design slots (zero-based, in child order) whose legends and colour bars stay inside their own cell, so a short last row never widens the plots above it: `{ design: 'AABB\n#CC#', free: [2] }`.
+- **Older readers, `layout.free`.** A recipe whose group isolates slots stores `layout.free`, which 0.5.0 added; 0.4.0 refuses it at its path (`root.layout.free`). To open the recipe there, remove that key: the design and weights stay, with the old shared guide spacing.
 - **Older readers.** A recipe with a dragged panel title stores a `titlePosition`, which 0.4.0 added. The `parseRecipe` of every earlier version refuses that field, so such a recipe opens only in 0.4.0 or later. To save one for an older reader, first clear the position with `setPanelTitlePosition(recipe, id, undefined)`.
 
 ## Editor
@@ -183,7 +193,7 @@ editor.on('change', ({ recipe, cause }) => save(JSON.stringify(recipe)))
 - `{ ok: true, changed: false, code, message, warnings }`: nothing needed doing (`code` such as `already-matched` or `already-uniform`), with no undo step.
 - `{ ok: false, code, reason }`: refused, changing nothing. A command called while the plot is still drawing the latest change is refused with `code: 'not-ready'`; call it again after the next `render` event.
 
-An unchanged result emits no `change` event. Its `code` is one of `already-matched`, `already-equal`, `already-uniform`, `already-ranged`, `already-linked`, `not-linked`, `already-collected`, `nothing-to-reset` or `layout-limited`.
+An unchanged result emits no `change` event. Its `code` is one of `already-matched`, `already-equal`, `already-uniform`, `already-ranged`, `already-linked`, `not-linked`, `already-collected`, `nothing-to-reset`, `layout-limited` or `already-arranged`.
 
 | Command | What it does |
 |---|---|
@@ -195,6 +205,9 @@ An unchanged result emits no `change` event. Its `code` is one of `already-match
 | `linkAxes(letter)` / `unlinkAxes(letter)` | Zooming one linked axis moves the others |
 | `removeSelected()` | Removes the selected plots, keeping their slots empty |
 | `resetGuides()` | Returns dragged legends and colour bars to their places |
+| `arrange(choice)` | Lays out the group holding the selection (the whole figure with none) as a `layoutFor` choice, drawn at the current size before it is kept; `already-arranged` when nothing changes. Refuses `need-cells`, `too-many-cells` (past 26 slots), `bad-value` and `invalid-size` (gaps that leave no room). Dragged legends whose slot moved return to their places, named in a `guides-reset` warning |
+
+`editor.layoutTarget(prefer?)` says which group `arrange` acts on, how many plots and blanks it holds, and the choice that describes it now (`current`, absent for a custom layout). Pass the choice you showed last as `prefer`, so two equivalent shapes (Full and Featured bottom) do not swap places in your picker.
 
 **Events:** `change` (for saving), `selection`, `warning`, `render`, `add`, and `command` for the commands the editor runs from its own controls: today a plot's × or Delete, with cause `remove`. `on()` returns an unsubscribe function. **History:** `undo()`, `redo()`, `canUndo`, `canRedo`.
 
@@ -230,12 +243,15 @@ function FigureEditor({ recipe, sources, onSave }) {
 - **Gaps are fixed fractions** of the figure, so very long labels between plots can need a larger `gap`.
 - **Legend sizes are estimated** from their labels. A bold or unusual font can draw a legend wider than its space; the editor measures it and corrects the room.
 - **Automatic colours continue across panels.** Plotly colours traces by their position in the whole figure, so three plots that are each blue on their own become blue, orange and green. Set explicit colours to keep each plot's own.
+- **Isolated slots set aside guide space only.** `layout.free` keeps a slot's legends and colour bars in its own cell; R's `free()` also frees the panel's alignment, so a freed plot there can draw shorter or shift its neighbours. Two offset last-row plots beside different strips can still draw unequal data areas. An isolated slot's bottom guides take at most 35% of its cell, so a horizontal colour bar or legend under a short centred plot can crowd at small sizes.
+- **Many-track designs share the default gap.** The default gap is capped by the number of tracks, so a Full last row that needs many tracks (seven plots in four columns need 12) draws narrower gutters than a plain grid; set `gap` to keep wider ones.
 - **Conflicting bar modes are refused.** A stacked-bar plot beside a grouped-bar plot throws `mode-conflict`; `onModeConflict: 'first'` keeps the first and warns.
 
 ## Not supported yet
 
 - polar, ternary, geo, map, 3D, carpet and splom plots
-- insets, `guideArea()`, fixed-size or fixed-aspect panels, and resizing panels by dragging
+- insets, `guideArea()`, fixed-size or fixed-aspect panels, physical units (cm, px), and resizing panels by dragging
+- R's `free()` beyond guide space: its `label` and `space` types and its sides
 - plots with a non-empty template, visible range sliders (candlestick and OHLC draw one by default: set `xaxis.rangeslider: { visible: false }`), their own extra legends (`legend2`, …), animation frames, transforms, update menus or sliders
 - SVG-path shapes, pixel-sized shapes in paper coordinates, and shapes or annotations placed in container coordinates
 
@@ -243,7 +259,7 @@ function FigureEditor({ recipe, sources, onSave }) {
 
 - `npm test` runs the unit tests in Node, and `npm run typecheck` checks the types.
 - `npm run test:render` runs the browser tests in Chromium on plotly.js 2 and 4.
-- `npm run e2e` walks through every feature in a visible browser and compares 41 layout cases with R patchwork; all 21 that can be compared match ([report](docs/benchmarks/v0.2-r-vs-js-patchwork.md)). It needs R with ggplot2, patchwork, ragg, svglite and jsonlite.
+- `npm run e2e` walks through every feature in a visible browser and compares 41 layout cases with R patchwork, plus four Layout picker cases against `free()`; all 21 of the 41 that can be compared match ([report](docs/benchmarks/v0.2-r-vs-js-patchwork.md)). It needs R with ggplot2, patchwork, ragg, svglite and jsonlite.
 - `node --experimental-strip-types scripts/readme-images.ts`, after `npm run build`, redraws the images in this README.
 
 ## Credit

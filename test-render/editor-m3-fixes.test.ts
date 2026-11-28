@@ -1,5 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { useBrowser, withEditor } from './serve'
 
@@ -93,6 +95,16 @@ it('M3 fix: CommonJS and ESM builds each define RecipeError once, so instanceof 
     let count = 0
     for (const f of files) count += ((await readFile(resolve(dist, f), 'utf8')).match(/class RecipeError extends|RecipeError = class extends/g) ?? []).length
     expect(count, ext).toBe(1)
+  }
+})
+
+it('Layout picker: both builds export the picker from the core entry', async () => {
+  const dist = resolve(import.meta.dirname, '../dist')
+  const esm = await import(pathToFileURL(resolve(dist, 'index.js')).href)
+  const cjs = createRequire(import.meta.url)(resolve(dist, 'index.cjs'))
+  for (const [label, api] of [['ESM', esm], ['CJS', cjs]] as const) {
+    for (const name of ['layoutChoices', 'layoutFor', 'arrangeGroup']) expect(typeof api[name], `${label} ${name}`).toBe('function')
+    expect(api.layoutFor({ kind: 'grid', columns: 2, lastRow: 'center' }, 3), label).toMatchObject({ design: 'AABB\n#CC#', free: [2] })
   }
 })
 
