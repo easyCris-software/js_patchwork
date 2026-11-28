@@ -165,3 +165,23 @@ export function wideLegendSources(longer = false) {
     o: { data: [{ type: 'scatter', x: [1, 2], y: [1000000, 2000000] }] },
   }
 }
+
+/**
+ * For the Layout panel (layout picker, Task 12): `a` and `b` plain scatters, `c` two lines with a two-entry legend
+ * ("one", "two"), `h` a heatmap with a colour bar.
+ */
+export function pickerSources() {
+  const scatter = (title, y) => ({ data: [{ type: 'scatter', mode: 'markers', x: [1, 2, 3, 4], y }], layout: { title: { text: title } } })
+  return {
+    a: scatter('First', [2, 4, 3, 5]),
+    b: scatter('Second', [5, 3, 4, 2]),
+    c: {
+      data: [
+        { type: 'scatter', mode: 'lines', name: 'one', x: [1, 2, 3, 4], y: [1, 3, 2, 4] },
+        { type: 'scatter', mode: 'lines', name: 'two', x: [1, 2, 3, 4], y: [4, 2, 3, 1] },
+      ],
+      layout: { title: { text: 'Third' } },
+    },
+    h: { data: [{ type: 'heatmap', z: [[1, 2, 3], [4, 5, 6]] }], layout: { title: { text: 'Heat' } } },
+  }
+}

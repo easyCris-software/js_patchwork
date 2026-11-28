@@ -5,12 +5,13 @@ import * as collect from './collect'
 import * as commands from './commands'
 import * as document from './document'
 import type { Check } from './helpers'
+import * as layout from './layout'
 import * as legend from './legend'
 import * as remove from './remove'
 import * as text from './text'
 
 export type { Check } from './helpers'
-export const checks = { ...body, ...remove, ...cards, ...text, ...commands, ...legend, ...document, ...collect }
+export const checks = { ...body, ...remove, ...cards, ...text, ...commands, ...legend, ...document, ...collect, ...layout }
 
 /**
  * Every editor feature id's check and the demo it opens. The headless render tests and the headed
@@ -66,6 +67,16 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-make-uniform': { run: checks.editorMakeUniform },
   'editor-equal-widths-spanning': { run: checks.editorEqualWidthsSpanning },
   'editor-uniform-appearance': { run: checks.editorUniformAppearance, opts: { recipe: 'collect' } },
+  'editor-layout-shapes': { run: checks.editorLayoutShapes, opts: { recipe: 'picker' } },
+  'editor-layout-ratio': { run: checks.editorLayoutRatio, opts: { recipe: 'picker' } },
+  'editor-layout-centre-equal': { run: checks.editorLayoutCentreEqual, opts: { recipe: 'picker' } },
+  'editor-layout-custom': { run: checks.editorLayoutCustom, opts: { recipe: 'picker' } },
+  'editor-layout-keyboard': { run: checks.editorLayoutKeyboard, opts: { recipe: 'picker' } },
+  'editor-layout-target': { run: checks.editorLayoutTarget, opts: { recipe: 'nested' } },
+  'editor-layout-mark-after-undo': { run: checks.editorLayoutMarkAfterUndo, opts: { recipe: 'picker' } },
+  'editor-layout-isolated-slot': { run: checks.editorLayoutIsolatedSlot, opts: { recipe: 'picker' } },
+  'editor-layout-refill': { run: checks.editorLayoutRefill, opts: { recipe: 'picker' } },
+  'editor-layout-walkthrough': { run: checks.editorLayoutWalkthrough, opts: { recipe: 'picker' } },
   'editor-command-outcomes': { run: checks.editorCommandOutcomes, opts: { delay: true } },
   'editor-layout-limited': { run: checks.editorLayoutLimited, opts: { recipe: 'nested' } },
   'editor-already-done': { run: checks.editorAlreadyDone, opts: { recipe: 'collect' } },

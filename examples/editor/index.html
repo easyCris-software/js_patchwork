@@ -13,6 +13,22 @@
     #toolbar button[aria-pressed="true"] { background: #e8f0fe; border: 1px solid #1a73e8; }
     #status { margin: 0 8px 6px; height: 2.6em; overflow-y: auto; font: 13px/1.3 system-ui, sans-serif; color: #333; }
     #editor { width: 960px; height: 640px; }
+    /* The Layout panel stands beside the figure, so opening it never moves a plot under the pointer. */
+    #layout-panel { position: absolute; left: 976px; top: 48px; width: 300px; max-height: 620px; overflow-y: auto; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.15); font: 13px/1.3 system-ui, sans-serif; z-index: 10; }
+    #layout-panel h2 { font-size: 14px; margin: 0 0 4px; }
+    #layout-panel p { margin: 2px 0; }
+    #layout-panel [role="group"] { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-start; }
+    #layout-panel [role="group"] > .layout-label { flex-basis: 100%; font-weight: 600; }
+    #layout-panel button[aria-pressed="true"] { background: #e8f0fe; border: 1px solid #1a73e8; }
+    .layout-shape { width: 88px; }
+    .layout-shape button { width: 88px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px; }
+    .layout-thumb { display: grid; width: 60px; height: 40px; gap: 2px; }
+    .layout-thumb .cell { background: #8ab4f8; border-radius: 2px; }
+    .layout-thumb .blank { border: 1px dashed #5f6368; border-radius: 2px; }
+    /* The note keeps its space when hidden: showing it on hover or focus never moves another control. */
+    .layout-note { visibility: hidden; min-height: 2.6em; font-size: 11px; color: #555; }
+    .layout-shape button:focus + .layout-note, .layout-shape button:hover + .layout-note { visibility: visible; }
+    .layout-reason { font-size: 11px; color: #a50e0e; flex-basis: 100%; }
   </style>
   <script>
     // Load one of the two pinned Plotly bundles: ?plotly=plotly2 (default) or ?plotly=plotly4.
@@ -36,7 +52,8 @@
   <script type="module">
     import * as api from '../../dist/index.js'
     import { createEditor } from '../../dist/editor.js'
-    import { axisSources, barSources, collectedSources, collectSources, coreMarginSources, marginSources, nativeSources, pieSources, rangedSources, sources, scrollingLegendSources, wideLegendSources, wrappedLegendSources } from './sources.js'
+    import { axisSources, barSources, collectedSources, collectSources, coreMarginSources, marginSources, nativeSources, pickerSources, pieSources, rangedSources, sources, scrollingLegendSources, wideLegendSources, wrappedLegendSources } from './sources.js'
+    import { mountLayoutPanel } from './layout-panel.js'
     import { exampleVariant, makeExample } from '../shared/example-figure.js'
 
     const params = new URLSearchParams(location.search)
@@ -68,6 +85,8 @@
       example: [() => { const { tree, sources } = makeExample(api, variant); return api.toRecipe(tree, sources) }, () => makeExample(api, variant).sources],
       // A WebGL scatter and a sankey, for body drags and native interactions (editor usability, Task 5).
       native: [() => api.createRecipe(['w', 's', 'u']), nativeSources],
+      // Two plain plots and one with a legend, for the Layout panel (layout picker, Task 12).
+      picker: [() => api.createRecipe(['a', 'b', 'c']), pickerSources],
       // Four copies of one framed plot, for axis collection (axis-collection plan, Task 10).
       collect: [() => api.createRecipe(['f', 'f', 'f', 'g'], { ncol: 2 }), collectSources],
       // A row of two rows, g2 collecting and g5 not, for the size commands (Task 13).
@@ -187,6 +206,8 @@
       button('Match appearance', () => report(ed().matchAppearance()))
       button('Equal widths', () => report(ed().equalSizes('width')))
       button('Make uniform', () => report(ed().makeUniform()))
+      // The Layout panel (layout picker §6): shapes, the short row's place and the ratio for the group arrange acts on.
+      const layoutPanel = mountLayoutPanel({ api, editor: ed, toolbar, show, report })
       button('Copy x range', () => report(ed().copyRange('x')))
       button('Link x', () => report(ed().linkAxes('x')))
       button('Unlink x', () => report(ed().unlinkAxes('x')))
@@ -231,6 +252,7 @@
         ed().destroy()
         window.__open(api.parseRecipe(JSON.parse(window.__saved)), openSources)
         showMode() // a reopened editor arranges
+        layoutPanel.refresh() // the panel follows the reopened editor
         show('Reopened the saved figure.')
       })
       reopenButton.disabled = true // nothing saved yet
