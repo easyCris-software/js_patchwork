@@ -102,6 +102,12 @@ it('movePanel puts a plot into an empty cell and leaves a blank behind (editor u
   for (const at of [-1, 1.5, 4]) expect(() => movePanel(withTitle, 'p2', { into: withTitle.root.id, at }), String(at)).toThrow(expect.objectContaining({ code: 'bad-value' }))
   expect(() => movePanel(blank, 's3', { into: blank.root.id, at: 0 })).toThrow(expect.objectContaining({ code: 'bad-value' }))
   expect(() => movePanel(blank, 'p2', { into: blank.root.id, at: 3 }), 'no invisible padding in a flowing group').toThrow(expect.objectContaining({ code: 'bad-value' }))
+  // A blank past a design's areas is not drawn: a plot moved there would vanish (maintainer review, 2026-11-27).
+  const dropped = deepFreeze(recipeOf(tDesign('AB', 'p2', 'p3', 's4')))
+  expect(() => movePanel(dropped, 'p2', { into: dropped.root.id, at: 2 }), 'past the areas').toThrow(expect.objectContaining({ code: 'bad-value', message: '"g1" has 2 slots; there is no slot 2' }))
+  const fixed = deepFreeze(recipeOf(tRow('p2', 'p3', 's4')))
+  const grid = deepFreeze({ ...fixed, root: { ...fixed.root, layout: { nrow: 1, ncol: 2 } } })
+  expect(() => movePanel(grid, 'p2', { into: grid.root.id, at: 2 }), 'past a fixed grid').toThrow(expect.objectContaining({ code: 'bad-value' }))
   expect(withTitle.nextId).toBe(10)
 })
 

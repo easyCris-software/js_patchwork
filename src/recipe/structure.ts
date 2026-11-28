@@ -105,7 +105,9 @@ export function addPanel(r: Recipe, source: string, at: { into?: string; at?: nu
  * Moves a panel into an empty cell and leaves a blank where it was (editor usability, Task 10). The cell is slot `at`
  * of composition `into`: an existing spacer is swapped with the panel; a vacant slot past the children of a
  * fixed-capacity group is padded with spacers as `addPanel` pads, then swapped; an empty flowing group admits its
- * only slot, 0. The panel node keeps its id, edits, notes and links. Everything is checked before an id is allocated.
+ * only slot, 0. A slot past a fixed-capacity group's capacity is refused, even when a spacer sits there: the layout
+ * does not draw it. The panel node keeps its id, edits, notes and links. Everything is checked before an id is
+ * allocated.
  */
 export function movePanel(r: Recipe, id: string, to: { into: string; at: number }): Recipe {
   const found = findNode(r, id)
@@ -114,15 +116,15 @@ export function movePanel(r: Recipe, id: string, to: { into: string; at: number 
   const { node: comp, path } = composition(r, to.into)
   const index = to.at
   if (!Number.isSafeInteger(index) || index < 0) throw new RecipeError('bad-value', `invalid slot ${String(index)}`)
+  // A fixed-capacity group draws only its first `cap` children: a blank past them is no cell (maintainer review).
+  const cap = capacity(comp)
+  if (cap !== undefined && index >= cap) throw new RecipeError('bad-value', `"${comp.id}" has ${cap} slots; there is no slot ${index}`)
   if (index < comp.children.length) {
     const there = comp.children[index]!
     if (there.kind !== 'spacer') throw new RecipeError('slot-occupied', `slot ${index} of "${comp.id}" is occupied`)
     return swapNodes(r, id, there.id)
   }
-  const cap = capacity(comp)
-  if (cap === undefined ? !(comp.children.length === 0 && index === 0) : index >= cap) {
-    throw new RecipeError('bad-value', cap === undefined ? `"${comp.id}" has no empty slot ${index}` : `"${comp.id}" has ${cap} slots; there is no slot ${index}`)
-  }
+  if (cap === undefined && !(comp.children.length === 0 && index === 0)) throw new RecipeError('bad-value', `"${comp.id}" has no empty slot ${index}`)
   let recipe = r
   const children: RecipeNode[] = comp.children.slice()
   let target = ''
