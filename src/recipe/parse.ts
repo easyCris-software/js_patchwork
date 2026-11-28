@@ -1,7 +1,7 @@
 import { COLLECTION_EXPECTED, isAxisCollection } from '../collect/options'
 import { parseDesign } from '../design'
 import { ComposeError } from '../errors'
-import { gridHints } from '../placement'
+import { checkFree, gridHints } from '../placement'
 import type { LayoutSpec } from '../types'
 import { RecipeError } from './errors'
 import { idNumber, isAxisId } from './ids'
@@ -44,7 +44,7 @@ const plainObject = (v: unknown, path: string) => { if (!isObj(v)) fail('bad-val
 const objectOrNull = (v: unknown, path: string) => { if (v !== null && !isObj(v)) fail('bad-value', path, 'expected an object or null') }
 
 function layoutSpec(v: unknown, path: string) {
-  const layout = object(v, path, ['ncol', 'nrow', 'byrow', 'widths', 'heights', 'design', 'guides', 'mergeLegends', 'tagLevel', 'axes', 'axisTitles'])
+  const layout = object(v, path, ['ncol', 'nrow', 'byrow', 'widths', 'heights', 'design', 'free', 'guides', 'mergeLegends', 'tagLevel', 'axes', 'axisTitles'])
   for (const key of ['axes', 'axisTitles']) optional(layout, key, path, (c, p) => { if (!isAxisCollection(c)) fail('bad-value', p, COLLECTION_EXPECTED) })
   for (const key of ['ncol', 'nrow']) optional(layout, key, path, (n, p) => { if (!isPositiveInteger(n)) fail('bad-value', p, 'expected a positive integer') })
   optional(layout, 'byrow', path, boolean)
@@ -70,6 +70,9 @@ function layoutSpec(v: unknown, path: string) {
       if ((a.t as number) > (a.b as number) || (a.l as number) > (a.r as number)) fail('bad-value', join(p, i), 'an area needs t ≤ b and l ≤ r')
     })
   })
+  // Isolated design slots (layout picker §7), checked once the design itself is known to be valid.
+  const free = checkFree(layout as LayoutSpec)
+  if (free) fail('bad-value', free.at === undefined ? join(path, 'free') : join(join(path, 'free'), free.at), free.why)
   optional(layout, 'guides', path, (g, p) => { if (!['auto', 'collect', 'keep'].includes(g as string)) fail('bad-value', p, 'expected auto, collect or keep') })
   optional(layout, 'tagLevel', path, (g, p) => { if (!['keep', 'new'].includes(g as string)) fail('bad-value', p, 'expected keep or new') })
 }

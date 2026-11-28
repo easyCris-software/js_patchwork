@@ -11,7 +11,7 @@ import {
 import { withDataCache } from './data'
 import { collectLegends, effectiveGuides, groupId, isCollectedGroup, namespaceLegendGroup } from './legend'
 import { mergeFigureSettings } from './merge'
-import { declaredAreas, placeChildren, trackSizes, type Placement } from './placement'
+import { declaredAreas, freeSlots, placeChildren, trackSizes, type Placement } from './placement'
 import { discoverAxes, remapPanel, type RemappedPanel } from './remap'
 import { assignTags } from './tags'
 import { findNodeById, panelOccurrences, toNode, wrap } from './tree'
@@ -30,6 +30,7 @@ import { sizeMargins, type MarginCap, type MarginRequest, type SizedMargins } fr
 export const DEFAULT_GAP = Object.freeze({ x: 0.08, y: 0.1 })
 export const DEFAULT_MARGIN = Object.freeze({ t: 40, r: 20, b: 50, l: 60 })
 const TITLE_BAND = 30, SUBTITLE_BAND = 20, CAPTION_BAND = 30
+const NO_SLOTS: ReadonlySet<number> = new Set()
 /** Plotly's default annotation font size, and the subtitle's lift above the plot area. */
 const DEFAULT_TITLE_SIZE = 12, SUBTITLE_SHIFT = 24
 
@@ -459,6 +460,14 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
   /** Each collect scope's legend: its plan and its place. */
   const scopeLegends = new Map<number, { plan: LegendPlan; at: Layout }>()
   const ZERO = { r: 0, b: 0 }
+  /** Each group's validated isolated design slots (layout picker §7), read once per pass; one shared empty set without `free`. */
+  const isolated = new Map<CompositionNode, ReadonlySet<number>>()
+  const isolatedOf = (node: CompositionNode): ReadonlySet<number> => {
+    if (node.layout.free === undefined) return NO_SLOTS
+    let slots = isolated.get(node)
+    if (slots === undefined) isolated.set(node, slots = freeSlots(node.layout))
+    return slots
+  }
   /**
    * A composition's track strips before capping: each column takes the widest right strip of the children ending
    * in it, each row the tallest bottom strip. A panel brings its own strips (none inside a collect scope, whose
@@ -618,6 +627,7 @@ function composeTreeOnce(top: CompositionNode, options: ComposeOptions, allowEmp
     /** Crowding warnings of the groups above whose capped strips include this group's bars. */
     crowdsAbove: ReadonlyArray<{ warning: ComposeWarning; placedIndexes: number[] }> = [],
   ) => {
+    isolatedOf(node) // an invalid `free` is refused even on an empty group
     const container = startsScope && scope !== undefined && node.children.length > 0 ? reserveScope(node, outer, scope) : outer
     const reserved = { r: outer.x1 - container.x1, b: container.y0 - outer.y0 }
     const count = node.children.length

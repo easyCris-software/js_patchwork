@@ -18,6 +18,12 @@ export interface LayoutSpec {
   widths?: number[]
   heights?: number[]
   design?: string | Area[]
+  /**
+   * Design slots whose guide space stays in their own cell (layout picker §7): zero-based indices into the design's
+   * areas, in child order (vacancies included). An isolated child's legends and colour bars are placed inside its cell,
+   * never in the strip its column shares with the plots above, so they never widen another plot. Needs a design.
+   */
+  free?: number[]
   guides?: GuidesMode
   /**
    * On the group that starts a collect scope: `false` lists identical legend entries apart instead of merging them

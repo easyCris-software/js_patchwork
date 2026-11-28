@@ -75,3 +75,35 @@ export function trackSizes(sizes: readonly number[] | undefined, count: number):
   }
   return Array.from({ length: count }, (_, i) => sizes[i % sizes.length] as number)
 }
+
+const NONE: ReadonlySet<number> = new Set()
+
+/**
+ * Why `layout.free` is invalid (layout picker §7), or undefined when it is valid or absent: `at` is the offending entry's
+ * index, absent for the field itself. The slots are the design's areas, vacancies included.
+ */
+export function checkFree(layout: LayoutSpec): { at?: number; why: string } | undefined {
+  const free = layout.free as unknown
+  if (free === undefined) return undefined
+  if (layout.design === undefined) return { why: 'free needs a design' }
+  if (!Array.isArray(free)) return { why: 'expected an array of design slot indices' }
+  const slots = typeof layout.design === 'string' ? parseDesign(layout.design).length : Array.isArray(layout.design) ? layout.design.length : 0
+  const seen = new Set<number>()
+  for (let i = 0; i < free.length; i++) {
+    const slot = free[i] as unknown
+    if (!Number.isSafeInteger(slot) || (slot as number) < 0 || (slot as number) >= slots) {
+      return { at: i, why: slots === 0 ? 'the design declares no slots' : `expected a slot index from 0 to ${slots - 1}` }
+    }
+    if (seen.has(slot as number)) return { at: i, why: `slot ${slot as number} is listed twice` }
+    seen.add(slot as number)
+  }
+  return undefined
+}
+
+/** The validated isolated design slots of `layout`; empty without `free`. Throws `invalid-area` naming the field. */
+export function freeSlots(layout: LayoutSpec): ReadonlySet<number> {
+  if (layout.free === undefined) return NONE
+  const problem = checkFree(layout)
+  if (problem) throw new ComposeError('invalid-area', `layout.free${problem.at === undefined ? '' : `[${problem.at}]`}: ${problem.why}`)
+  return new Set(layout.free)
+}

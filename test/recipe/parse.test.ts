@@ -100,3 +100,22 @@ it('allocates ids from the counter and recognises canonical axis ids', () => {
   expect(['x', 'y', 'x2', 'y12', 'x10'].every(isAxisId)).toBe(true)
   expect(['x1', 'x02', 'xaxis', 'z', 'x0', ''].some(isAxisId)).toBe(false)
 })
+
+// ---- Layout picker, Task 3: `layout.free` on a design (spec §7).
+it('accepts layout.free on a design, an empty list and an isolated vacancy', () => {
+  const panels = [2, 3, 4].map(n => ({ kind: 'panel', id: `p${n}`, source: 'a' }))
+  for (const layout of [{ design: 'AABB\n#CC#', free: [2] }, { design: 'AB\nCD', free: [3, 0] }, { design: 'AB', free: [] }, { design: [{ t: 1, l: 1, b: 1, r: 1 }, { t: 1, l: 2, b: 1, r: 2 }], free: [1] }]) {
+    const r = { ...createRecipe(['a']), ...comp(layout, panels), nextId: 5 }
+    expect(parseRecipe(r)).toBe(r)
+  }
+})
+it.each([
+  ['free without a design', comp({ free: [0] }), 'root.layout.free', 'free needs a design'],
+  ['a slot past the design', comp({ design: 'AB', free: [2] }), 'root.layout.free[0]', 'expected a slot index from 0 to 1'],
+  ['a repeated slot', comp({ design: 'AB', free: [0, 0] }), 'root.layout.free[1]', 'slot 0 is listed twice'],
+  ['a fractional slot', comp({ design: 'AB', free: [0.5] }), 'root.layout.free[0]', 'expected a slot index from 0 to 1'],
+  ['a number for the list', comp({ design: 'AB', free: 1 }), 'root.layout.free', 'expected an array of design slot indices'],
+  ['an invalid slot on an empty group', comp({ design: 'AB', free: [5] }), 'root.layout.free[0]', 'expected a slot index from 0 to 1'],
+])('rejects %s at its path', (_, patch, path, why) => {
+  expect(() => parseRecipe({ ...createRecipe(['a']), ...patch })).toThrow(expect.objectContaining({ code: 'bad-value', path, message: `${path}: ${why}` }))
+})

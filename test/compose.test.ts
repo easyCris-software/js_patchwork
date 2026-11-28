@@ -268,3 +268,17 @@ describe('v0.2 ownership metadata and panelOrder', () => {
     expect(() => compose(tree(), { panelOrder: ['p9', 'p2', 'p1'] })).not.toThrow()
   })
 })
+
+// ---- Layout picker, Task 3: compose checks `layout.free` (spec §7).
+describe('layout.free', () => {
+  it('refuses an invalid isolated slot, naming the field', () => {
+    expect(() => compose(wrap([fig(), fig()], { design: 'AB', free: [2] }))).toThrow(expect.objectContaining({ code: 'invalid-area', message: 'layout.free[0]: expected a slot index from 0 to 1' }))
+    expect(() => compose(wrap([fig(), fig()], { free: [0] }))).toThrow(expect.objectContaining({ code: 'invalid-area', message: 'layout.free: free needs a design' }))
+    // An empty nested group is checked too, before its early return.
+    expect(() => compose(wrap([fig(), wrap([], { design: 'AB', free: [5] })]))).toThrow(expect.objectContaining({ code: 'invalid-area' }))
+  })
+  it('accepts a valid isolated slot', () => {
+    expect(() => compose(wrap([fig(), fig(), fig()], { design: 'AABB\n#CC#', free: [2] }))).not.toThrow()
+    expect(() => compose(wrap([fig()], { design: 'AB', free: [1] }))).not.toThrow() // a vacancy
+  })
+})

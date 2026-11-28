@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { createRecipe } from '../../src/recipe/create'
 import { parseRecipe } from '../../src/recipe/parse'
+import { equalSizes } from '../../src/recipe/sizes'
 import { addPanel, movePanel, removePanel, replaceSource, setAxisCollection, setMergeLegends, setTrackSizes, swapNodes } from '../../src/recipe/structure'
 import { allPanels, findNode, findPanel, updatePanel } from '../../src/recipe/tree'
 import type { RecipePanel } from '../../src/recipe/types'
@@ -195,4 +196,24 @@ it('M6 fix: counts a grid fixed by width and height weights as full, as placemen
 it('only fills spacers inside declared design areas', () => {
   const r = deepFreeze(recipeOf(tDesign('A', 'p2', 's3')))
   expect(() => addPanel(r, 'b')).toThrow(expect.objectContaining({ code: 'grid-full' }))
+})
+
+// ---- Layout picker, Task 3 (Review Focus 4): the other layout edits keep `layout.free` with the group.
+it('keeps layout.free through the edits that change weights, swap, remove, add and move', () => {
+  const centred = deepFreeze(recipeOf({ ...tDesign('AABB\n#CC#', 'p2', 'p3', 'p4'), layout: { design: 'AABB\n#CC#', free: [2] } }))
+  const free = (r: { root: { layout: { free?: number[] } } }) => r.root.layout.free
+  expect(free(setTrackSizes(centred, 'g1', { widths: [1, 2, 2, 1] }))).toEqual([2])
+  expect(free(swapNodes(centred, 'p2', 'p4'))).toEqual([2])
+  const removed = removePanel(centred, 'p4')
+  expect(free(removed)).toEqual([2])
+  const blank = removed.root.children[2]!
+  expect(blank.kind).toBe('spacer')
+  expect(free(addPanel(removed, 'b', { into: 'g1', at: 2 }).recipe)).toEqual([2])
+  expect(free(movePanel(removed, 'p2', { into: 'g1', at: 2 }))).toEqual([2])
+  // Equal sizes changes weights of non-spanning holders and keeps the field.
+  const grid = deepFreeze(recipeOf({ ...tDesign('AB\nCD', 'p2', 'p3', 'p4'), layout: { design: 'AB\nCD', free: [2], widths: [2, 1] } }))
+  const evened = equalSizes(grid, { panels: ['p2', 'p3'], dimension: 'width' }).recipe
+  expect(evened.root.layout).toEqual({ design: 'AB\nCD', free: [2], widths: [2, 2] })
+  // A/B of the centred design each span two columns: the pure width command refuses them, as it always has.
+  expect(() => equalSizes(centred, { panels: ['p2', 'p3'], dimension: 'width' })).toThrow(expect.objectContaining({ code: 'spans-tracks' }))
 })
