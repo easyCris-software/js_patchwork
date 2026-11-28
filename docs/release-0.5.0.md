@@ -1,5 +1,7 @@
 # Releasing js-patchwork 0.5.0
 
+> Superseded: 0.5.0 was not published. Release [0.5.1](release-0.5.1.md) instead; the notes below still describe everything in it.
+
 0.3.0 and 0.4.0 were prepared but never published, so 0.5.0 is the first js-patchwork release on npm. The [0.3.0 note](release-0.3.0.md) and the [0.4.0 note](release-0.4.0.md) still describe everything up to 0.4.0; hosts that ran an earlier build from source need all three.
 
 ## What to tell users
