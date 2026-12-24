@@ -16,8 +16,7 @@ export interface OverlayView {
    */
   bodies?: Record<string, Rect>
   /**
-   * Every placed panel's plotting rectangle. A panel's grip sits just inside its plotting area's top-right corner, so
-   * it never covers a legend, colour bar or scrollbar in the guide strip beside it (M2 gate).
+   * Every placed panel's plotting rectangle. Keep the grip and remove button inside it, clear of the guide strip.
    */
   plots?: Record<string, Rect>
   /** How controls name each panel, by id: "Panel A" (Task 11, the × button). */
@@ -102,6 +101,19 @@ const NOT_BODY = '.infolayer, .legend, .colorbar, .annotation, .modebar, .update
 const UNPAINTED = '.svg-container, svg.main-svg, .bglayer rect, rect.bg'
 
 type Box = { left: number; top: number; width: number; height: number }
+/** Prefer top right, then another corner that fits the 20px-high controls without obscuring a guide. */
+function controlCorner(area: Box, origin: DOMRect, guides: DOMRect[], width: number) {
+  const right = area.left + area.width - 2, top = area.top + 2
+  if (guides.length && area.width >= width + 4 && area.height >= 24) {
+    for (const y of [top, area.top + area.height - 22]) {
+      for (const x of [right, area.left + width + 2]) {
+        const r = origin.left + x, t = origin.top + y
+        if (!guides.some(g => r > g.left && r - width < g.right && t < g.bottom && t + 20 > g.top)) return { right: x, top: y }
+      }
+    }
+  }
+  return { right, top }
+}
 const contains = (b: Box, x: number, y: number) => x >= b.left && x <= b.left + b.width && y >= b.top && y <= b.top + b.height
 const centre = (b: Box) => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 })
 const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }
@@ -116,8 +128,6 @@ interface Drag {
   /** The frame that scrolls next, when the last one ran, and the part of a pixel each axis still owes. */
   frame?: number; time?: number; owed: Record<Axis, number>
   scopes: EventTarget[]
-  /** The page covers Plotly had up before the press: they are not this gesture's. */
-  covers: Element[]
 }
 /** Escapes an editor has deselected on: they still clear every other editor on the page, though marked handled. */
 const deselecting = new WeakSet<Event>()
@@ -163,19 +173,12 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
   const remove = (id: string) => { refocusTo = handlers.remove(id) ?? refocusTo }
   /** Whether `hit`, the topmost element at a point, is this editor's own: its plot, or a control over it. */
   const isOurs = (hit: Element) => root.contains(hit) || plot?.contains(hit) === true
-  /** The covers Plotly lays over the whole page while it follows a press. */
-  const plotlyCovers = () => Array.from(document.querySelectorAll('body > .dragcover'))
-  /**
-   * What the person sees at client point `at`. Where the page also has a mouse, Plotly answers the finger that drags a
-   * plot with its own invisible cover, up until the finger lifts: that one is looked through, and nothing else is.
-   */
-  const seenAt = (at: Point) => hitAt(root, at, cover => cover.matches('body > .dragcover') && drag?.covers.includes(cover) === false)
   /**
    * Where a dragged node would land at client point `at`: a card, or for a panel an empty cell too (Task 11). Only what
    * the person sees there counts, so nothing lands on a card its workspace has scrolled away or something else covers.
    */
   const targetAt = (at: Point, from: string) => {
-    const hit = seenAt(at)
+    const hit = hitAt(root, at)
     if (hit === null || !isOurs(hit)) return undefined
     const p = local({ clientX: at.x, clientY: at.y }), key = cardAt(p.x, p.y, from)
     return key !== undefined && holeOf(key) !== undefined && !panels.has(from) ? undefined : key
@@ -204,7 +207,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     const from = pointOf(e)
     drag = {
       id, pointerId: e.pointerId, add: e.shiftKey || e.ctrlKey || e.metaKey, box, from, at: from, moved: false,
-      way: { x: 0, y: 0 }, mark: from, owed: { x: 0, y: 0 }, scopes: scrollScopes(root), covers: plotlyCovers(),
+      way: { x: 0, y: 0 }, mark: from, owed: { x: 0, y: 0 }, scopes: scrollScopes(root),
     }
     for (const scope of drag.scopes) scope.addEventListener('scroll', onScroll, true)
     window.addEventListener('blur', endDrag)
@@ -264,12 +267,12 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     const scroller = way[axis] === 0 || host === null ? undefined : scrollerOf(host, axis)
     if (scroller === undefined || host === null) return undefined
     const { left, top, right, bottom } = visibleArea(scroller)
-    if (at.x < left || at.x > right || at.y < top || at.y > bottom) return undefined
+    if (at.x < left || at.x >= right || at.y < top || at.y >= bottom) return undefined
     const [start, end] = axis === 'x' ? [left, right] : [top, bottom]
     const zone = Math.min(EDGE_PX, (end - start) / 3), near = way[axis] > 0 ? end - at[axis] : at[axis] - start
     if (near >= zone) return undefined
     // Over the workspace's own padding too, which lies around the editor: a place to scroll from, never to drop on.
-    const hit = seenAt(at)
+    const hit = hitAt(root, at)
     if (hit === null || !(isOurs(hit) || isAround(host, hit, scroller))) return undefined
     return { scroller, speed: way[axis] * EDGE_SPEED * (1 - near / zone) }
   }
@@ -330,8 +333,7 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
   }
   window.addEventListener('keydown', onDeselectKey)
 
-  // Arrange: a press on a plot's body starts moving that plot (Task 5). Not prevented, so Plotly still sees the press
-  // (its axes are locked while arranging); decorations, controls and native-interaction plots keep their gestures.
+  // Arrange owns presses on plot bodies. Decorations, controls and native-interaction plots keep their gestures.
   const onBodyDown = (e: PointerEvent) => {
     if (!arranging || textMode || drag || e.button !== 0 || !e.isPrimary) return
     const target = e.target instanceof Element ? e.target : null
@@ -340,16 +342,17 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     const id = [...bodies].find(([, b]) => contains(b, p.x, p.y))?.[0]
     if (id === undefined) return
     beginDrag(id, e, boxes.get(id) ?? bodies.get(id)!)
-    claimPress = true
-    setTimeout(() => { claimPress = false }, 0)
   }
   host?.addEventListener('pointerdown', onBodyDown, true)
-  // The mouse press that follows a body press is the editor's (M2 gate): with the axes locked Plotly's own zoom drag
-  // does nothing, but it would cover the page while dragging and outlive a destroy. Hover (mouse moves) and slice and
-  // point clicks (click events) still reach Plotly.
-  let claimPress = false
-  const onBodyMouseDown = (e: MouseEvent) => { if (claimPress) { claimPress = false; e.stopPropagation() } }
-  host?.addEventListener('mousedown', onBodyMouseDown, true)
+  // While moving a card, don't let the same press or a second finger start Plotly's own drag.
+  // Its page cover can outlive a touch cancellation on hybrid screens. Keep native scrolling in the gaps.
+  const onBodyPress = (e: MouseEvent | TouchEvent) => {
+    if (!drag || !plot?.contains(e.target as Node)) return
+    if (e.type === 'touchstart') e.preventDefault()
+    e.stopPropagation()
+  }
+  host?.addEventListener('mousedown', onBodyPress, true)
+  host?.addEventListener('touchstart', onBodyPress, true)
   const setArrange = (on: boolean) => {
     const was = arranging
     arranging = on
@@ -474,6 +477,11 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
       const cut = drag?.moved === true
       endDrag()
       if (cut) handlers.interrupted()
+      // A moved guide can sit on a different panel after a layout change. Move only the controls,
+      // keeping the legend or colour bar and the saved figure exactly where the user placed them.
+      const origin = root.getBoundingClientRect()
+      const guides = Array.from(plot?.querySelectorAll('.infolayer > g[class^="legend"] > rect.bg, .infolayer .colorbar .cbbg') ?? [],
+        el => el.getBoundingClientRect()).filter(r => r.width && r.height)
       layer.replaceChildren()
       boxes = new Map()
       cards = new Map()
@@ -497,8 +505,10 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
           const label = view.labels[slot.id] ?? (slot.kind === 'spacer' ? `Blank ${slot.id}: ${MOVE_HELP}` : `Panel ${slot.id}: ${GRIP_HELP}`)
           const handle = makeHandle(slot.id, label, box)
           const plot = view.plots?.[slot.id]
-          const right = plot === undefined ? 2 : box.left + box.width - (boxOf(plot).left + boxOf(plot).width) + 2
-          const top = plot === undefined ? 2 : boxOf(plot).top - box.top + 2
+          const area = plot === undefined ? box : boxOf(plot)
+          const position = controlCorner(area, origin, guides, slot.kind === 'panel' ? 48 : 24)
+          const right = box.left + box.width - position.right
+          const top = position.top - box.top
           Object.assign(handle.style, { right: `${right}px`, top: `${top}px` })
           card.append(handle)
           if (slot.kind === 'panel') {
@@ -550,7 +560,8 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
       setTextMode(false)
       host?.classList.remove('jsp-arrange')
       host?.removeEventListener('pointerdown', onBodyDown, true)
-      host?.removeEventListener('mousedown', onBodyMouseDown, true)
+      host?.removeEventListener('mousedown', onBodyPress, true)
+      host?.removeEventListener('touchstart', onBodyPress, true)
       window.removeEventListener('click', onClickCapture, true)
       window.removeEventListener('keydown', onDeselectKey)
       root.removeEventListener('pointerdown', onTextPointerDown, true)

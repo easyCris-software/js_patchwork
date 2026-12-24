@@ -12,18 +12,18 @@ const shownIn = (el: Element): Element | null => {
 }
 
 /**
- * The topmost element at client point `at`, clipping included, apart from what `through` looks through: in the tree that
+ * The topmost element at client point `at`, clipping included: in the tree that
  * holds `el` or one it is slotted into, or what an outer page shows there instead of its shadow host. Null outside the
  * window and for a detached `el`.
  */
-export function hitAt(el: Element, at: Point, through: (cover: Element) => boolean): Element | null {
+export function hitAt(el: Element, at: Point): Element | null {
   const root = el.getRootNode(), shadow = isShadow(root)
   if (!shadow && root.nodeType !== Node.DOCUMENT_NODE) return null
   if (shadow) {
-    const outer = hitAt(root.host, at, through)
+    const outer = hitAt(root.host, at)
     if (outer !== root.host) return outer
   }
-  const topOf = (tree: Document | ShadowRoot) => tree.elementsFromPoint(at.x, at.y).find(hit => !through(hit)) ?? null
+  const topOf = (tree: Document | ShadowRoot) => tree.elementFromPoint(at.x, at.y)
   let hit = topOf(root as Document | ShadowRoot)
   // A component that shows `el` in a slot answers for everything in its own tree, which knows the part that is on top.
   while (hit?.shadowRoot && scrollScopes(el).includes(hit.shadowRoot)) {
@@ -75,7 +75,9 @@ export function visibleArea(scroller: Element): Area {
   const doc = scroller.ownerDocument, page = doc.scrollingElement ?? doc.documentElement
   const area = { left: 0, top: 0, right: page.clientWidth, bottom: page.clientHeight }
   if (scroller === page) return area
-  for (let at: Element | null = scroller; at !== null && at !== doc.body && at !== doc.documentElement; at = shownIn(at)) {
+  // The body can be a real scroll box when the root has its own overflow setting.
+  const viewport = getComputedStyle(doc.documentElement).overflow === 'visible' ? doc.body : doc.documentElement
+  for (let at: Element | null = scroller; at !== null && at !== viewport && at !== doc.documentElement; at = shownIn(at)) {
     const style = getComputedStyle(at), box = at.getBoundingClientRect()
     const left = box.left + at.clientLeft, top = box.top + at.clientTop
     if (style.overflowX !== 'visible') { area.left = Math.max(area.left, left); area.right = Math.min(area.right, left + at.clientWidth) }

@@ -36,6 +36,7 @@ async function touchDrag(page: Page, from: Point, to: Point, opts: { steps?: num
   const at = (i: number) => ({ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] })
   for (let i = 1; i <= steps; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at(i)] })
+  if (opts.cancel) expect(await page.locator('.jsp-preview').count(), 'a drag actually started').toBe(1)
   await cdp.send('Input.dispatchTouchEvent', { type: opts.cancel ? 'touchCancel' : 'touchEnd', touchPoints: [] })
 }
 const order = (page: Page) => page.evaluate(() => (window as any).__api.allPanels(__editor.recipe).map((p: any) => p.id) as string[])
@@ -80,21 +81,22 @@ describe.each(['plotly2', 'plotly4'])('touch in the editor with %s', bundle => {
     }
   })
 
-  it('a second finger cannot take a drag over, and only the dragging pointer cancels it', async () => {
-    const page = await touchEditor(bundle)
+  it.each(['grip', 'body'])('a second finger on a %s cannot take over or cancel the drag', async target => {
+    const page = await touchEditor(bundle, target === 'body')
     try {
       const cdp = await page.context().newCDPSession(page)
       const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: Array<Point & { id: number }>) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
       const between = (a: Point, b: Point, f: number) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f })
       const a = await bodyOf(page, 'p2'), b = await bodyOf(page, 'p3')
       const grip = (await page.locator('.jsp-card[data-slot-id="p4"] .jsp-handle').boundingBox())!
-      const c = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 }
-      // Finger 1 drags A part of the way; finger 2 presses C's grip; both move onto B (maintainer review, 2026-11-27).
+      const c = target === 'body' ? await bodyOf(page, 'p4') : { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 }
+      // Finger 1 drags A part of the way; finger 2 presses C; both move onto B.
       await page.evaluate(() => { const ups: number[] = (window as any).__ups = []; window.addEventListener('pointerup', e => ups.push(e.pointerId), true) })
       await touch('touchStart', [{ ...a, id: 1 }])
       for (let i = 1; i <= 4; i++) await touch('touchMove', [{ ...between(a, b, i / 10), id: 1 }])
       const one = between(a, b, 0.4)
       await touch('touchStart', [{ ...one, id: 1 }, { ...c, id: 2 }])
+      expect(await page.locator('.dragcover').count(), 'the second finger did not start a Plotly drag').toBe(0)
       for (let i = 1; i <= 6; i++) await touch('touchMove', [{ ...between(one, b, i / 6), id: 1 }, { ...between(c, b, i / 6), id: 2 }])
       // Another pointer's cancellation leaves the drag alone.
       await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 9999, pointerType: 'touch' })))
@@ -119,8 +121,7 @@ describe.each(['plotly2', 'plotly4'])('touch in the editor with %s', bundle => {
       await touchDrag(page, from, hidden)
       await frames(page)
       expect(await order(page), 'a drop on a plot out of view').toEqual(['p2', 'p3', 'p4'])
-      // Nor on one under something: the cover Plotly lays for this very drag may be looked through, nothing else, a cover
-      // that was up before the press included.
+      // Any cover blocks the drop, even one using the same class as Plotly.
       const b = await bodyOf(page, 'p3')
       for (const kind of ['', 'dragcover']) {
         await page.evaluate(({ at, kind }) => {
@@ -141,7 +142,7 @@ describe.each(['plotly2', 'plotly4'])('touch in the editor with %s', bundle => {
       const edge = { x: start.right - 8, y: from.y }
       await touch('touchStart', from)
       for (let i = 1; i <= 6; i++) await touch('touchMove', { x: from.x + ((edge.x - from.x) * i) / 6, y: from.y })
-      expect(await page.locator('.dragcover').count(), "Plotly's cover over the page").toBe(hover ? 1 : 0)
+      expect(await page.locator('.dragcover').count(), 'the editor owns a body drag even on hybrid screens').toBe(0)
       await page.waitForFunction(() => { const b = document.querySelector('#jsp-check-box')!; return b.scrollLeft + b.clientWidth >= b.scrollWidth - 1 }, undefined, { timeout: 8000 })
       const c = await bodyOf(page, 'p4')
       expect(c.x, 'C came into view').toBeLessThan(start.right)
@@ -157,14 +158,15 @@ describe.each(['plotly2', 'plotly4'])('touch in the editor with %s', bundle => {
     }
   })
 
-  it('a cancelled touch drag swaps nothing and leaves no preview', async () => {
-    const page = await touchEditor(bundle)
+  it.each([false, true])('a cancelled touch drag leaves no swap, preview or page cover (hover %s)', async hover => {
+    const page = await touchEditor(bundle, hover)
     try {
       const before = await page.evaluate(() => JSON.stringify(__editor.recipe))
       await touchDrag(page, await bodyOf(page, 'p2'), await bodyOf(page, 'p4'), { cancel: true })
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
       expect(await page.evaluate(() => JSON.stringify(__editor.recipe))).toBe(before)
       expect(await page.locator('.jsp-preview').count()).toBe(0)
+      expect(await page.locator('body > .dragcover').count()).toBe(0)
     } finally {
       await page.close()
     }

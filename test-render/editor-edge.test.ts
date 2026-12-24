@@ -97,6 +97,9 @@ describe.each(['plotly2', 'plotly4'])('drags in a scrolling workspace with %s', 
     await page.mouse.move(a.x, box.bottom + 10, { steps: 5 })
     await still(page, 'on the frame')
     await page.mouse.move(a.x, box.bottom - 60)
+    await page.mouse.move(a.x, box.bottom)
+    await still(page, 'on the first pixel of the frame')
+    await page.mouse.move(a.x, box.bottom - 60)
     await page.mouse.move(a.x, box.bottom - 10)
     await scrolling(page, 1, 'at the edge')
     await page.evaluate(at => {
@@ -293,6 +296,22 @@ describe.each(['plotly2', 'plotly4'])('drags in a scrolling workspace with %s', 
     await page.evaluate(() => { window.scrollTo(0, 0); document.getElementById('editor')!.style.cssText += 'position:fixed;top:130px;left:0' })
     await frames(page, 3)
     expect(await down(), 'an editor the page cannot move').toBe(0)
+  }))
+
+  it('uses the edge of a separately scrolling body when the page cannot scroll', () => withEditor(bundle, async page => {
+    const edge = await page.evaluate(() => {
+      document.documentElement.style.overflow = 'hidden'
+      document.body.style.cssText = 'margin:0;height:550px;overflow:auto'
+      document.getElementById('editor')!.style.marginBottom = '2000px'
+      return document.body.getBoundingClientRect().bottom
+    })
+    const a = await bodyOf(page, 'p2')
+    await startDrag(page, a)
+    await page.mouse.move(a.x, edge - 10, { steps: 6 })
+    await frames(page, 20)
+    expect(await page.evaluate(() => document.body.scrollTop)).toBeGreaterThan(20)
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    await page.mouse.up()
   }))
 
   it('drops on another editor over the first change neither', () => withEditor(bundle, async page => {

@@ -99,6 +99,8 @@ export async function editorDropVisible(page: Page) {
   await page.mouse.move(covered.x, covered.y, { steps: 6 })
   expect(await highlighted(page)).toBe('p3')
   await cover('page')
+  // An unrelated cover can even use Plotly's class. It still blocks the release.
+  await page.evaluate(() => { document.getElementById('jsp-check-cover')!.className = 'dragcover' })
   await page.mouse.up()
   await unchanged('released on a cover that opened under the pointer')
   await uncover()
