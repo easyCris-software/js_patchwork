@@ -4,13 +4,22 @@
 import type { Page } from 'playwright-core'
 import { describe, expect, it } from 'vitest'
 import { bodyOf } from './checks/body'
+import { boxNow, frames, highlighted, scrollBox } from './checks/edge'
 import { installEditorProbes } from './editor-probes'
 import { served, useBrowser } from './serve'
 
 useBrowser()
 
-async function touchEditor(bundle: string): Promise<Page> {
+/**
+ * With `hover`, the page also has a mouse, as a laptop with a touch screen does: there Plotly answers a finger on a plot
+ * by laying a cover over the whole page until the finger lifts. A touch-only page, the browser's default here, has none.
+ */
+async function touchEditor(bundle: string, hover = false): Promise<Page> {
   const page = await served.browser!.newPage({ viewport: { width: 1000, height: 500 }, hasTouch: true })
+  if (hover) await page.addInitScript(() => {
+    const real = window.matchMedia.bind(window)
+    window.matchMedia = query => (/hover:\s*none/.test(query) ? Object.create(real(query), { matches: { value: false } }) : real(query))
+  })
   await installEditorProbes(page)
   await page.goto(`${served.base}/examples/editor/index.html?plotly=${bundle}&recipe=default`)
   await page.waitForFunction(() => window.__ready || window.__editorError, undefined, { timeout: 20000 })
@@ -96,6 +105,53 @@ describe.each(['plotly2', 'plotly4'])('touch in the editor with %s', bundle => {
       await page.waitForFunction(n => window.__renderCount > n, renders, { timeout: 10000 })
       expect(await page.evaluate(() => (window as any).__ups.length), 'both fingers lifted').toBe(2)
       expect(await order(page), 'A and B swapped').toEqual(['p3', 'p2', 'p4'])
+    } finally {
+      await page.close()
+    }
+  })
+
+  it.each([['a touch screen alone', false], ['a touch screen beside a mouse', true]])('on %s, a finger drops only on a plot in view, and held at the edge of a scrolling workspace brings one there', async (_what, hover) => {
+    const page = await touchEditor(bundle, hover)
+    try {
+      await scrollBox(page)
+      const start = await boxNow(page), from = await bodyOf(page, 'p2'), hidden = await bodyOf(page, 'p4')
+      expect(hidden.x, 'C lies past the workspace').toBeGreaterThan(start.right)
+      await touchDrag(page, from, hidden)
+      await frames(page)
+      expect(await order(page), 'a drop on a plot out of view').toEqual(['p2', 'p3', 'p4'])
+      // Nor on one under something: the cover Plotly lays for this very drag may be looked through, nothing else, a cover
+      // that was up before the press included.
+      const b = await bodyOf(page, 'p3')
+      for (const kind of ['', 'dragcover']) {
+        await page.evaluate(({ at, kind }) => {
+          const top = document.createElement('div')
+          top.id = 'jsp-check-cover'
+          top.className = kind
+          top.style.cssText = `position:fixed;z-index:5;background:#ddd;width:80px;height:80px;left:${at.x - 40}px;top:${at.y - 40}px`
+          document.body.append(top)
+        }, { at: b, kind })
+        await touchDrag(page, from, b)
+        await frames(page)
+        expect(await order(page), `a drop on a plot under ${kind === '' ? 'something' : 'an older cover'}`).toEqual(['p2', 'p3', 'p4'])
+        await page.evaluate(() => document.getElementById('jsp-check-cover')!.remove())
+      }
+      // One finger to the right edge, held there; then onto C, which has come into view.
+      const cdp = await page.context().newCDPSession(page)
+      const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', at?: Point) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] })
+      const edge = { x: start.right - 8, y: from.y }
+      await touch('touchStart', from)
+      for (let i = 1; i <= 6; i++) await touch('touchMove', { x: from.x + ((edge.x - from.x) * i) / 6, y: from.y })
+      expect(await page.locator('.dragcover').count(), "Plotly's cover over the page").toBe(hover ? 1 : 0)
+      await page.waitForFunction(() => { const b = document.querySelector('#jsp-check-box')!; return b.scrollLeft + b.clientWidth >= b.scrollWidth - 1 }, undefined, { timeout: 8000 })
+      const c = await bodyOf(page, 'p4')
+      expect(c.x, 'C came into view').toBeLessThan(start.right)
+      for (let i = 1; i <= 4; i++) await touch('touchMove', { x: edge.x + ((c.x - edge.x) * i) / 4, y: from.y })
+      expect(await highlighted(page)).toBe('p4')
+      const renders = await page.evaluate(() => window.__renderCount)
+      await touch('touchEnd')
+      await page.waitForFunction(n => window.__renderCount > n, renders, { timeout: 10000 })
+      expect(await order(page)).toEqual(['p4', 'p3', 'p2'])
+      expect((await boxNow(page)).page, 'the page stays').toEqual([0, 0])
     } finally {
       await page.close()
     }

@@ -1,4 +1,5 @@
 import type { Rect, SlotMeta } from '../types'
+import { hitAt, isAround, scrollerOf, scrollScopes, visibleArea, type Axis, type Point } from './viewport'
 
 export interface OverlayView {
   /** Plotly's plotting area in pixels. */
@@ -54,6 +55,11 @@ export function holeOf(key: string): { into: string; at: number } | undefined {
 }
 
 const DRAG_START_PX = 4
+/** How near an edge of the visible workspace a drag scrolls it, and how fast at the very edge, in pixels a second. */
+const EDGE_PX = 40
+const EDGE_SPEED = 900
+/** The longest a frame counts for, in milliseconds: after a pause the workspace goes on from where it was. */
+const LONGEST_FRAME = 50
 /** What a grip's name and tooltip say after the panel's name (Task 6). */
 export const GRIP_HELP = 'click or press Enter to select, Escape to deselect; drag or press Alt+Arrow to move'
 const MOVE_HELP = 'drag or press Alt+Arrow to move'
@@ -76,7 +82,7 @@ const CSS = `
   color: #555; font: 14px system-ui, sans-serif; cursor: pointer; }
 .jsp-overlay .jsp-add:hover, .jsp-overlay .jsp-add:focus-visible { border-color: #1a73e8; color: #1a73e8; }
 .jsp-overlay.jsp-text-mode { cursor: crosshair; }
-.jsp-overlay .jsp-preview { position: absolute; pointer-events: none; border: 2px solid #1a73e8; border-radius: 4px; background: rgba(26, 115, 232, 0.15); }
+.jsp-overlay .jsp-preview { position: absolute; box-sizing: border-box; pointer-events: none; border: 2px solid #1a73e8; border-radius: 4px; background: rgba(26, 115, 232, 0.15); }
 .jsp-arrange > .jsp-plot .draglayer .nsewdrag, .jsp-arrange > .jsp-plot .pielayer, .jsp-arrange > .jsp-plot .funnelarealayer,
 .jsp-arrange > .jsp-plot .sunburstlayer, .jsp-arrange > .jsp-plot .treemaplayer, .jsp-arrange > .jsp-plot .iciclelayer { cursor: grab !important; touch-action: none; }
 .jsp-arrange.jsp-moving > .jsp-plot.js-plotly-plot *, .jsp-moving { cursor: grabbing !important; user-select: none; }
@@ -99,6 +105,20 @@ type Box = { left: number; top: number; width: number; height: number }
 const contains = (b: Box, x: number, y: number) => x >= b.left && x <= b.left + b.width && y >= b.top && y <= b.top + b.height
 const centre = (b: Box) => ({ x: b.left + b.width / 2, y: b.top + b.height / 2 })
 const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }
+/** A drag under way, from its press to its end. */
+interface Drag {
+  id: string; pointerId: number; add: boolean; box: Box
+  /** Where it was pressed, and where the pointer was last seen, in client pixels. */
+  from: Point; at: Point
+  moved: boolean; target?: string; preview?: HTMLElement
+  /** Which way the pointer is going on each axis (-1, 0 or 1), judged from `mark`: only a move towards an edge scrolls. */
+  way: Record<Axis, number>; mark: Point
+  /** The frame that scrolls next, when the last one ran, and the part of a pixel each axis still owes. */
+  frame?: number; time?: number; owed: Record<Axis, number>
+  scopes: EventTarget[]
+  /** The page covers Plotly had up before the press: they are not this gesture's. */
+  covers: Element[]
+}
 /** Escapes an editor has deselected on: they still clear every other editor on the page, though marked handled. */
 const deselecting = new WeakSet<Event>()
 /** A field the user types in, Plotly's title editor included: its Escape is its own. */
@@ -120,18 +140,20 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
   const layer = document.createElement('div')
   root.append(layer)
   const host = root.parentElement
+  const plot = host?.querySelector(':scope > .jsp-plot')
   let boxes = new Map<string, Box>() // swappable cards (panels and spacers) by id
   let cards = new Map<string, HTMLElement>()
   let bodies = new Map<string, Box>() // plotting areas a body press can move, by panel id
   let panels = new Set<string>() // placed panel ids: only panels move into empty cells or have a remove control
   let refocusTo: string | undefined // where focus goes after a removal: the blank it leaves, by id
   let arranging = false
-  let drag: { id: string; pointerId: number; x: number; y: number; add: boolean; moved: boolean; target?: string; preview?: HTMLElement; box: Box } | undefined
+  let drag: Drag | undefined
 
   const local = (e: { clientX: number; clientY: number }) => {
     const r = root.getBoundingClientRect()
     return { x: e.clientX - r.left, y: e.clientY - r.top }
   }
+  const pointOf = (e: { clientX: number; clientY: number }): Point => ({ x: e.clientX, y: e.clientY })
   const cardAt = (x: number, y: number, except?: string) => [...boxes].find(([id, b]) => id !== except && contains(b, x, y))?.[0]
   /**
    * Removes panel `id`; once the layout redraws, focus goes to the blank it leaves, wherever the redraw puts that blank
@@ -139,9 +161,23 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
    * redraw puts it, never on whatever took that place; a refused repeat keeps the blank an earlier removal named.
    */
   const remove = (id: string) => { refocusTo = handlers.remove(id) ?? refocusTo }
-  /** Where a dragged node would land: a card, or for a panel an empty cell too (Task 11). */
-  const targetAt = (x: number, y: number, from: string) => {
-    const key = cardAt(x, y, from)
+  /** Whether `hit`, the topmost element at a point, is this editor's own: its plot, or a control over it. */
+  const isOurs = (hit: Element) => root.contains(hit) || plot?.contains(hit) === true
+  /** The covers Plotly lays over the whole page while it follows a press. */
+  const plotlyCovers = () => Array.from(document.querySelectorAll('body > .dragcover'))
+  /**
+   * What the person sees at client point `at`. Where the page also has a mouse, Plotly answers the finger that drags a
+   * plot with its own invisible cover, up until the finger lifts: that one is looked through, and nothing else is.
+   */
+  const seenAt = (at: Point) => hitAt(root, at, cover => cover.matches('body > .dragcover') && drag?.covers.includes(cover) === false)
+  /**
+   * Where a dragged node would land at client point `at`: a card, or for a panel an empty cell too (Task 11). Only what
+   * the person sees there counts, so nothing lands on a card its workspace has scrolled away or something else covers.
+   */
+  const targetAt = (at: Point, from: string) => {
+    const hit = seenAt(at)
+    if (hit === null || !isOurs(hit)) return undefined
+    const p = local({ clientX: at.x, clientY: at.y }), key = cardAt(p.x, p.y, from)
     return key !== undefined && holeOf(key) !== undefined && !panels.has(from) ? undefined : key
   }
 
@@ -150,6 +186,9 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     if (!drag) return
     drag.preview?.remove()
     if (drag.target) cards.get(drag.target)?.classList.remove('jsp-drop-target')
+    if (drag.frame !== undefined) cancelAnimationFrame(drag.frame)
+    for (const scope of drag.scopes) scope.removeEventListener('scroll', onScroll, true)
+    window.removeEventListener('blur', endDrag)
     window.removeEventListener('pointermove', onDragMove, true)
     window.removeEventListener('pointerup', onDragUp, true)
     window.removeEventListener('pointercancel', onDragCancel, true)
@@ -162,7 +201,13 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
   const onEscape = (e: KeyboardEvent) => { if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); endDrag() } }
   const beginDrag = (id: string, e: PointerEvent, box: Box) => {
     endDrag()
-    drag = { id, pointerId: e.pointerId, x: e.clientX, y: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, moved: false, box }
+    const from = pointOf(e)
+    drag = {
+      id, pointerId: e.pointerId, add: e.shiftKey || e.ctrlKey || e.metaKey, box, from, at: from, moved: false,
+      way: { x: 0, y: 0 }, mark: from, owed: { x: 0, y: 0 }, scopes: scrollScopes(root), covers: plotlyCovers(),
+    }
+    for (const scope of drag.scopes) scope.addEventListener('scroll', onScroll, true)
+    window.addEventListener('blur', endDrag)
     window.addEventListener('pointermove', onDragMove, true)
     window.addEventListener('pointerup', onDragUp, true)
     window.addEventListener('pointercancel', onDragCancel, true)
@@ -172,10 +217,23 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
     if (!drag || e.pointerId !== drag.pointerId) return
     // A mouse released outside the window sends no pointerup: its next move has no button down.
     if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) { endDrag(); return }
-    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAG_START_PX) return
+    const at = pointOf(e)
+    if (!drag.moved && Math.hypot(at.x - drag.from.x, at.y - drag.from.y) < DRAG_START_PX) return
     drag.moved = true
+    drag.at = at
     host?.classList.add('jsp-moving')
-    const p = local(e)
+    // The way the pointer goes, by its larger part; a tremble of less than a drag's first step changes nothing.
+    const dx = at.x - drag.mark.x, dy = at.y - drag.mark.y, step = Math.hypot(dx, dy)
+    if (step >= DRAG_START_PX) {
+      const way = (d: number) => (Math.abs(d) >= step / 2 ? Math.sign(d) : 0)
+      drag.way = { x: way(dx), y: way(dy) }
+      drag.mark = at
+    }
+    showDrag(drag)
+    scrollSoon(drag)
+  }
+  /** Draws the preview at the pointer and marks where a release would land, for the cards as they lie now. */
+  const showDrag = (drag: Drag) => {
     if (!drag.preview) {
       drag.preview = document.createElement('div')
       drag.preview.className = 'jsp-preview'
@@ -183,20 +241,66 @@ export function createOverlay(root: HTMLElement, handlers: OverlayHandlers): {
       drag.preview.style.height = `${Math.min(drag.box.height, 160)}px`
       layer.append(drag.preview)
     }
-    drag.preview.style.left = `${p.x + 8}px`
-    drag.preview.style.top = `${p.y + 8}px`
-    const target = targetAt(p.x, p.y, drag.id)
+    // Inside the plot: past its edge the preview would give the workspace more to scroll.
+    const p = local({ clientX: drag.at.x, clientY: drag.at.y })
+    const inside = (v: number, size: number, room: number) => Math.max(0, Math.min(v + 8, room - size))
+    drag.preview.style.left = `${inside(p.x, drag.preview.offsetWidth, root.clientWidth)}px`
+    drag.preview.style.top = `${inside(p.y, drag.preview.offsetHeight, root.clientHeight)}px`
+    const target = targetAt(drag.at, drag.id)
     if (target !== drag.target) {
       if (drag.target) cards.get(drag.target)?.classList.remove('jsp-drop-target')
       if (target) cards.get(target)?.classList.add('jsp-drop-target')
       drag.target = target
     }
   }
+  // A scroll by the wheel or by the drag itself brings other cards under a pointer that has not moved.
+  const onScroll = () => { if (drag?.moved) { showDrag(drag); scrollSoon(drag) } }
+
+  /**
+   * What the drag scrolls along `axis`, and how fast: the workspace whose visible edge the pointer nears and moves
+   * towards. Nothing outside that workspace, over its scrollbars, or on something that covers it.
+   */
+  const edgeOf = ({ way, at }: Drag, axis: Axis): { scroller: Element; speed: number } | undefined => {
+    const scroller = way[axis] === 0 || host === null ? undefined : scrollerOf(host, axis)
+    if (scroller === undefined || host === null) return undefined
+    const { left, top, right, bottom } = visibleArea(scroller)
+    if (at.x < left || at.x > right || at.y < top || at.y > bottom) return undefined
+    const [start, end] = axis === 'x' ? [left, right] : [top, bottom]
+    const zone = Math.min(EDGE_PX, (end - start) / 3), near = way[axis] > 0 ? end - at[axis] : at[axis] - start
+    if (near >= zone) return undefined
+    // Over the workspace's own padding too, which lies around the editor: a place to scroll from, never to drop on.
+    const hit = seenAt(at)
+    if (hit === null || !(isOurs(hit) || isAround(host, hit, scroller))) return undefined
+    return { scroller, speed: way[axis] * EDGE_SPEED * (1 - near / zone) }
+  }
+  const scrollSoon = (drag: Drag) => { drag.frame ??= requestAnimationFrame(scrollFrame) }
+  /** One frame of edge scrolling; asks for the next only while something still scrolls. */
+  const scrollFrame = (now: number) => {
+    if (!drag) return
+    drag.frame = undefined
+    const elapsed = Math.min(now - (drag.time ?? now), LONGEST_FRAME)
+    drag.time = now
+    let going = false, scrolled = false
+    for (const axis of ['x', 'y'] as const) {
+      const edge = edgeOf(drag, axis)
+      if (!edge) { drag.owed[axis] = 0; continue }
+      drag.owed[axis] += (edge.speed * elapsed) / 1000
+      const step = Math.trunc(drag.owed[axis])
+      if (step === 0) { going = true; continue }
+      drag.owed[axis] -= step
+      const place = () => (axis === 'x' ? edge.scroller.scrollLeft : edge.scroller.scrollTop), before = place()
+      edge.scroller.scrollBy({ [axis === 'x' ? 'left' : 'top']: step, behavior: 'instant' })
+      if (place() !== before) going = scrolled = true // at its end it stops, and nothing around it takes over
+    }
+    if (scrolled) showDrag(drag)
+    if (going) scrollSoon(drag)
+    else drag.time = undefined
+  }
   function onDragUp(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.pointerId) return
     const { id: from, moved, add } = drag
     // The destination is where the pointer is released, judged against the cards as drawn now.
-    const p = local(e), target = moved ? targetAt(p.x, p.y, from) : undefined
+    const target = moved ? targetAt(pointOf(e), from) : undefined
     endDrag()
     if (!moved) {
       handlers.select(from, add)

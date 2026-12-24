@@ -4,6 +4,7 @@ import * as cards from './cards'
 import * as collect from './collect'
 import * as commands from './commands'
 import * as document from './document'
+import * as edge from './edge'
 import type { Check } from './helpers'
 import * as layout from './layout'
 import * as legend from './legend'
@@ -11,7 +12,7 @@ import * as remove from './remove'
 import * as text from './text'
 
 export type { Check } from './helpers'
-export const checks = { ...body, ...remove, ...cards, ...text, ...commands, ...legend, ...document, ...collect, ...layout }
+export const checks = { ...body, ...edge, ...remove, ...cards, ...text, ...commands, ...legend, ...document, ...collect, ...layout }
 
 /**
  * Every editor feature id's check and the demo it opens. The headless render tests and the headed
@@ -28,6 +29,8 @@ export const EDITOR_CHECKS: Record<string, { run: Check; opts?: { recipe?: DemoR
   'editor-remove-last': { run: checks.editorRemoveLast },
   'editor-remove-while-drawing': { run: checks.editorRemoveWhileDrawing, opts: { delay: true } },
   'editor-drop-on-vacancy': { run: checks.editorDropOnVacancy, opts: { recipe: 'bars' } },
+  'editor-drop-visible': { run: checks.editorDropVisible },
+  'editor-edge-scroll': { run: checks.editorEdgeScroll },
   'editor-demo-remove-add': { run: checks.editorDemoRemoveAdd },
   'editor-demo-add-no-sources': { run: checks.editorDemoAddNoSources },
   'editor-grip-clear-legends': { run: checks.editorGripClearOfGuides, opts: { recipe: 'scrolling' } },

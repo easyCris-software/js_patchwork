@@ -36,6 +36,8 @@ export const FEATURES: ReadonlyArray<{ id: string; area: 'compose' | 'editor' | 
   { id: 'editor-remove-last', area: 'editor', title: 'Removing every plot leaves blanks to add into' },
   { id: 'editor-remove-while-drawing', area: 'editor', title: 'Delete during a redraw changes nothing and keeps focus on its plot' },
   { id: 'editor-drop-on-vacancy', area: 'editor', title: 'Drop a plot into an empty cell' },
+  { id: 'editor-drop-visible', area: 'editor', title: 'Drop a plot only on a plot you can see' },
+  { id: 'editor-edge-scroll', area: 'editor', title: 'Hold a dragged plot near the edge to scroll to the others' },
   { id: 'editor-demo-remove-add', area: 'editor', title: 'The demo’s Remove and Add say what they did, after Reopen too' },
   { id: 'editor-demo-add-no-sources', area: 'editor', title: 'Add with no sources keeps the slot and says why' },
   { id: 'editor-grip-clear-legends', area: 'editor', title: 'Grips never cover a legend or its scrollbar' },
